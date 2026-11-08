@@ -50,6 +50,11 @@
 				A10000000000000000000020 /* MultiswayApp.swift in Sources */,
 				A10000000000000000000021 /* AccessibilityPermission.swift in Sources */,
 				A10000000000000000000022 /* SettingsView.swift in Sources */,
+				A10000000000000000000023 /* WindowController.swift in Sources */,
+				A10000000000000000000024 /* WindowLayout.swift in Sources */,
+				A10000000000000000000025 /* WindowStacks.swift in Sources */,
+				A10000000000000000000026 /* GlobalShortcuts.swift in Sources */,
+				A10000000000000000000027 /* ShortcutSettings.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -66,6 +71,7 @@
 				A10000000000000000000030 /* App */,
 				A10000000000000000000031 /* Platform */,
 				A10000000000000000000032 /* Settings */,
+				A10000000000000000000033 /* Core */,
 			);
 			path = Multisway;
 			sourceTree = "<group>";
@@ -91,12 +97,23 @@
 		A10000000000000000000010 /* MultiswayApp.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiswayApp.swift; sourceTree = "<group>"; };
 		A10000000000000000000011 /* AccessibilityPermission.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessibilityPermission.swift; sourceTree = "<group>"; };
 		A10000000000000000000012 /* SettingsView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		A10000000000000000000013 /* WindowController.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowController.swift; sourceTree = "<group>"; };
+		A10000000000000000000014 /* WindowLayout.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowLayout.swift; sourceTree = "<group>"; };
+		A10000000000000000000015 /* WindowStacks.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowStacks.swift; sourceTree = "<group>"; };
+		A10000000000000000000016 /* GlobalShortcuts.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalShortcuts.swift; sourceTree = "<group>"; };
+		A10000000000000000000017 /* ShortcutSettings.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutSettings.swift; sourceTree = "<group>"; };
 		A10000000000000000000020 /* MultiswayApp.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000010 /* MultiswayApp.swift */; };
 		A10000000000000000000021 /* AccessibilityPermission.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000011 /* AccessibilityPermission.swift */; };
 		A10000000000000000000022 /* SettingsView.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000012 /* SettingsView.swift */; };
+		A10000000000000000000023 /* WindowController.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000013 /* WindowController.swift */; };
+		A10000000000000000000024 /* WindowLayout.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000014 /* WindowLayout.swift */; };
+		A10000000000000000000025 /* WindowStacks.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000015 /* WindowStacks.swift */; };
+		A10000000000000000000026 /* GlobalShortcuts.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000016 /* GlobalShortcuts.swift */; };
+		A10000000000000000000027 /* ShortcutSettings.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000017 /* ShortcutSettings.swift */; };
 		A10000000000000000000030 /* App */ = { isa = PBXGroup; children = (A10000000000000000000010 /* MultiswayApp.swift */,); path = App; sourceTree = "<group>"; };
-		A10000000000000000000031 /* Platform */ = { isa = PBXGroup; children = (A10000000000000000000011 /* AccessibilityPermission.swift */,); path = Platform; sourceTree = "<group>"; };
-		A10000000000000000000032 /* Settings */ = { isa = PBXGroup; children = (A10000000000000000000012 /* SettingsView.swift */,); path = Settings; sourceTree = "<group>"; };
+		A10000000000000000000031 /* Platform */ = { isa = PBXGroup; children = (A10000000000000000000011 /* AccessibilityPermission.swift */, A10000000000000000000013 /* WindowController.swift */, A10000000000000000000016 /* GlobalShortcuts.swift */,); path = Platform; sourceTree = "<group>"; };
+		A10000000000000000000032 /* Settings */ = { isa = PBXGroup; children = (A10000000000000000000012 /* SettingsView.swift */, A10000000000000000000017 /* ShortcutSettings.swift */,); path = Settings; sourceTree = "<group>"; };
+		A10000000000000000000033 /* Core */ = { isa = PBXGroup; children = (A10000000000000000000014 /* WindowLayout.swift */, A10000000000000000000015 /* WindowStacks.swift */,); path = Core; sourceTree = "<group>"; };
 		A10000000000000000000040 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {

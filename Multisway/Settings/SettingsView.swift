@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct SettingsView: View {
+    let shortcuts: ShortcutSettings
     @State private var hasAccessibility = false
 
     var body: some View {
@@ -22,9 +23,30 @@ struct SettingsView: View {
                     }
                 }
             }
+            Section("Global Shortcuts") {
+                ForEach(ShortcutAction.allCases) { action in
+                    Picker(action.title, selection: Binding(
+                        get: { shortcuts.digits[action, default: 0] },
+                        set: { shortcuts.setDigit($0, for: action) }
+                    )) {
+                        Text("Off").tag(0)
+                        ForEach(1...9, id: \.self) { digit in
+                            if shortcuts.digits[action] == digit || !shortcuts.digits.values.contains(digit) {
+                                Text("⌃⌥\(digit)").tag(digit)
+                            }
+                        }
+                    }
+                    if shortcuts.unavailable.contains(action) {
+                        Text("This shortcut is unavailable. Choose another combination.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text("Use Control and Option with the number keys along the top of the keyboard.")
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
-        .frame(minWidth: 360, idealWidth: 420, minHeight: 190)
+        .frame(width: 440, height: 350)
         .onAppear(perform: refreshPermission)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshPermission()
