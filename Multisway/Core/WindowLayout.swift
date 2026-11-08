@@ -15,6 +15,11 @@ enum WindowLayout: String, CaseIterable, Sendable {
     case halves = "Equal Halves"
     case wideRight = "Narrow Left / Wide Right"
 
+    func side(at point: CGPoint, in usableBounds: CGRect) -> ZoneSide? {
+        guard usableBounds.contains(point) else { return nil }
+        return frame(for: .left, in: usableBounds).contains(point) ? .left : .right
+    }
+
     func frame(for side: ZoneSide, in usableBounds: CGRect) -> CGRect {
         let ratio = self == .halves ? 0.5 : 0.4
         let leftWidth = (usableBounds.width * ratio).rounded(.down)

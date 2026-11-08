@@ -6,7 +6,8 @@ struct CoreChecks {
     static func main() {
         checkLayouts()
         checkStacks()
-        print("Multisway geometry and stack checks passed.")
+        checkDrag()
+        print("Multisway geometry, stack and drag checks passed.")
     }
 
     static func checkLayouts() {
@@ -37,7 +38,8 @@ struct CoreChecks {
         }
 
         stacks.place(pdf, in: left, frame: frame)
-        stacks.place(safari1, in: right, frame: frame)
+        let restoreSize = CGSize(width: 360, height: 480)
+        stacks.place(safari1, in: right, frame: frame, restoreSize: restoreSize)
         stacks.place(notes, in: right, frame: frame)
         stacks.place(safari2, in: right, frame: frame)
         precondition(candidate(safari2, .next) == safari1)
@@ -47,6 +49,8 @@ struct CoreChecks {
         precondition(stacks.cycleZone(focused: pdf, display: 1) == left)
         precondition(stacks.cycleZone(focused: nil, display: 1) == right)
         precondition(stacks.cycleZone(focused: nil, display: 2) == nil)
+        precondition(stacks.switcherZones(focused: pdf, display: 1) == [right])
+        precondition(stacks.switcherZones(focused: pdf, display: 2).isEmpty)
 
         stacks.place(notes, in: right, frame: frame)
         precondition(stacks.members(in: right).map(\.id) == [safari1, notes, safari2])
@@ -72,5 +76,35 @@ struct CoreChecks {
         stacks.place(safari1, in: left, frame: frame)
         precondition(stacks.members(in: right).isEmpty)
         precondition(stacks.members(in: left).map(\.id) == [pdf, safari1])
+        precondition(stacks.selectedWindow(in: left) == safari1)
+        precondition(stacks.member(safari1)?.restoreSize == restoreSize)
+        precondition(stacks.switcherZones(focused: safari1, display: 1) == [left])
+    }
+
+    static func checkDrag() {
+        var modifier = DragSnapModifier(shifting: false)
+        precondition(!modifier.shifting && !modifier.wasEngaged)
+        modifier.update(shifting: true)
+        precondition(modifier.shifting && modifier.wasEngaged)
+        modifier.update(shifting: false)
+        precondition(!modifier.shifting && modifier.wasEngaged)
+
+        let usable = CGRect(x: -600, y: 39, width: 1200, height: 800)
+        let layout = WindowLayout.halves
+        precondition(layout.side(at: CGPoint(x: -1, y: 70), in: usable) == .left)
+        precondition(layout.side(at: CGPoint(x: 0, y: 70), in: usable) == .right)
+        precondition(layout.side(at: CGPoint(x: 50, y: 20), in: usable) == nil)
+
+        let start = CGPoint(x: -150, y: 64)
+        let frame = CGRect(x: -300, y: 39, width: 400, height: 700)
+        let drag = TitleBarDrag(start: start, frame: frame)
+        precondition(drag.startsInTitleBar)
+        precondition(!TitleBarDrag(start: CGPoint(x: -150, y: 100), frame: frame).startsInTitleBar)
+        precondition(!drag.hasMoved(window: frame, pointer: CGPoint(x: 150, y: 150)))
+        precondition(!drag.hasMoved(window: frame.insetBy(dx: 10, dy: 10), pointer: CGPoint(x: 150, y: 150)))
+        precondition(drag.hasMoved(window: frame.offsetBy(dx: 300, dy: 86), pointer: CGPoint(x: 150, y: 150)))
+        let restored = drag.restoredFrame(size: CGSize(width: 600, height: 500),
+                                          at: CGPoint(x: 150, y: 150), in: usable)
+        precondition(restored == CGRect(x: -75, y: 125, width: 600, height: 500))
     }
 }

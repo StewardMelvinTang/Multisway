@@ -5,6 +5,7 @@ enum ShortcutAction: Int, CaseIterable, Identifiable {
     case snapRight
     case next
     case previous
+    case showStack
 
     var id: Int { rawValue }
 
@@ -14,6 +15,7 @@ enum ShortcutAction: Int, CaseIterable, Identifiable {
         case .snapRight: "Snap Right"
         case .next: "Next Window in Stack"
         case .previous: "Previous Window in Stack"
+        case .showStack: "Show Stack Switcher…"
         }
     }
 
@@ -23,6 +25,7 @@ enum ShortcutAction: Int, CaseIterable, Identifiable {
         case .snapRight: .snap(.right)
         case .next: .cycle(.next)
         case .previous: .cycle(.previous)
+        case .showStack: .showStack
         }
     }
 }

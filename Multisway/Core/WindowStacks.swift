@@ -14,6 +14,7 @@ struct WindowStacks {
     struct Member {
         let id: WindowID
         let frame: CGRect
+        let restoreSize: CGSize
     }
 
     private enum Cursor {
@@ -37,12 +38,23 @@ struct WindowStacks {
         zones[zone]?.members ?? []
     }
 
-    mutating func place(_ id: WindowID, in zone: ZoneID, frame: CGRect) {
+    func member(_ id: WindowID) -> Member? {
+        guard let zone = zone(of: id) else { return nil }
+        return members(in: zone).first { $0.id == id }
+    }
+
+    func selectedWindow(in zone: ZoneID) -> WindowID? {
+        guard let stack = zones[zone], case .window(let id) = stack.cursor else { return nil }
+        return id
+    }
+
+    mutating func place(_ id: WindowID, in zone: ZoneID, frame: CGRect, restoreSize: CGSize? = nil) {
+        let size = member(id)?.restoreSize ?? restoreSize ?? frame.size
         if let previous = self.zone(of: id), previous != zone {
             remove(id)
         }
         var stack = zones[zone, default: Stack()]
-        let member = Member(id: id, frame: frame)
+        let member = Member(id: id, frame: frame, restoreSize: size)
         if let index = stack.members.firstIndex(where: { $0.id == id }) {
             stack.members[index] = member
         } else {
@@ -82,6 +94,19 @@ struct WindowStacks {
         return lastUsedZone
     }
 
+    func switcherZones(focused: WindowID?, display: UInt32?) -> [ZoneID] {
+        let preferred = [focused.flatMap(zone(of:)), lastUsedZone].compactMap { $0 }
+        let ordered = zones.keys.sorted { lhs, rhs in
+            if lhs.display != rhs.display { return lhs.display < rhs.display }
+            return lhs.side.rawValue < rhs.side.rawValue
+        }
+        var seen: Set<ZoneID> = []
+        return (preferred + ordered).filter { zone in
+            (display == nil || zone.display == display)
+                && (zones[zone]?.members.count ?? 0) >= 2 && seen.insert(zone).inserted
+        }
+    }
+
     func candidate(in zone: ZoneID, from focused: WindowID?, direction: StackDirection,
                    skipping unavailable: Set<WindowID>) -> WindowID? {
         guard let stack = zones[zone], !stack.members.isEmpty else { return nil }
@@ -116,6 +141,7 @@ struct WindowStacks {
 
     mutating func updateFrame(of id: WindowID, in zone: ZoneID, to frame: CGRect) {
         guard let index = zones[zone]?.members.firstIndex(where: { $0.id == id }) else { return }
-        zones[zone]?.members[index] = Member(id: id, frame: frame)
+        guard let member = zones[zone]?.members[index] else { return }
+        zones[zone]?.members[index] = Member(id: id, frame: frame, restoreSize: member.restoreSize)
     }
 }

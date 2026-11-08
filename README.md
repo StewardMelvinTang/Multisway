@@ -27,9 +27,17 @@ While a window in the stack is focused, use **Next Window in Stack** or **Previo
 
 The default global shortcuts are **⌃⌥1** and **⌃⌥2** for snapping and **⌃⌥3** and **⌃⌥4** for switching. In **Settings**, choose a different number or **Off** for each action.
 
+## Drag to snap and pick a window
+
+Hold **Shift** before grabbing a window's title bar or press it while already dragging. Move the window until a zone highlights, then release the mouse button with **Shift** held to snap. Release **Shift** before letting go for a free drop, or press **Escape** to cancel the preview. A free drop from a stack restores the window's earlier size around the point you grabbed.
+
+When two or more snapped windows share a zone, a tab bar appears near the top while a member is focused. Hover over the app icons to reveal window titles. Click a tab to raise that window. Turn off **Show tabs when windows share a zone** in **Settings** to hide the automatic bar.
+
+Choose **Show Stack Switcher…** or press **⌃⌥5** for the keyboard picker. Use **↑ / ↓** and **Return** to open a window, or **Escape** to dismiss the picker. Stacks are rebuilt by snapping windows in each session.
+
 ## Run Core checks
 
-From the checkout, compile and run the layout and stack checks independently of the app.
+From the checkout, compile and run the layout, stack and drag checks independently of the app.
 
 ```sh
 check_dir=$(mktemp -d)

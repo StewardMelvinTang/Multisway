@@ -14,10 +14,31 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var settingsWindow: NSWindow?
     private var lastExternalPID: pid_t?
     private var lastWindowMessage: String?
+    private let preview = ZonePreview()
+    private let switcher = StackSwitcher()
+    private let stackBar = StackBar()
+    private var stackBarRequest: UUID?
+    private var showingDragPreview = false
+    private var menuIsOpen = false
+    private var switcherRequest: UUID?
     private var menuContext: (token: UUID, pid: pid_t?)?
-    private lazy var windows = WindowController { [weak self] message in
+    private lazy var windows = WindowController(stackChanged: { [weak self] in
+        self?.refreshStackBar()
+    }, status: { [weak self] message in
         self?.lastWindowMessage = message
-    }
+    })
+    private lazy var drag = TitleBarDragMonitor(windows: windows, layout: { [weak self] in
+        self?.selectedLayout ?? .halves
+    }, preview: { [weak self] side, frame in
+        guard let self else { return }
+        let showing = side != nil
+        if showing != self.showingDragPreview {
+            self.showingDragPreview = showing
+            if showing { self.dismissSwitcher() }
+            self.refreshStackBar()
+        }
+        self.preview.update(side: side, frame: frame)
+    })
     private lazy var shortcuts = GlobalShortcuts { [weak self] action in
         self?.perform(action.command)
     }
@@ -35,6 +56,8 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(activated(_:)),
                               name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(spaceChanged),
+                              name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         workspace.addObserver(self, selector: #selector(terminated(_:)),
                               name: NSWorkspace.didTerminateApplicationNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(displayChanged),
@@ -71,19 +94,32 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         settings.onChange = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
+        switcher.onDismiss = { [weak self] in self?.refreshStackBar() }
+        drag.refreshPermission()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         shortcuts.stop()
+        drag.stop()
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        menuIsOpen = true
+        refreshStackBar()
+        dismissSwitcher()
+        drag.cancel()
         let context = (token: UUID(), pid: externalPID)
         menuContext = context
         windows.captureMenuTarget(context.token, pid: context.pid)
     }
 
+    func menuDidClose(_ menu: NSMenu) {
+        menuIsOpen = false
+        refreshStackBar()
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
+        drag.refreshPermission()
         if AccessibilityPermission.isGranted {
             if lastWindowMessage == permissionMessage { lastWindowMessage = nil }
             statusMessage.title = lastWindowMessage ?? ""
@@ -112,8 +148,59 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let context = fromMenu ? menuContext : nil
         if fromMenu && context == nil { return }
         let pid = fromMenu ? context?.pid : NSWorkspace.shared.frontmostApplication?.processIdentifier
-        windows.perform(command, pid: pid, menuToken: context?.token, layout: selectedLayout,
-                        displays: WindowDisplay.connected)
+        dismissSwitcher()
+        drag.cancel()
+        let displays = WindowDisplay.connected
+        if case .showStack = command {
+            let request = UUID()
+            switcherRequest = request
+            windows.perform(command, pid: pid, menuToken: context?.token, layout: selectedLayout, displays: displays) {
+                [weak self] snapshot in
+                // Wait for AppKit to leave its menu tracking run loop before taking key focus.
+                RunLoop.main.perform(inModes: [.default]) { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, self.switcherRequest == request else { return }
+                        self.stackBar.hide()
+                        self.stackBarRequest = nil
+                        self.switcher.show(snapshot) { [weak self] id in
+                            self?.windows.selectStackWindow(id, in: snapshot.zone, origin: self?.externalPID ?? pid)
+                        }
+                    }
+                }
+            }
+        } else {
+            windows.perform(command, pid: pid, menuToken: context?.token, layout: selectedLayout, displays: displays)
+        }
+    }
+
+    private func refreshStackBar() {
+        stackBarRequest = nil
+        guard !menuIsOpen, !showingDragPreview, !switcher.isVisible,
+              UserDefaults.standard.object(forKey: "showAutomaticStackBar") as? Bool != false,
+              AccessibilityPermission.isGranted else {
+            stackBar.hide()
+            return
+        }
+        let request = UUID()
+        stackBarRequest = request
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(60)) { [weak self] in
+            guard let self, self.stackBarRequest == request else { return }
+            let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            self.windows.activeStack(pid: pid, layout: self.selectedLayout, displays: WindowDisplay.connected) {
+                [weak self] snapshot in
+                guard let self, self.stackBarRequest == request,
+                      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
+                self.stackBar.update(snapshot) { [weak self] id in
+                    guard let snapshot else { return }
+                    self?.windows.selectStackWindow(id, in: snapshot.zone, origin: pid)
+                }
+            }
+        }
+    }
+
+    private func dismissSwitcher() {
+        switcherRequest = nil
+        switcher.dismiss()
     }
 
     private func rememberExternalApp(_ app: NSRunningApplication?) {
@@ -123,7 +210,18 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func activated(_ notification: Notification) {
-        rememberExternalApp(notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        rememberExternalApp(app)
+        stackBar.hideIfUnrelated(to: app?.processIdentifier)
+        drag.refreshPermission()
+        refreshStackBar()
+    }
+
+    @objc private func spaceChanged() {
+        stackBar.hide()
+        dismissSwitcher()
+        drag.cancel()
+        refreshStackBar()
     }
 
     @objc private func terminated(_ notification: Notification) {
@@ -135,6 +233,10 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func displayChanged() {
         windows.screenParametersChanged()
+        drag.cancel()
+        dismissSwitcher()
+        stackBar.hide()
+        refreshStackBar()
     }
 
     @discardableResult
@@ -168,7 +270,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let settingsWindow {
             window = settingsWindow
         } else {
-            window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(shortcuts: settings)))
+            window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(shortcuts: settings, stackBarChanged: { [weak self] in self?.refreshStackBar() })))
             window.title = "Multisway Settings"
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false

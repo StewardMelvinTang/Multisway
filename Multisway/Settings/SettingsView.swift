@@ -3,6 +3,8 @@ import SwiftUI
 
 struct SettingsView: View {
     let shortcuts: ShortcutSettings
+    let stackBarChanged: () -> Void
+    @AppStorage("showAutomaticStackBar") private var showAutomaticStackBar = true
     @State private var hasAccessibility = false
 
     var body: some View {
@@ -22,6 +24,9 @@ struct SettingsView: View {
                         refreshPermission()
                     }
                 }
+            }
+            Section("Window Stacks") {
+                Toggle("Show tabs when windows share a zone", isOn: $showAutomaticStackBar)
             }
             Section("Global Shortcuts") {
                 ForEach(ShortcutAction.allCases) { action in
@@ -46,7 +51,8 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440, height: 350)
+        .frame(width: 440, height: 420)
+        .onChange(of: showAutomaticStackBar) { _, _ in stackBarChanged() }
         .onAppear(perform: refreshPermission)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshPermission()
