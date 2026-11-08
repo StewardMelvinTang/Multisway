@@ -1,0 +1,11 @@
+# macOS metadata on the shared SSD
+.DS_Store
+._*
+
+# Local build products and Xcode state
+.build/
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcarchive
