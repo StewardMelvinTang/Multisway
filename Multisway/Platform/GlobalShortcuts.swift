@@ -11,8 +11,8 @@ enum ShortcutAction: Int, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .snapLeft: "Snap Left"
-        case .snapRight: "Snap Right"
+        case .snapLeft: "Snap to Zone 1"
+        case .snapRight: "Snap to Zone 2"
         case .next: "Next Window in Stack"
         case .previous: "Previous Window in Stack"
         case .showStack: "Show Stack Switcher…"
@@ -21,8 +21,8 @@ enum ShortcutAction: Int, CaseIterable, Identifiable {
 
     var command: WindowCommand {
         switch self {
-        case .snapLeft: .snap(.left)
-        case .snapRight: .snap(.right)
+        case .snapLeft: .snapSlot(0)
+        case .snapRight: .snapSlot(1)
         case .next: .cycle(.next)
         case .previous: .cycle(.previous)
         case .showStack: .showStack

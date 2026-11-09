@@ -57,9 +57,12 @@
 				A10000000000000000000027 /* ShortcutSettings.swift in Sources */,
 				A10000000000000000000028 /* TitleBarDrag.swift in Sources */,
 				A10000000000000000000029 /* TitleBarDragMonitor.swift in Sources */,
+				A10000000000000000000050 /* PointerMoveMonitor.swift in Sources */,
 				A10000000000000000000038 /* ZonePreview.swift in Sources */,
 				A10000000000000000000039 /* StackSwitcher.swift in Sources */,
 				A10000000000000000000044 /* StackBar.swift in Sources */,
+				A10000000000000000000048 /* ZoneDividers.swift in Sources */,
+				A10000000000000000000047 /* LayoutEditor.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -126,11 +129,17 @@
 		A10000000000000000000038 /* ZonePreview.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000035 /* ZonePreview.swift */; };
 		A10000000000000000000039 /* StackSwitcher.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000036 /* StackSwitcher.swift */; };
 		A10000000000000000000044 /* StackBar.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000037 /* StackBar.swift */; };
+		A10000000000000000000045 /* LayoutEditor.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutEditor.swift; sourceTree = "<group>"; };
+		A10000000000000000000047 /* LayoutEditor.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000045 /* LayoutEditor.swift */; };
+		A10000000000000000000046 /* ZoneDividers.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoneDividers.swift; sourceTree = "<group>"; };
+		A10000000000000000000048 /* ZoneDividers.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000046 /* ZoneDividers.swift */; };
 		A10000000000000000000030 /* App */ = { isa = PBXGroup; children = (A10000000000000000000010 /* MultiswayApp.swift */,); path = App; sourceTree = "<group>"; };
-		A10000000000000000000031 /* Platform */ = { isa = PBXGroup; children = (A10000000000000000000011 /* AccessibilityPermission.swift */, A10000000000000000000013 /* WindowController.swift */, A10000000000000000000016 /* GlobalShortcuts.swift */, A10000000000000000000019 /* TitleBarDragMonitor.swift */,); path = Platform; sourceTree = "<group>"; };
-		A10000000000000000000032 /* Settings */ = { isa = PBXGroup; children = (A10000000000000000000012 /* SettingsView.swift */, A10000000000000000000017 /* ShortcutSettings.swift */,); path = Settings; sourceTree = "<group>"; };
+		A10000000000000000000049 /* PointerMoveMonitor.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointerMoveMonitor.swift; sourceTree = "<group>"; };
+		A10000000000000000000050 /* PointerMoveMonitor.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000049 /* PointerMoveMonitor.swift */; };
+		A10000000000000000000031 /* Platform */ = { isa = PBXGroup; children = (A10000000000000000000011 /* AccessibilityPermission.swift */, A10000000000000000000013 /* WindowController.swift */, A10000000000000000000016 /* GlobalShortcuts.swift */, A10000000000000000000019 /* TitleBarDragMonitor.swift */, A10000000000000000000049 /* PointerMoveMonitor.swift */,); path = Platform; sourceTree = "<group>"; };
+		A10000000000000000000032 /* Settings */ = { isa = PBXGroup; children = (A10000000000000000000045 /* LayoutEditor.swift */, A10000000000000000000012 /* SettingsView.swift */, A10000000000000000000017 /* ShortcutSettings.swift */,); path = Settings; sourceTree = "<group>"; };
 		A10000000000000000000033 /* Core */ = { isa = PBXGroup; children = (A10000000000000000000014 /* WindowLayout.swift */, A10000000000000000000015 /* WindowStacks.swift */, A10000000000000000000018 /* TitleBarDrag.swift */,); path = Core; sourceTree = "<group>"; };
-		A10000000000000000000034 /* Overlays */ = { isa = PBXGroup; children = (A10000000000000000000035 /* ZonePreview.swift */, A10000000000000000000036 /* StackSwitcher.swift */, A10000000000000000000037 /* StackBar.swift */,); path = Overlays; sourceTree = "<group>"; };
+		A10000000000000000000034 /* Overlays */ = { isa = PBXGroup; children = (A10000000000000000000046 /* ZoneDividers.swift */, A10000000000000000000035 /* ZonePreview.swift */, A10000000000000000000036 /* StackSwitcher.swift */, A10000000000000000000037 /* StackBar.swift */,); path = Overlays; sourceTree = "<group>"; };
 		A10000000000000000000040 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {

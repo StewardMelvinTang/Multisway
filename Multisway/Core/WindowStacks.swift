@@ -15,6 +15,7 @@ struct WindowStacks {
         let id: WindowID
         let frame: CGRect
         let restoreSize: CGSize
+        var isResized = false
     }
 
     private enum Cursor {
@@ -25,6 +26,7 @@ struct WindowStacks {
     private struct Stack {
         var members: [Member] = []
         var cursor: Cursor = .gap(0)
+        var snapRevision: UUID?
     }
 
     private var zones: [ZoneID: Stack] = [:]
@@ -34,6 +36,13 @@ struct WindowStacks {
         zones.first { $0.value.members.contains { $0.id == id } }?.key
     }
 
+    var occupiedZones: [ZoneID] {
+        zones.keys.sorted { lhs, rhs in
+            if lhs.display != rhs.display { return lhs.display < rhs.display }
+            return lhs.key < rhs.key
+        }
+    }
+
     func members(in zone: ZoneID) -> [Member] {
         zones[zone]?.members ?? []
     }
@@ -41,6 +50,10 @@ struct WindowStacks {
     func member(_ id: WindowID) -> Member? {
         guard let zone = zone(of: id) else { return nil }
         return members(in: zone).first { $0.id == id }
+    }
+
+    func snapRevision(in zone: ZoneID) -> UUID? {
+        zones[zone]?.snapRevision
     }
 
     func selectedWindow(in zone: ZoneID) -> WindowID? {
@@ -61,6 +74,7 @@ struct WindowStacks {
             stack.members.append(member)
         }
         stack.cursor = .window(id)
+        stack.snapRevision = UUID()
         zones[zone] = stack
         lastUsedZone = zone
     }
@@ -82,26 +96,29 @@ struct WindowStacks {
 
     mutating func reconcile(_ id: WindowID, observedFrame: CGRect) {
         guard let zone = zone(of: id),
-              let member = members(in: zone).first(where: { $0.id == id }) else { return }
-        if !observedFrame.matchesWindowFrame(member.frame) {
+              let index = zones[zone]?.members.firstIndex(where: { $0.id == id }),
+              let member = zones[zone]?.members[index] else { return }
+        if observedFrame.matchesWindowFrame(member.frame) {
+            zones[zone]?.members[index].isResized = false
+        } else if abs(observedFrame.width - member.frame.width) > 2
+                    || abs(observedFrame.height - member.frame.height) > 2 {
+            // Keep the original slot dormant until the snapped frame returns.
+            zones[zone]?.members[index].isResized = true
+        } else {
             remove(id)
         }
     }
 
-    func cycleZone(focused: WindowID?, display: UInt32?) -> ZoneID? {
+    func cycleZone(focused: WindowID?, display: String?) -> ZoneID? {
         if let focused, let zone = zone(of: focused) { return zone }
         guard let lastUsedZone, display == nil || lastUsedZone.display == display else { return nil }
         return lastUsedZone
     }
 
-    func switcherZones(focused: WindowID?, display: UInt32?) -> [ZoneID] {
+    func switcherZones(focused: WindowID?, display: String?) -> [ZoneID] {
         let preferred = [focused.flatMap(zone(of:)), lastUsedZone].compactMap { $0 }
-        let ordered = zones.keys.sorted { lhs, rhs in
-            if lhs.display != rhs.display { return lhs.display < rhs.display }
-            return lhs.side.rawValue < rhs.side.rawValue
-        }
         var seen: Set<ZoneID> = []
-        return (preferred + ordered).filter { zone in
+        return (preferred + occupiedZones).filter { zone in
             (display == nil || zone.display == display)
                 && (zones[zone]?.members.count ?? 0) >= 2 && seen.insert(zone).inserted
         }
@@ -126,7 +143,7 @@ struct WindowStacks {
         let step = direction == .next ? 1 : -1
         for offset in 1...ids.count {
             let index = (start + step * offset + ids.count) % ids.count
-            if !unavailable.contains(ids[index]) {
+            if !stack.members[index].isResized && !unavailable.contains(ids[index]) {
                 return ids[index]
             }
         }
@@ -137,6 +154,26 @@ struct WindowStacks {
         guard self.zone(of: id) == zone else { return }
         zones[zone]?.cursor = .window(id)
         lastUsedZone = zone
+    }
+
+    mutating func moveStack(from source: ZoneID, to target: ZoneID, preferIncomingSelection: Bool = true) {
+        guard source != target, let moving = zones.removeValue(forKey: source) else { return }
+        if var destination = zones[target] {
+            let offset = destination.members.count
+            destination.members.append(contentsOf: moving.members)
+            let destinationHasSelection: Bool
+            if case .window = destination.cursor { destinationHasSelection = true } else { destinationHasSelection = false }
+            if lastUsedZone == source, preferIncomingSelection || !destinationHasSelection {
+                switch moving.cursor {
+                case .window: destination.cursor = moving.cursor
+                case .gap(let index): destination.cursor = .gap(offset + index)
+                }
+            }
+            zones[target] = destination
+        } else {
+            zones[target] = moving
+        }
+        if lastUsedZone == source { lastUsedZone = target }
     }
 
     mutating func updateFrame(of id: WindowID, in zone: ZoneID, to frame: CGRect) {

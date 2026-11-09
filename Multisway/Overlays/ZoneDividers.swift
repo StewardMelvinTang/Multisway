@@ -1,0 +1,471 @@
+import AppKit
+import QuartzCore
+
+@MainActor
+final class ZoneDividers {
+    private struct Handle: Hashable {
+        let display: String
+        let divider: String
+    }
+
+    private struct Grab {
+        let handle: Handle
+        let offset: CGFloat
+    }
+
+    private var panels: [Handle: NSPanel] = [:]
+    private var geometry: [Handle: WindowLayout.Divider] = [:]
+    private var localEscape: Any?
+    private var globalEscape: Any?
+    private var grab: Grab?
+    private var pending: (handle: Handle, fraction: Double)?
+    private var inFlight = false
+    private var manual = false
+    private var automaticEnabled = false
+    private var seams: [ZoneResizeSeam] = []
+    private var hoverSeam: ZoneResizeSeam?
+    private var hoverPanel: NSPanel?
+    private var hoverTarget: ZoneResizeSeam?
+    private var hoverRequest: UUID?
+    private var validationInFlight = false
+    private var lastValidation = 0.0
+    private var hoverMonitor: Any?
+    private var localHoverMonitor: Any?
+    private var showingGrip = false
+    private var nativeSeamID: ZoneResizeSeam.ID?
+
+    let onResize: (String, String, Double, @escaping @MainActor @Sendable () -> Void) -> Void
+    let onDismiss: () -> Void
+    let onGrab: () -> Void
+    let onSettled: () -> Void
+
+    let validate: (ZoneResizeSeam, CGWindowID, CGWindowID, @escaping @MainActor @Sendable (Bool) -> Void) -> Void
+
+    var isVisible: Bool { manual }
+    var isDragging: Bool { grab != nil || nativeSeamID != nil }
+
+    init(onResize: @escaping (String, String, Double, @escaping @MainActor @Sendable () -> Void) -> Void,
+         onDismiss: @escaping () -> Void, onGrab: @escaping () -> Void,
+         onSettled: @escaping () -> Void,
+         validate: @escaping (ZoneResizeSeam, CGWindowID, CGWindowID, @escaping @MainActor @Sendable (Bool) -> Void) -> Void = { _, _, _, done in done(false) }) {
+        self.onResize = onResize
+        self.onDismiss = onDismiss
+        self.onGrab = onGrab
+        self.onSettled = onSettled
+        self.validate = validate
+    }
+
+    func show(_ layout: DisplayLayouts, displays: [WindowDisplay]) {
+        guard !displays.isEmpty else { hide(); return }
+        if !manual {
+            clearHover(immediate: true)
+            manual = true
+            updateHoverMonitoring()
+        }
+        for display in displays {
+            for divider in layout.layout(for: display.id).geometry(in: display.usableBounds).dividers {
+                let key = Handle(display: display.id, divider: divider.id)
+                geometry[key] = divider
+                let panel = panels[key] ?? makeHandle(key, axis: divider.axis)
+                panel.contentView?.setAccessibilityValue(Int((divider.fraction * 100).rounded()))
+                let frame = handleFrame(divider)
+                if panel.frame != frame { panel.setFrame(frame, display: true) }
+                if !panel.isVisible { panel.orderFrontRegardless() }
+            }
+        }
+        if localEscape == nil {
+            localEscape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard event.keyCode == 53, self?.isVisible == true else { return event }
+                self?.hide()
+                return nil
+            }
+            globalEscape = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                if event.keyCode == 53 { self?.hide() }
+            }
+        }
+    }
+
+    func hide() {
+        if !manual { clearHover(immediate: true); return }
+        manual = false
+        for panel in panels.values { panel.close() }
+        panels.removeAll()
+        geometry.removeAll()
+        grab = nil
+        pending = nil
+        if let localEscape { NSEvent.removeMonitor(localEscape) }
+        if let globalEscape { NSEvent.removeMonitor(globalEscape) }
+        localEscape = nil
+        globalEscape = nil
+        onDismiss()
+        flush()
+        updateHoverMonitoring()
+    }
+
+    func setAutomaticEnabled(_ enabled: Bool) {
+        guard automaticEnabled != enabled else { return }
+        automaticEnabled = enabled
+        if !enabled { clearHover(immediate: true) }
+        updateHoverMonitoring()
+        if enabled { pointerMoved() }
+    }
+
+    func updateSeams(_ updated: [ZoneResizeSeam]) {
+        guard updated != seams else { return }
+        seams = updated
+        if let current = hoverSeam {
+            if let replacement = updated.first(where: { $0.id == current.id }) {
+                if replacement != current { present(replacement) }
+            } else {
+                clearHover(immediate: true)
+            }
+        }
+        updateHoverMonitoring()
+        pointerMoved()
+    }
+
+    func invalidateHover() {
+        clearHover(immediate: true)
+    }
+
+    private func updateHoverMonitoring() {
+        let needed = automaticEnabled && !manual && !seams.isEmpty
+        if needed && hoverMonitor == nil && localHoverMonitor == nil {
+            hoverMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown]) { [weak self] event in
+                if event.type == .leftMouseDown { self?.invalidateHover() }
+                else { self?.pointerMoved() }
+            }
+            localHoverMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+                self?.pointerMoved()
+                return event
+            }
+        } else if !needed {
+            if let hoverMonitor { NSEvent.removeMonitor(hoverMonitor) }
+            if let localHoverMonitor { NSEvent.removeMonitor(localHoverMonitor) }
+            hoverMonitor = nil
+            localHoverMonitor = nil
+        }
+    }
+
+    private func pointerMoved() {
+        guard automaticEnabled, !manual, !isDragging, !seams.isEmpty, NSEvent.pressedMouseButtons == 0,
+              let top = NSScreen.screens.first?.frame.maxY else { return }
+        let mouse = NSEvent.mouseLocation
+        let point = CGPoint(x: mouse.x, y: top - mouse.y)
+        pointerMoved(at: point) { position in
+            let number = NSWindow.windowNumber(at: CGPoint(x: position.x, y: top - position.y),
+                                               belowWindowWithWindowNumber: 0)
+            return number > 0 ? CGWindowID(exactly: number) : nil
+        }
+    }
+
+    private func pointerMoved(at point: CGPoint, hit: (CGPoint) -> CGWindowID?) {
+        var best: ZoneResizeSeam?
+        var reach: CGFloat = 8
+        for seam in seams {
+            if let distance = seam.distance(to: point), distance <= reach {
+                best = seam
+                reach = distance
+            }
+        }
+        guard let best else { clearHover(); return }
+        if hoverTarget != best {
+            hoverTarget = best
+            hoverRequest = nil
+            lastValidation = 0
+            if hoverSeam?.id != best.id { retireHoverPanel() }
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard !validationInFlight, now - lastValidation >= 0.085 else { return }
+        lastValidation = now
+        let (first, second) = best.pointsBeside(point)
+        guard let firstNumber = hit(first), let secondNumber = hit(second), firstNumber != secondNumber else {
+            retireHoverPanel()
+            return
+        }
+        let request = UUID()
+        hoverRequest = request
+        validationInFlight = true
+        validate(best, firstNumber, secondNumber) { [weak self] valid in
+            guard let self else { return }
+            self.validationInFlight = false
+            guard self.hoverRequest == request, self.automaticEnabled, !self.manual,
+                  self.hoverTarget == best, !self.isDragging else {
+                self.pointerMoved()
+                return
+            }
+            if valid && NSEvent.pressedMouseButtons == 0 { self.present(best) }
+            else { self.retireHoverPanel() }
+        }
+    }
+
+    private func present(_ seam: ZoneResizeSeam) {
+        let key = Handle(display: seam.display, divider: seam.divider.id)
+        if hoverSeam?.id != seam.id { retireHoverPanel() }
+        hoverSeam = seam
+        let panel: NSPanel
+        if let hoverPanel {
+            panel = hoverPanel
+        } else {
+            panel = makeHandle(key, axis: seam.divider.axis, automatic: true)
+            panel.alphaValue = 0
+            hoverPanel = panel
+        }
+        let coordinate = seam.divider.coordinate
+        let span = seam.span
+        let length = span.upperBound - span.lowerBound
+        let bounds = seam.vertical
+            ? CGRect(x: coordinate - 11, y: span.lowerBound, width: 22, height: length)
+            : CGRect(x: span.lowerBound, y: coordinate - 11, width: length, height: 22)
+        let frame = WindowDisplay.appKitFrame(bounds)
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
+        panel.contentView?.setAccessibilityValue(Int((seam.divider.fraction * 100).rounded()))
+        panel.ignoresMouseEvents = nativeSeamID != nil
+        if !panel.isVisible {
+            panel.orderFrontRegardless()
+            fade(panel, to: 1)
+        }
+    }
+
+    func nativeResizeFeedback(start: CGPoint?, current: CGPoint?) {
+        guard let start, let current else {
+            if nativeSeamID != nil { clearHover() }
+            return
+        }
+        guard automaticEnabled, !manual, grab == nil, nativeSeamID == nil,
+              let seam = seams.first(where: { seam in
+                  guard let distance = seam.distance(to: start), distance <= 8 else { return false }
+                  return abs(seam.vertical ? current.x - start.x : current.y - start.y) >= 3
+              }) else { return }
+        hoverRequest = nil
+        nativeSeamID = seam.id
+        present(seam)
+        (hoverPanel?.contentView as? DividerGrip)?.setGripVisible(true)
+    }
+
+    private func clearHover(immediate: Bool = false) {
+        hoverTarget = nil
+        hoverRequest = nil
+        nativeSeamID = nil
+        if !manual, grab != nil {
+            grab = nil
+            pending = nil
+            flush()
+            onDismiss()
+        }
+        retireHoverPanel(immediate: immediate)
+    }
+
+    private func retireHoverPanel(immediate: Bool = false) {
+        hoverSeam = nil
+        showingGrip = false
+        guard let panel = hoverPanel else { return }
+        hoverPanel = nil
+        panel.ignoresMouseEvents = true
+        if immediate || MotionPreference.reduce {
+            panel.close()
+        } else {
+            fade(panel, to: 0) { panel.close() }
+        }
+    }
+
+    private func fade(_ panel: NSPanel, to opacity: CGFloat, completion: (@MainActor @Sendable () -> Void)? = nil) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = MotionPreference.reduce ? 0 : 0.13
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            panel.animator().alphaValue = opacity
+        } completionHandler: {
+            if let completion { DispatchQueue.main.async { completion() } }
+        }
+    }
+
+    private func divider(for key: Handle) -> WindowLayout.Divider? {
+        if manual { return geometry[key] }
+        guard let seam = hoverSeam, seam.display == key.display, seam.divider.id == key.divider else { return nil }
+        return seam.divider
+    }
+
+    private func makeHandle(_ key: Handle, axis: SplitAxis, automatic: Bool = false) -> NSPanel {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: true)
+        panel.title = automatic ? "Shared Zone Edge" : "Zone Divider"
+        panel.isReleasedWhenClosed = false
+        panel.level = .floating
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hidesOnDeactivate = false
+        panel.hasShadow = false
+        panel.acceptsMouseMovedEvents = automatic
+        panel.collectionBehavior = [.transient, .ignoresCycle]
+        let view = DividerGrip(axis: axis, automatic: automatic)
+        view.onDown = { [weak self] point in
+            guard let self, let divider = self.divider(for: key) else { return }
+            let offset = (axis == .columns ? point.x : point.y) - divider.coordinate
+            self.grab = Grab(handle: key, offset: offset)
+            self.pending = nil
+            self.onGrab()
+        }
+        view.onDrag = { [weak self] point in self?.move(key, to: point) }
+        view.onUp = { [weak self, weak view] point in
+            self?.move(key, to: point)
+            self?.grab = nil
+            self?.showingGrip = false
+            view?.setGripVisible(false)
+            self?.flush()
+            if automatic {
+                // The window server updates pressed buttons after dispatching mouse-up.
+                DispatchQueue.main.async { [weak self] in self?.pointerMoved() }
+            }
+        }
+        view.onAdjust = { [weak self] delta in
+            guard let self, let divider = self.divider(for: key) else { return false }
+            self.onGrab()
+            self.pending = (key, divider.fraction + delta)
+            self.flush()
+            return true
+        }
+        panel.contentView = view
+        if !automatic { panels[key] = panel }
+        return panel
+    }
+
+    private func handleFrame(_ divider: WindowLayout.Divider) -> CGRect {
+        let bounds = divider.bounds
+        let vertical = divider.axis == .columns
+        let length = min(64, (vertical ? bounds.height : bounds.width))
+        let rect = vertical
+            ? CGRect(x: divider.coordinate - 10, y: bounds.midY - length / 2, width: 20, height: length)
+            : CGRect(x: bounds.midX - length / 2, y: divider.coordinate - 10, width: length, height: 20)
+        return WindowDisplay.appKitFrame(rect)
+    }
+
+    private func move(_ key: Handle, to point: CGPoint) {
+        guard let grab, grab.handle == key, let divider = divider(for: key) else { return }
+        if !manual, !showingGrip {
+            let coordinate = divider.axis == .columns ? point.x : point.y
+            guard abs(coordinate - grab.offset - divider.coordinate) >= 3 else { return }
+            showingGrip = true
+            (hoverPanel?.contentView as? DividerGrip)?.setGripVisible(true)
+        }
+        var point = point
+        if divider.axis == .columns { point.x -= grab.offset } else { point.y -= grab.offset }
+        pending = (key, divider.axis.fraction(at: point, in: divider.bounds))
+        flush()
+    }
+
+    private func flush() {
+        guard !inFlight else { return }
+        guard let sample = pending, let divider = divider(for: sample.handle) else {
+            if grab == nil { onSettled() }
+            return
+        }
+        pending = nil
+        let fraction = min(max(sample.fraction, 0.15), 0.85)
+        let length = divider.axis == .columns ? divider.bounds.width : divider.bounds.height
+        guard fraction.isFinite, abs(fraction - divider.fraction) * length >= 3 else {
+            if grab == nil { onSettled() }
+            return
+        }
+        inFlight = true
+        onResize(sample.handle.display, divider.id, fraction) { [weak self] in
+            self?.inFlight = false
+            self?.flush()
+        }
+    }
+}
+
+private final class DividerGrip: NSView {
+    let axis: SplitAxis
+    let automatic: Bool
+    private var grip: DividerGrip?
+    var onDown: ((CGPoint) -> Void)?
+    var onDrag: ((CGPoint) -> Void)?
+    var onUp: ((CGPoint) -> Void)?
+    var onAdjust: ((Double) -> Bool)?
+
+    init(axis: SplitAxis, automatic: Bool = false) {
+        self.axis = axis
+        self.automatic = automatic
+        super.init(frame: .zero)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.slider)
+        setAccessibilityLabel(axis == .columns ? "Left and Right Zone Divider" : "Upper and Lower Zone Divider")
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: axis == .columns ? .resizeLeftRight : .resizeUpDown)
+    }
+
+    override func layout() {
+        super.layout()
+        if automatic, let grip {
+            let size = axis == .columns ? CGSize(width: 20, height: min(64, bounds.height))
+                : CGSize(width: min(64, bounds.width), height: 20)
+            grip.frame = CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                                width: size.width, height: size.height)
+        }
+    }
+
+    func setGripVisible(_ visible: Bool) {
+        guard automatic else { return }
+        if grip == nil, visible {
+            let overlay = DividerGrip(axis: axis)
+            overlay.setAccessibilityElement(false)
+            overlay.alphaValue = 0
+            grip = overlay
+            addSubview(overlay)
+            needsLayout = true
+        }
+        guard let grip else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = MotionPreference.reduce ? 0 : 0.14
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            grip.animator().alphaValue = visible ? 1 : 0
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return automatic && hit != nil ? self : hit
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if automatic {
+            // A faint hit band makes the whole seam trackable on transparent panels.
+            NSColor.controlAccentColor.withAlphaComponent(0.035).setFill()
+            bounds.fill()
+            let line = axis == .columns
+                ? CGRect(x: bounds.midX - 1, y: 0, width: 2, height: bounds.height)
+                : CGRect(x: 0, y: bounds.midY - 1, width: bounds.width, height: 2)
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(roundedRect: line, xRadius: 1, yRadius: 1).fill()
+            return
+        }
+        let surface = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 8, yRadius: 8)
+        NSColor.windowBackgroundColor.setFill()
+        surface.fill()
+        NSColor.separatorColor.setStroke()
+        surface.stroke()
+        let mark = axis == .columns
+            ? CGRect(x: bounds.midX - 1.5, y: bounds.midY - 11, width: 3, height: 22)
+            : CGRect(x: bounds.midX - 11, y: bounds.midY - 1.5, width: 22, height: 3)
+        NSColor.secondaryLabelColor.setFill()
+        NSBezierPath(roundedRect: mark, xRadius: 1.5, yRadius: 1.5).fill()
+    }
+
+    override func mouseDown(with event: NSEvent) { onDown?(pointer(for: event)) }
+    override func mouseDragged(with event: NSEvent) { onDrag?(pointer(for: event)) }
+    override func mouseUp(with event: NSEvent) { onUp?(pointer(for: event)) }
+    override func accessibilityPerformIncrement() -> Bool { onAdjust?(0.02) ?? false }
+    override func accessibilityPerformDecrement() -> Bool { onAdjust?(-0.02) ?? false }
+
+    private func pointer(for event: NSEvent) -> CGPoint {
+        if let point = event.cgEvent?.location { return point }
+        let point = NSEvent.mouseLocation
+        return CGPoint(x: point.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - point.y)
+    }
+}

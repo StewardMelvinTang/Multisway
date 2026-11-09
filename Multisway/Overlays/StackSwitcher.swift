@@ -18,7 +18,7 @@ final class StackSwitcher: NSObject, NSWindowDelegate {
         let model = SwitcherSelection(snapshot: snapshot)
         let window = SwitcherPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                    backing: .buffered, defer: true)
-        window.title = "\(snapshot.zone.side.rawValue) Stack"
+        window.title = "\(snapshot.title) Stack"
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
@@ -54,7 +54,7 @@ final class StackSwitcher: NSObject, NSWindowDelegate {
                                width: width, height: height), display: true)
         panel = window
 
-        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let animate = !MotionPreference.reduce
         if animate { window.alphaValue = 0 }
         window.makeKeyAndOrderFront(nil)
         if animate {
@@ -119,7 +119,7 @@ private struct SwitcherContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("\(snapshot.zone.side.rawValue) Stack").font(.headline)
+                Text("\(snapshot.title) Stack").font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Text("\(snapshot.choices.count) windows").foregroundStyle(.secondary)

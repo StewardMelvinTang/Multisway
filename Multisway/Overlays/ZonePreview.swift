@@ -1,21 +1,24 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
 @MainActor
 final class ZonePreview {
-    private var panel: NSPanel?
-    private var visibleSide: ZoneSide?
+    private var panels: [ZoneID: NSPanel] = [:]
+    private var fades: [ZoneID: UUID] = [:]
+    private var visibleSide: ZoneID?
 
-    func update(side: ZoneSide?, frame: CGRect?) {
-        guard let side, let frame else {
-            if visibleSide != nil { panel?.orderOut(nil) }
-            visibleSide = nil
-            return
-        }
+    func update(zone: WindowLayout.Zone?, display: String?) {
+        let side = zone.flatMap { zone in display.map { ZoneID(display: $0, key: zone.id) } }
         guard side != visibleSide else { return }
+        let animate = !MotionPreference.reduce
+        if let old = visibleSide { fadeOut(old, animate: animate) }
+        visibleSide = side
+        guard let side, let zone else { return }
+        fades[side] = nil
 
         let window: NSPanel
-        if let panel {
+        if let panel = panels[side] {
             window = panel
         } else {
             window = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
@@ -28,17 +31,52 @@ final class ZonePreview {
             window.hidesOnDeactivate = false
             window.collectionBehavior = [.transient, .ignoresCycle]
             window.isReleasedWhenClosed = false
-            panel = window
+            window.contentView = NSHostingView(rootView: PreviewSurface(title: zone.title))
+            panels[side] = window
         }
-        window.contentView = NSHostingView(rootView: PreviewSurface(side: side))
-        window.setFrame(WindowDisplay.appKitFrame(frame).insetBy(dx: 4, dy: 4), display: true)
-        if visibleSide == nil { window.orderFrontRegardless() }
-        visibleSide = side
+        window.setFrame(WindowDisplay.appKitFrame(zone.frame).insetBy(dx: 4, dy: 4), display: true)
+        if !window.isVisible {
+            window.alphaValue = animate ? 0 : 1
+            window.orderFrontRegardless()
+        }
+        setOpacity(1, on: window, duration: animate ? 0.15 : 0)
     }
+
+    func clear() {
+        visibleSide = nil
+        fades.removeAll()
+        for panel in panels.values { panel.close() }
+        panels.removeAll()
+    }
+
+    private func fadeOut(_ side: ZoneID, animate: Bool) {
+        guard let window = panels[side] else { return }
+        if !animate {
+            window.orderOut(nil)
+            return
+        }
+        let fade = UUID()
+        fades[side] = fade
+        setOpacity(0, on: window, duration: 0.12)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120)) { [weak self, weak window] in
+            guard let self, self.fades[side] == fade else { return }
+            self.fades[side] = nil
+            window?.orderOut(nil)
+        }
+    }
+
+    private func setOpacity(_ opacity: CGFloat, on window: NSPanel, duration: TimeInterval) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            window.animator().alphaValue = opacity
+        }
+    }
+
 }
 
 private struct PreviewSurface: View {
-    let side: ZoneSide
+    let title: String
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
@@ -49,7 +87,7 @@ private struct PreviewSurface: View {
                     .strokeBorder(Color.accentColor, lineWidth: contrast == .increased ? 3 : 2)
             }
             .overlay {
-                Text("\(side.rawValue) Zone")
+                Text("\(title) Zone")
                     .font(.headline)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 8)

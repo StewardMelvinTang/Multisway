@@ -3,83 +3,489 @@ import SwiftUI
 
 @MainActor
 final class StackBar {
-    private let model = StackBarModel()
-    private var panel: NSPanel?
-    private var onSelect: ((WindowID) -> Void)?
+    private var pills: [ZoneID: StackPill] = [:]
+    private var visible: [ZoneID: StackSnapshot] = [:]
+    private var badgeTimer: Timer?
+    private var badgePIDs: Set<pid_t> = []
+    private var badgeRequest: UUID?
+    private var badges: Set<pid_t> = []
+    private let readBadges: (Set<pid_t>, @escaping @MainActor @Sendable (Set<pid_t>) -> Void) -> Void
 
-    func update(_ snapshot: StackSnapshot?, onSelect: @escaping (WindowID) -> Void) {
-        guard let snapshot else { hide(); return }
-        self.onSelect = onSelect
-        if model.snapshot?.zone != snapshot.zone { model.expanded = false }
-        guard snapshot != model.snapshot || panel?.isVisible != true else { return }
-        model.snapshot = snapshot
+    init(readBadges: @escaping (Set<pid_t>, @escaping @MainActor @Sendable (Set<pid_t>) -> Void) -> Void) {
+        self.readBadges = readBadges
+    }
 
-        let window: NSPanel
-        if let panel {
-            window = panel
-        } else {
-            window = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                             backing: .buffered, defer: true)
-            window.title = "Window Stack"
-            window.level = .floating
-            window.isFloatingPanel = true
-            window.isOpaque = false
-            window.backgroundColor = .clear
-            window.hasShadow = true
-            window.ignoresMouseEvents = false
-            window.acceptsMouseMovedEvents = true
-            window.hidesOnDeactivate = false
-            window.collectionBehavior = [.moveToActiveSpace, .transient, .ignoresCycle]
-            window.isReleasedWhenClosed = false
-            window.contentView = StackBarHost(rootView: StackBarContent(model: model, onHover: { [weak self] over in
-                self?.setExpanded(over)
-            }, onSelect: { [weak self] id in
-                self?.onSelect?(id)
-            }))
-            panel = window
+    func update(_ snapshots: [StackSnapshot], below settings: NSWindow? = nil,
+                onSelect: @escaping (ZoneID, WindowID) -> Void) {
+        let incoming = Set(snapshots.map(\.zone))
+        for zone in visible.keys where !incoming.contains(zone) { pills[zone]?.resetPanel() }
+        visible.removeAll(keepingCapacity: true)
+        for snapshot in snapshots {
+            let pill = pills[snapshot.zone] ?? StackPill()
+            pills[snapshot.zone] = pill
+            pill.update(snapshot, below: settings) { id in onSelect(snapshot.zone, id) }
+            pill.setBadges(badges)
+            if pill.isVisible { visible[snapshot.zone] = snapshot }
         }
-        layoutPanel()
-        if model.snapshot != nil && !window.isVisible {
-            let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            window.alphaValue = animate ? 0 : 1
-            window.orderFrontRegardless()
-            if animate {
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0.12
-                    window.animator().alphaValue = 1
-                }
-            }
-        }
+        updateBadgeMonitoring()
     }
 
     func hideIfUnrelated(to pid: pid_t?) {
-        if model.snapshot?.choices.contains(where: { $0.pid == pid }) == false { hide() }
+        if !isShowingStack(for: pid) { hide() }
+    }
+
+    func isShowingStack(for pid: pid_t?) -> Bool {
+        visible.values.contains { snapshot in
+            pills[snapshot.zone]?.isVisible == true && snapshot.choices.contains { $0.pid == pid }
+        }
     }
 
     func hide() {
-        if panel?.isVisible == true { panel?.orderOut(nil) }
+        for zone in visible.keys { pills[zone]?.hide() }
+        visible.removeAll()
+        updateBadgeMonitoring()
+    }
+
+    func resetPanel() {
+        hide()
+        for pill in pills.values { pill.resetPanel() }
+    }
+
+    func restoreDismissed() {
+        for pill in pills.values { pill.restoreDismissed() }
+    }
+
+    func applyPreferences() {
+        for zone in visible.keys { pills[zone]?.applyPreferences() }
+    }
+
+    private func updateBadgeMonitoring() {
+        let pids = Set(visible.values.flatMap { $0.choices.map(\.pid) })
+        guard pids != badgePIDs else { return }
+        badgePIDs = pids
+        badges.formIntersection(pids)
+        badgeRequest = nil
+        badgeTimer?.invalidate()
+        badgeTimer = nil
+        guard !pids.isEmpty else { return }
+        refreshBadges()
+        let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshBadges() }
+        }
+        timer.tolerance = 0.5
+        RunLoop.main.add(timer, forMode: .common)
+        badgeTimer = timer
+    }
+
+    private func refreshBadges() {
+        // A user-dismissed pill stops contributing to the next sample.
+        let visiblePIDs = Set(visible.values.filter { pills[$0.zone]?.isVisible == true }
+            .flatMap { $0.choices.map(\.pid) })
+        guard !visiblePIDs.isEmpty else { hide(); return }
+        guard badgeRequest == nil else { return }
+        let request = UUID()
+        badgeRequest = request
+        readBadges(visiblePIDs) { [weak self] badges in
+            guard let self, self.badgeRequest == request else { return }
+            self.badgeRequest = nil
+            self.badges = badges
+            for zone in self.visible.keys { self.pills[zone]?.setBadges(badges) }
+        }
+    }
+}
+
+@MainActor
+private final class StackPill: NSObject {
+    private struct Drag {
+        let pointer: CGPoint
+        let center: CGPoint
+        var edgeGapAtCapture: CGFloat?
+        var moving = false
+        var centerCaptured = false
+    }
+
+    private let model = StackBarModel()
+    private var panel: NSPanel?
+    private var onSelect: ((WindowID) -> Void)?
+    private var dismissed: (members: Set<WindowID>, snapRevision: UUID?)?
+    private var placement = StackPillPlacement()
+    private var drag: Drag?
+    private var dragCenter: CGPoint?
+    private var suppressClick = false
+    private var globalMonitor: Any?
+    private var localMonitor: Any?
+    private var displayLink: CADisplayLink?
+    private var lastFrameTime: TimeInterval?
+    private var expansionTarget: CGFloat = 0
+    private var expansionStart: (value: CGFloat, time: TimeInterval)?
+    private var selectionSlide: (from: CGFloat, to: CGFloat, start: TimeInterval)?
+    private var dockProgress: CGFloat = 0
+    private var dockTarget: CGFloat { placement.dock.map { $0 == .left ? -1 : 1 } ?? 0 }
+    private var bounds = CGRect.zero
+    private var fadeStarted: TimeInterval?
+
+    var isVisible: Bool { panel?.isVisible == true }
+
+    func update(_ snapshot: StackSnapshot, below settings: NSWindow?, onSelect: @escaping (WindowID) -> Void) {
+        if let dismissed, settings == nil {
+            if snapshot.snapRevision == dismissed.snapRevision,
+               snapshot.memberIDs.isSubset(of: dismissed.members) {
+                hide()
+                return
+            }
+            self.dismissed = nil
+        }
+        self.onSelect = onSelect
+        if model.snapshot == nil {
+            if let dock = placement.dock, !snapshot.dockEdges.contains(dock) { placement.dock = nil }
+            dockProgress = dockTarget
+            model.docking = abs(dockProgress)
+        }
+        if model.snapshot?.choices.map(\.pid) != snapshot.choices.map(\.pid) {
+            model.icons = Dictionary(uniqueKeysWithValues: Set(snapshot.choices.map(\.pid)).compactMap { pid in
+                NSRunningApplication(processIdentifier: pid)?.icon.map { (pid, $0) }
+            })
+        }
+        if let dock = placement.dock, !snapshot.dockEdges.contains(dock) { setDock(nil) }
+        let previous = model.snapshot?.selected
+        model.snapshot = snapshot
+        if let index = snapshot.choices.firstIndex(where: { $0.id == snapshot.selected }) {
+            let target = CGFloat(index)
+            if previous != snapshot.selected, let current = model.selectionPosition,
+               current != target, !MotionPreference.reduce {
+                selectionSlide = (current, target, CACurrentMediaTime())
+            } else if selectionSlide?.to != target {
+                selectionSlide = nil
+                model.selectionPosition = target
+            }
+        } else {
+            selectionSlide = nil
+            model.selectionPosition = nil
+        }
+        bounds = WindowDisplay.appKitFrame(snapshot.frame).insetBy(dx: 6, dy: 6)
+        guard bounds.width >= 44, bounds.height >= 44 else { hide(); return }
+
+        let window = panel ?? makePanel()
+        applyPreferences()
+        let level: NSWindow.Level = settings == nil ? .floating : .normal
+        let showing = !window.isVisible
+        let levelChanged = window.level != level
+        window.level = level
+        if showing {
+            if !MotionPreference.reduce {
+                fadeStarted = CACurrentMediaTime()
+                window.alphaValue = 0.70
+            }
+            startMonitoring()
+        }
+        if showing || levelChanged {
+            if let settings { window.order(.below, relativeTo: settings.windowNumber) }
+            else { window.orderFrontRegardless() }
+        }
+        startMotion()
+        updateProximity(at: NSEvent.mouseLocation)
+    }
+
+    func setBadges(_ badges: Set<pid_t>) {
+        if model.badges != badges { model.badges = badges }
+    }
+
+    func hide() {
+        panel?.orderOut(nil)
+        finishFade()
+        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+        globalMonitor = nil
+        localMonitor = nil
+        resetPresentation()
         model.snapshot = nil
-        model.expanded = false
+        model.icons = [:]
         onSelect = nil
     }
 
-    private func setExpanded(_ expanded: Bool) {
-        guard model.snapshot != nil, model.expanded != expanded else { return }
-        model.expanded = expanded
+    func resetPanel() {
+        hide()
+        panel?.close()
+        panel = nil
+    }
+
+    func restoreDismissed() {
+        dismissed = nil
+    }
+
+    func applyPreferences() {
+        let defaults = UserDefaults.standard
+        model.scale = CGFloat(StackAppearance.limit(defaults.object(forKey: StackAppearance.sizeKey) as? Double ?? 1,
+                                                   to: StackAppearance.sizeRange))
+        model.opacity = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1
+            : StackAppearance.limit(defaults.object(forKey: StackAppearance.opacityKey) as? Double
+                                    ?? StackAppearance.defaultOpacity, to: StackAppearance.opacityRange)
+        panel?.appearance = AppAppearance.current.native
+        model.reduceMotion = MotionPreference.reduce
+        if model.reduceMotion {
+            finishSelectionSlide()
+            finishFade()
+            expansionStart = nil
+            model.expansion = expansionTarget
+            dockProgress = dockTarget
+            model.docking = abs(dockProgress)
+            stopMotion()
+        }
         layoutPanel()
     }
 
+    private func makePanel() -> NSPanel {
+        let window = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                             backing: .buffered, defer: true)
+        window.title = "Window Stack"
+        window.level = .floating
+        window.isFloatingPanel = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
+        window.hidesOnDeactivate = false
+        window.collectionBehavior = [.moveToActiveSpace, .transient, .ignoresCycle]
+        window.isReleasedWhenClosed = false
+        let host = StackBarHost(rootView: StackBarContent(model: model, onSelect: { [weak self] id in
+            guard let self, self.drag?.moving != true, !self.suppressClick else { return }
+            self.onSelect?(id)
+        }, onDismiss: { [weak self] in
+            self?.dismiss()
+        }))
+        // The panel owns geometry. Don't let SwiftUI's changing ideal size also resize it.
+        host.sizingOptions = []
+        window.contentView = host
+        panel = window
+        return window
+    }
+
+    private func dismiss() {
+        guard drag?.moving != true, !suppressClick, let snapshot = model.snapshot else { return }
+        dismissed = (snapshot.memberIDs, snapshot.snapRevision)
+        hide()
+    }
+
+    private func resetPresentation() {
+        stopMotion()
+        drag = nil
+        dragCenter = nil
+        suppressClick = false
+        expansionTarget = 0
+        expansionStart = nil
+        selectionSlide = nil
+        model.selectionPosition = nil
+        model.expansion = 0
+    }
+
+    private func startMonitoring() {
+        let movement: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: movement) { [weak self] _ in
+            self?.updateProximity(at: NSEvent.mouseLocation)
+        }
+        localMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: movement.union([.leftMouseDown, .leftMouseUp])
+        ) { [weak self] event in
+            self?.track(event)
+            return event
+        }
+    }
+
+    private func track(_ event: NSEvent) {
+        guard let panel, panel.isVisible else { return }
+        let pointer = NSEvent.mouseLocation
+        switch event.type {
+        case .leftMouseDown where event.window === panel:
+            let center = CGPoint(x: panel.frame.midX, y: panel.frame.midY)
+            drag = Drag(pointer: pointer, center: center, edgeGapAtCapture: placement.dock.map {
+                StackPillPlacement.edgeGap(at: center.x, on: $0, in: bounds)
+            })
+            suppressClick = false
+        case .leftMouseDragged where drag != nil:
+            moveDrag(to: pointer)
+        case .leftMouseUp:
+            if drag?.moving == true {
+                moveDrag(to: pointer)
+                placement.remember(dragCenter ?? placement.center(in: bounds), in: bounds)
+                dragCenter = nil
+                suppressClick = true
+                DispatchQueue.main.async { [weak self] in self?.suppressClick = false }
+            }
+            drag = nil
+            layoutPanel()
+            updateProximity(at: pointer)
+        default:
+            updateProximity(at: pointer)
+        }
+    }
+
+    private func moveDrag(to pointer: CGPoint) {
+        guard var drag, let snapshot = model.snapshot else { return }
+        let dx = pointer.x - drag.pointer.x
+        let dy = pointer.y - drag.pointer.y
+        guard drag.moving || hypot(dx, dy) >= 4 else { return }
+        drag.moving = true
+        let center = CGPoint(x: drag.center.x + dx, y: drag.center.y + dy)
+        let previousDock = placement.dock
+        let side = placement.dock ?? snapshot.dockEdges.min {
+            StackPillPlacement.edgeGap(at: center.x, on: $0, in: bounds)
+                < StackPillPlacement.edgeGap(at: center.x, on: $1, in: bounds)
+        }
+        let gap = side.map { StackPillPlacement.edgeGap(at: center.x, on: $0, in: bounds) }
+            ?? .greatestFiniteMagnitude
+        let captureDistance = StackPillPlacement.edgeCaptureDistance(expandedWidth: sizes(expansion: 1).horizontal.width,
+                                                                    in: bounds)
+        if let capture = drag.edgeGapAtCapture {
+            let releaseDistance = max(capture + min(64, bounds.width * 0.22), captureDistance + 10)
+            if gap >= releaseDistance {
+                drag.edgeGapAtCapture = nil
+                setDock(nil)
+            }
+        }
+        if drag.edgeGapAtCapture == nil,
+           let nearest = snapshot.dockEdges.min(by: {
+               StackPillPlacement.edgeGap(at: center.x, on: $0, in: bounds)
+                   < StackPillPlacement.edgeGap(at: center.x, on: $1, in: bounds)
+           }) {
+            let nearestGap = StackPillPlacement.edgeGap(at: center.x, on: nearest, in: bounds)
+            if nearestGap <= captureDistance {
+                drag.edgeGapAtCapture = nearestGap
+                setDock(nearest)
+            }
+        }
+        if placement.dock != previousDock { drag.centerCaptured = false }
+        dragCenter = StackPillPlacement.magnetizeCenter(center, in: bounds, dock: placement.dock,
+                                                       captured: &drag.centerCaptured)
+        self.drag = drag
+        setExpanded(true)
+        layoutPanel()
+    }
+
+    private func updateProximity(at pointer: CGPoint) {
+        guard let panel, panel.isVisible, drag == nil else { return }
+        let expanded = expansionTarget == 1
+        // Hold the expanded state through the entire motion, including while
+        // the pill grows inward from a screen edge.
+        let collapsed = frame(expansion: 0, docking: dockTarget)
+        let hitFrame = expanded ? collapsed.union(frame(expansion: 1, docking: dockTarget)) : collapsed
+        setExpanded(StackPillPlacement.hoverBounds(hitFrame, expanded: expanded).contains(pointer))
+    }
+
+    private func setExpanded(_ expanded: Bool) {
+        let target: CGFloat = expanded ? 1 : 0
+        guard expansionTarget != target else { return }
+        expansionStart = (model.expansion, CACurrentMediaTime())
+        expansionTarget = target
+        startMotion()
+    }
+
+    private func setDock(_ side: ZoneSide?) {
+        guard placement.dock != side else { return }
+        placement.dock = side
+        startMotion()
+    }
+
+    private func startMotion() {
+        if MotionPreference.reduce {
+            finishSelectionSlide()
+            expansionStart = nil
+            model.expansion = expansionTarget
+            dockProgress = dockTarget
+            model.docking = abs(dockProgress)
+            layoutPanel()
+            stopMotion()
+            return
+        }
+        guard displayLink == nil, selectionSlide != nil || fadeStarted != nil || model.expansion != expansionTarget || dockProgress != dockTarget,
+              let panel else { return }
+        lastFrameTime = CACurrentMediaTime()
+        let link = panel.displayLink(target: self, selector: #selector(advance(_:)))
+        displayLink = link
+        link.add(to: .main, forMode: .common)
+    }
+
+    @objc private func advance(_ link: CADisplayLink) {
+        let time = link.targetTimestamp
+        let elapsed = min(1.0 / 30.0, max(0, time - (lastFrameTime ?? time)))
+        lastFrameTime = time
+        let previousExpansion = model.expansion
+        let previousDock = dockProgress
+        if let expansionStart {
+            let duration = (expansionTarget == 1 ? 0.20 : 0.18) / 1.15
+            let t = min(max((time - expansionStart.time) / duration, 0), 1)
+            let eased = t * t * t * (10 + t * (6 * t - 15))
+            model.expansion = t == 1 ? expansionTarget
+                : expansionStart.value + (expansionTarget - expansionStart.value) * eased
+            if t == 1 { self.expansionStart = nil }
+        }
+        if let slide = selectionSlide {
+            let t = min(max((time - slide.start) / 0.16, 0), 1)
+            model.selectionPosition = slide.from + (slide.to - slide.from) * t * t * (3 - 2 * t)
+            if t == 1 { finishSelectionSlide() }
+        }
+        dockProgress = StackPillPlacement.approach(dockProgress, target: dockTarget, response: 18, elapsed: elapsed)
+        model.docking = abs(dockProgress)
+        if let fadeStarted {
+            let t = min(max((time - fadeStarted) / 0.20, 0), 1)
+            panel?.alphaValue = 0.70 + 0.30 * t * t * (3 - 2 * t)
+            if t == 1 { finishFade() }
+        }
+        if previousExpansion != model.expansion || previousDock != dockProgress { layoutPanel() }
+        if fadeStarted == nil, selectionSlide == nil, model.expansion == expansionTarget, dockProgress == dockTarget { stopMotion() }
+    }
+
+    private func finishSelectionSlide() {
+        if let selectionSlide { model.selectionPosition = selectionSlide.to }
+        selectionSlide = nil
+    }
+
+    private func finishFade() {
+        fadeStarted = nil
+        panel?.alphaValue = 1
+    }
+
+    private func stopMotion() {
+        displayLink?.invalidate()
+        displayLink = nil
+        lastFrameTime = nil
+    }
+
+    private func sizes(expansion: CGFloat) -> (horizontal: CGSize, vertical: CGSize) {
+        let count = CGFloat(model.snapshot?.choices.count ?? 0)
+        let row = (30 + 4 * expansion) * model.scale
+        let tab = (30 + 100 * expansion) * model.scale
+        let close = 24 * model.scale * expansion
+        let inset = 8 * model.scale
+        return (CGSize(width: min(bounds.width, count * tab + close + inset), height: row),
+                CGSize(width: min(bounds.width, tab + inset), height: min(bounds.height, count * row + close + inset)))
+    }
+
+    private func frame(expansion: CGFloat, docking: CGFloat) -> CGRect {
+        let sizes = sizes(expansion: expansion)
+        let center = dragCenter ?? placement.center(in: bounds)
+        let horizontal = StackPillPlacement.frame(size: sizes.horizontal, near: center, in: bounds)
+        let vertical = StackPillPlacement.frame(size: sizes.vertical, near: center,
+                                                dock: docking < 0 ? .left : .right, in: bounds)
+        let docking = abs(docking)
+        return CGRect(x: horizontal.minX + (vertical.minX - horizontal.minX) * docking,
+                      y: horizontal.minY + (vertical.minY - horizontal.minY) * docking,
+                      width: horizontal.width + (vertical.width - horizontal.width) * docking,
+                      height: horizontal.height + (vertical.height - horizontal.height) * docking)
+    }
+
     private func layoutPanel() {
-        guard let panel, let snapshot = model.snapshot else { return }
-        let zone = WindowDisplay.appKitFrame(snapshot.frame)
-        let tabWidth: CGFloat = model.expanded ? 140 : 30
-        let width = min(zone.width - 16, CGFloat(snapshot.choices.count) * tabWidth + 8)
-        guard width >= 38, zone.height >= 48 else { hide(); return }
-        model.tabWidth = tabWidth
-        model.width = width
-        let height: CGFloat = 34
-        panel.setFrame(CGRect(x: zone.midX - width / 2, y: zone.maxY - height - 8,
-                              width: width, height: height), display: true)
+        guard let panel, model.snapshot != nil, bounds.width >= 44, bounds.height >= 44 else { return }
+        let sizes = sizes(expansion: model.expansion)
+        model.horizontal = sizes.horizontal
+        model.vertical = sizes.vertical
+        let ideal = frame(expansion: model.expansion, docking: dockProgress)
+        let scale = panel.backingScaleFactor
+        let left = (ideal.minX * scale).rounded() / scale
+        let right = (ideal.maxX * scale).rounded() / scale
+        let bottom = (ideal.minY * scale).rounded() / scale
+        let top = (ideal.maxY * scale).rounded() / scale
+        let aligned = CGRect(x: left, y: bottom, width: right - left, height: top - bottom)
+        model.size = aligned.size
+        if aligned != panel.frame { panel.setFrame(aligned, display: false) }
     }
 }
 
@@ -91,86 +497,181 @@ private final class StackBarHost<Content: View>: NSHostingView<Content> {
 @Observable
 private final class StackBarModel {
     var snapshot: StackSnapshot?
-    var expanded = false
-    var width: CGFloat = 0
-    var tabWidth: CGFloat = 30
+    var expansion: CGFloat = 0
+    var docking: CGFloat = 0
+    var scale: CGFloat = 1
+    var opacity = StackAppearance.defaultOpacity
+    // Map 25% background to 50% foreground and 100% to 100%.
+    var foregroundOpacity: Double { expandedOpacity((1 + 2 * opacity) / 3) }
+    var backgroundOpacity: Double { expandedOpacity(opacity) }
+
+    private func expandedOpacity(_ base: Double) -> Double {
+        min(1, base * (1 + 0.5 * Double(expansion)))
+    }
+    var reduceMotion = false
+    var selectionPosition: CGFloat?
+    var badges: Set<pid_t> = []
+    var size = CGSize.zero
+    var horizontal = CGSize.zero
+    var vertical = CGSize.zero
+    var icons: [pid_t: NSImage] = [:]
+
+    var row: CGFloat { (30 + 4 * expansion) * scale }
+    var tab: CGFloat { (30 + 100 * expansion) * scale }
+    var close: CGFloat { 24 * scale * expansion }
+    var titleOpacity: Double { Double(min(max((expansion - 0.25) / 0.55, 0), 1)) }
 }
 
 private struct StackBarContent: View {
     let model: StackBarModel
-    let onHover: (Bool) -> Void
     let onSelect: (WindowID) -> Void
+    let onDismiss: () -> Void
     @State private var hovered: WindowID?
 
     var body: some View {
-        ScrollViewReader { scroll in
-            ScrollView(.horizontal) {
-                HStack(spacing: 0) {
-                    ForEach(model.snapshot?.choices ?? []) { choice in
-                        tab(choice).id(choice.id)
-                    }
-                }
-                .padding(.horizontal, 4)
+        let shape = RoundedRectangle(cornerRadius: 9 * model.scale)
+        ZStack {
+            if model.docking < 1 {
+                strip(vertical: false)
+                    .opacity(1 - model.docking)
+                    .allowsHitTesting(model.docking == 0)
+                    .accessibilityHidden(model.docking > 0)
             }
-            .scrollIndicators(.hidden)
-            .onChange(of: model.snapshot?.selected, initial: true) { _, id in
-                if let id { scroll.scrollTo(id) }
+            if model.docking > 0 {
+                strip(vertical: true)
+                    .opacity(model.docking)
+                    .allowsHitTesting(model.docking == 1)
+                    .accessibilityHidden(model.docking < 1)
             }
         }
-        .frame(width: model.width, height: 34)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
+        .frame(width: model.size.width, height: model.size.height)
+        .compositingGroup()
+        .opacity(model.foregroundOpacity)
+        .background {
+            shape.fill(.regularMaterial).opacity(model.backgroundOpacity)
+        }
         .overlay {
-            RoundedRectangle(cornerRadius: 9)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.5))
+            shape.strokeBorder(Color(nsColor: .separatorColor).opacity(0.44))
+                .opacity(model.foregroundOpacity)
                 .allowsHitTesting(false)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 9))
-        .onHover(perform: onHover)
+        .clipShape(shape)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Window Stack")
     }
 
-    private func tab(_ choice: StackChoice) -> some View {
+    private func strip(vertical: Bool) -> some View {
+        let axis: Axis.Set = vertical ? .vertical : .horizontal
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        let size = vertical ? model.vertical : model.horizontal
+        return layout {
+            ScrollViewReader { scroll in
+                ScrollView(axis) {
+                    layout {
+                        ForEach(model.snapshot?.choices ?? []) { choice in
+                            tab(choice, width: vertical ? size.width - 8 * model.scale : model.tab).id(choice.id)
+                        }
+                    }
+                    .overlay(alignment: .topLeading) { selectionIndicator(vertical: vertical, size: size) }
+                    .padding(vertical ? .vertical : .horizontal, 4 * model.scale)
+                }
+                .scrollIndicators(.hidden)
+                .onChange(of: model.snapshot?.selected, initial: true) { previous, id in
+                    if let id {
+                        withAnimation(previous == nil || model.reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+                            scroll.scrollTo(id)
+                        }
+                    }
+                }
+            }
+            if model.expansion > 0 {
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10 * model.scale, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: vertical ? size.width : model.close,
+                               height: vertical ? model.close : size.height)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .opacity(model.titleOpacity)
+                .allowsHitTesting(model.expansion >= 0.75)
+                .accessibilityHidden(model.expansion < 0.75)
+                .accessibilityLabel("Hide Window Stack")
+                .help("Hide this stack pill")
+            }
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    @ViewBuilder
+    private func selectionIndicator(vertical: Bool, size: CGSize) -> some View {
+        if let selectionPosition = model.selectionPosition {
+            let scale = model.scale
+            let step = vertical ? model.row : model.tab
+            let width = vertical ? size.width - 8 * scale : model.tab
+            Capsule()
+                .fill(Color.accentColor)
+                .frame(width: 12 * scale, height: 2)
+                .offset(x: (width - 12 * scale) / 2 + (vertical ? 0 : selectionPosition * step),
+                        y: model.row - 7 + (vertical ? selectionPosition * step : 0))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func tab(_ choice: StackChoice, width: CGFloat) -> some View {
         let selected = choice.id == model.snapshot?.selected
+        let scale = model.scale
         return Button {
             onSelect(choice.id)
         } label: {
-            HStack(spacing: 6) {
-                if let icon = NSRunningApplication(processIdentifier: choice.pid)?.icon {
-                    Image(nsImage: icon).resizable().frame(width: 16, height: 16)
-                } else {
-                    Image(systemName: "macwindow").frame(width: 16, height: 16)
+            ZStack(alignment: .leading) {
+                Text(choice.title)
+                    .font(.system(size: 12 * scale, weight: selected ? .semibold : .regular))
+                    .lineLimit(1)
+                    .padding(.leading, 28 * scale)
+                    .padding(.trailing, 6 * scale)
+                    .opacity(model.titleOpacity)
+
+                Group {
+                    if let icon = model.icons[choice.pid] {
+                        Image(nsImage: icon).resizable()
+                    } else {
+                        Image(systemName: "macwindow")
+                    }
                 }
-                if model.expanded {
-                    Text(choice.title)
-                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
+                .frame(width: 16 * scale, height: 16 * scale)
+                .overlay(alignment: .topTrailing) {
+                    if model.badges.contains(choice.pid) {
+                        Circle()
+                            .fill(Color(nsColor: .systemRed))
+                            .overlay { Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1) }
+                            .frame(width: 7 * scale, height: 7 * scale)
+                            .offset(x: 2 * scale, y: -2 * scale)
+                    }
                 }
+                .padding(.leading, (5 + 2 * model.expansion) * scale)
             }
-            .padding(.horizontal, model.expanded ? 8 : 0)
-            .frame(width: model.tabWidth - 4, height: 28)
+            .frame(width: max(0, width - 4 * scale), height: model.row - 6 * scale, alignment: .leading)
+            .clipped()
             .background {
                 if selected || hovered == choice.id {
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(selected ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.07))
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if selected {
-                    Capsule().fill(Color.accentColor).frame(width: 12, height: 2).padding(.bottom, 2)
+                    RoundedRectangle(cornerRadius: 6 * scale)
+                        .fill(selected ? Color.accentColor.opacity(0.24) : Color.primary.opacity(0.1))
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .frame(width: model.tabWidth)
+        .frame(width: width, height: model.row)
         .onHover { inside in
             if inside { hovered = choice.id }
             else if hovered == choice.id { hovered = nil }
         }
         .help(choice.title)
         .accessibilityLabel("\(choice.title), \(choice.appName)")
+        .accessibilityValue(model.badges.contains(choice.pid) ? "Dock badge" : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

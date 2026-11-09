@@ -6,38 +6,416 @@ enum ZoneSide: String, CaseIterable, Sendable {
     case right = "Right"
 }
 
-struct ZoneID: Hashable, Sendable {
-    let display: UInt32
-    let side: ZoneSide
-}
+struct WindowDisplay: Equatable, Sendable {
+    let id: String
+    let bounds: CGRect
+    let usableBounds: CGRect
 
-enum WindowLayout: String, CaseIterable, Sendable {
-    case halves = "Equal Halves"
-    case wideRight = "Narrow Left / Wide Right"
-
-    func side(at point: CGPoint, in usableBounds: CGRect) -> ZoneSide? {
-        guard usableBounds.contains(point) else { return nil }
-        return frame(for: .left, in: usableBounds).contains(point) ? .left : .right
+    func reachableFrame(size: CGSize, near origin: CGPoint) -> CGRect {
+        let x = min(max(origin.x, usableBounds.minX), max(usableBounds.minX, usableBounds.maxX - size.width))
+        let y = min(max(origin.y, usableBounds.minY), max(usableBounds.minY, usableBounds.maxY - size.height))
+        return CGRect(origin: CGPoint(x: x, y: y), size: size)
     }
 
-    func frame(for side: ZoneSide, in usableBounds: CGRect) -> CGRect {
-        let ratio = self == .halves ? 0.5 : 0.4
-        let leftWidth = (usableBounds.width * ratio).rounded(.down)
-        switch side {
-        case .left:
-            return CGRect(x: usableBounds.minX, y: usableBounds.minY,
-                          width: leftWidth, height: usableBounds.height)
-        case .right:
-            return CGRect(x: usableBounds.minX + leftWidth, y: usableBounds.minY,
-                          width: usableBounds.width - leftWidth, height: usableBounds.height)
+    func hasReachableTitleBar(_ frame: CGRect) -> Bool {
+        let titleBar = CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: min(frame.height, 24))
+        let visible = titleBar.intersection(usableBounds)
+        return !visible.isNull && visible.width >= min(frame.width, 80) && visible.height >= min(titleBar.height, 18)
+    }
+}
+
+struct ZoneID: Hashable, Sendable {
+    let display: String
+    let key: String
+}
+
+enum SplitAxis: String, Codable, CaseIterable, Sendable {
+    case columns
+    case rows
+
+    var name: String { self == .columns ? "Side by Side" : "Top and Bottom" }
+
+    func fraction(at point: CGPoint, in bounds: CGRect) -> Double {
+        self == .columns ? (point.x - bounds.minX) / bounds.width : (point.y - bounds.minY) / bounds.height
+    }
+}
+
+indirect enum ZoneNode: Equatable, Codable, Sendable {
+    case zone(String)
+    case split(id: String, axis: SplitAxis, fraction: Double, first: ZoneNode, second: ZoneNode)
+
+    func replacingZone(_ key: String, axis: SplitAxis) -> Self {
+        switch self {
+        case .zone(let id) where id == key:
+            return .split(id: UUID().uuidString, axis: axis, fraction: 0.5,
+                          first: self, second: .zone(UUID().uuidString))
+        case .split(let id, let direction, let fraction, let first, let second):
+            return .split(id: id, axis: direction, fraction: fraction,
+                          first: first.replacingZone(key, axis: axis), second: second.replacingZone(key, axis: axis))
+        default: return self
         }
+    }
+
+    func resizing(_ divider: String, to proposed: Double) -> Self {
+        guard case .split(let id, let axis, let fraction, let first, let second) = self else { return self }
+        if id == divider {
+            guard proposed.isFinite else { return self }
+            let clamped = min(max(proposed, 0.15), 0.85)
+            return .split(id: id, axis: axis, fraction: clamped, first: first, second: second)
+        }
+        return .split(id: id, axis: axis, fraction: fraction,
+                      first: first.resizing(divider, to: proposed), second: second.resizing(divider, to: proposed))
+    }
+}
+
+struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
+    struct Zone: Identifiable, Equatable, Sendable {
+        let id: String
+        let title: String
+        let frame: CGRect
+    }
+
+    struct Divider: Identifiable, Equatable, Sendable {
+        let id: String
+        let axis: SplitAxis
+        let fraction: Double
+        let bounds: CGRect
+        let coordinate: CGFloat
+    }
+
+    struct SharedEdge {
+        let divider: Divider
+        let leading: Bool
+
+        func fraction(afterResizeFrom original: CGRect, to observed: CGRect) -> Double? {
+            let columns = divider.axis == .columns
+            let fixed = leading ? (columns ? original.maxX : original.maxY) : (columns ? original.minX : original.minY)
+            let actualFixed = leading ? (columns ? observed.maxX : observed.maxY) : (columns ? observed.minX : observed.minY)
+            guard abs(fixed - actualFixed) <= 2,
+                  abs((columns ? original.minY : original.minX) - (columns ? observed.minY : observed.minX)) <= 2,
+                  abs((columns ? original.height : original.width) - (columns ? observed.height : observed.width)) <= 2
+            else { return nil }
+            let coordinate = leading ? (columns ? observed.minX : observed.minY) : (columns ? observed.maxX : observed.maxY)
+            let origin = columns ? divider.bounds.minX : divider.bounds.minY
+            let length = columns ? divider.bounds.width : divider.bounds.height
+            // Split geometry rounds down to screen points.
+            return (coordinate - origin + 0.001) / length
+        }
+    }
+
+    let id: String
+    var name: String
+    var root: ZoneNode
+
+    static let halves = Self(id: "equal-halves", name: "Equal Halves",
+                             root: .split(id: "main", axis: .columns, fraction: 0.5, first: .zone("left"), second: .zone("right")))
+    static let wideRight = Self(id: "wide-right", name: "Narrow Left / Wide Right",
+                                root: .split(id: "main", axis: .columns, fraction: 0.4, first: .zone("left"), second: .zone("right")))
+    static let threeZones = Self(id: "three-zones", name: "Wide Left / Two Right",
+                                 root: .split(id: "main", axis: .columns, fraction: 0.6, first: .zone("left"),
+                                              second: .split(id: "right-split", axis: .rows, fraction: 0.5,
+                                                             first: .zone("right"), second: .zone("lower-right"))))
+    static let presets = [halves, wideRight, threeZones]
+    private static let labelBounds = CGRect(x: 0, y: 0, width: 1000, height: 1000)
+    static let maximumZones = 8
+
+    var zones: [Zone] { geometry(in: Self.labelBounds).zones }
+
+    func frame(for key: String, in bounds: CGRect) -> CGRect? {
+        geometry(in: bounds).zones.first { $0.id == key }?.frame
+    }
+
+    func zone(at point: CGPoint, in bounds: CGRect) -> Zone? {
+        geometry(in: bounds).zones.first { $0.frame.contains(point) }
+    }
+
+    func geometry(in bounds: CGRect) -> (zones: [Zone], dividers: [Divider]) {
+        var zones: [Zone] = []
+        var dividers: [Divider] = []
+        func visit(_ node: ZoneNode, in frame: CGRect, horizontal: String?, vertical: String?) {
+            switch node {
+            case .zone(let id):
+                let title = [vertical, horizontal].compactMap { $0 }.joined(separator: " ")
+                zones.append(Zone(id: id, title: title.isEmpty ? "Zone" : title, frame: frame))
+            case .split(let id, let axis, let fraction, let first, let second):
+                if axis == .columns {
+                    let width = (frame.width * fraction).rounded(.down)
+                    dividers.append(Divider(id: id, axis: axis, fraction: fraction, bounds: frame,
+                                            coordinate: frame.minX + width))
+                    visit(first, in: CGRect(x: frame.minX, y: frame.minY, width: width, height: frame.height),
+                          horizontal: "Left", vertical: vertical)
+                    visit(second, in: CGRect(x: frame.minX + width, y: frame.minY, width: frame.width - width, height: frame.height),
+                          horizontal: "Right", vertical: vertical)
+                } else {
+                    let height = (frame.height * fraction).rounded(.down)
+                    dividers.append(Divider(id: id, axis: axis, fraction: fraction, bounds: frame,
+                                            coordinate: frame.minY + height))
+                    visit(first, in: CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: height),
+                          horizontal: horizontal, vertical: "Upper")
+                    visit(second, in: CGRect(x: frame.minX, y: frame.minY + height, width: frame.width, height: frame.height - height),
+                          horizontal: horizontal, vertical: "Lower")
+                }
+            }
+        }
+        visit(root, in: bounds, horizontal: nil, vertical: nil)
+        return (zones, dividers)
+    }
+
+    func resizeSeams(on display: WindowDisplay, occupied: Set<String>) -> [ZoneResizeSeam] {
+        let geometry = geometry(in: display.usableBounds)
+        let zones = geometry.zones.filter { occupied.contains($0.id) }
+        return geometry.dividers.flatMap { divider -> [ZoneResizeSeam] in
+            let columns = divider.axis == .columns
+            let leading = zones.filter { (columns ? $0.frame.maxX : $0.frame.maxY) == divider.coordinate }
+            let trailing = zones.filter { (columns ? $0.frame.minX : $0.frame.minY) == divider.coordinate }
+            return leading.flatMap { first in
+                trailing.compactMap { second in
+                    let start = max(columns ? first.frame.minY : first.frame.minX,
+                                    columns ? second.frame.minY : second.frame.minX,
+                                    columns ? divider.bounds.minY : divider.bounds.minX)
+                    let end = min(columns ? first.frame.maxY : first.frame.maxX,
+                                  columns ? second.frame.maxY : second.frame.maxX,
+                                  columns ? divider.bounds.maxY : divider.bounds.maxX)
+                    guard end - start >= 24 else { return nil }
+                    return ZoneResizeSeam(display: display.id, divider: divider, first: first, second: second,
+                                          span: start...end)
+                }
+            }
+        }
+    }
+
+    func sharedEdge(at point: CGPoint, of frame: CGRect, in bounds: CGRect) -> SharedEdge? {
+        let reach: CGFloat = 8
+        let geometry = geometry(in: bounds)
+        guard let zone = geometry.zones.first(where: { $0.frame.matchesWindowFrame(frame) }) else { return nil }
+        return geometry.dividers.compactMap { divider -> SharedEdge? in
+            let columns = divider.axis == .columns
+            let along = columns ? point.y : point.x
+            let across = columns ? point.x : point.y
+            let low = columns ? zone.frame.minY : zone.frame.minX
+            let high = columns ? zone.frame.maxY : zone.frame.maxX
+            let leading = columns ? zone.frame.minX : zone.frame.minY
+            let trailing = columns ? zone.frame.maxX : zone.frame.maxY
+            let span = columns ? divider.bounds.minY...divider.bounds.maxY : divider.bounds.minX...divider.bounds.maxX
+            guard along > low + reach, along < high - reach, span.contains(along),
+                  abs(across - divider.coordinate) <= reach,
+                  divider.coordinate == leading || divider.coordinate == trailing else { return nil }
+            return SharedEdge(divider: divider, leading: divider.coordinate == leading)
+        }.min { first, second in
+            func distance(_ edge: SharedEdge) -> CGFloat {
+                abs((edge.divider.axis == .columns ? point.x : point.y) - edge.divider.coordinate)
+            }
+            return distance(first) < distance(second)
+        }
+    }
+
+    func destination(for key: String, from oldLayout: Self?) -> String {
+        if zones.contains(where: { $0.id == key }) { return key }
+        if let old = oldLayout?.frame(for: key, in: Self.labelBounds),
+           let replacement = zone(at: CGPoint(x: old.midX, y: old.midY), in: Self.labelBounds) {
+            return replacement.id
+        }
+        return zones[0].id
+    }
+
+    var isValid: Bool {
+        var ids: Set<String> = []
+        var leafCount = 0
+        func validate(_ node: ZoneNode, depth: Int) -> Bool {
+            guard depth < Self.maximumZones else { return false }
+            switch node {
+            case .zone(let key):
+                leafCount += 1
+                return !key.isEmpty && ids.insert(key).inserted
+            case .split(let id, _, let fraction, let first, let second):
+                return !id.isEmpty && ids.insert(id).inserted && (0.15...0.85).contains(fraction)
+                    && validate(first, depth: depth + 1) && validate(second, depth: depth + 1)
+            }
+        }
+        return !id.isEmpty && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && validate(root, depth: 0) && (2...Self.maximumZones).contains(leafCount)
+            && zones.allSatisfy { $0.frame.width >= 45 && $0.frame.height >= 45 }
+    }
+}
+
+struct ZoneResizeSeam: Equatable, Sendable {
+    struct ID: Equatable, Sendable {
+        let display: String
+        let divider: String
+        let first: String
+        let second: String
+    }
+
+    let display: String
+    let divider: WindowLayout.Divider
+    let first: WindowLayout.Zone
+    let second: WindowLayout.Zone
+    let span: ClosedRange<CGFloat>
+
+    var id: ID { ID(display: display, divider: divider.id, first: first.id, second: second.id) }
+    var vertical: Bool { divider.axis == .columns }
+
+    func distance(to point: CGPoint) -> CGFloat? {
+        let along = vertical ? point.y : point.x
+        guard along > span.lowerBound + 4, along < span.upperBound - 4 else { return nil }
+        return abs((vertical ? point.x : point.y) - divider.coordinate)
+    }
+
+    func pointsBeside(_ point: CGPoint) -> (CGPoint, CGPoint) {
+        let offset: CGFloat = 14
+        if vertical {
+            return (CGPoint(x: divider.coordinate - offset, y: point.y),
+                    CGPoint(x: divider.coordinate + offset, y: point.y))
+        }
+        return (CGPoint(x: point.x, y: divider.coordinate - offset),
+                CGPoint(x: point.x, y: divider.coordinate + offset))
+    }
+}
+
+struct LayoutLibrary: Codable, Sendable {
+    var saved: [WindowLayout] = []
+    var selectedID = WindowLayout.halves.id
+    var layouts: [WindowLayout] { WindowLayout.presets + saved }
+    var selected: WindowLayout {
+        layouts.first(where: { $0.id == selectedID }) ?? .halves
+    }
+
+    mutating func update(_ layout: WindowLayout, select: Bool = true) {
+        if let index = saved.firstIndex(where: { $0.id == layout.id }) {
+            saved[index] = layout
+        } else if !WindowLayout.presets.contains(where: { $0.id == layout.id }) {
+            saved.append(layout)
+        }
+        if select { selectedID = layout.id }
+    }
+
+    static func restore(from data: Data?, legacyName: String? = nil) -> Self {
+        if let data, var library = try? JSONDecoder().decode(Self.self, from: data) {
+            var ids = Set(WindowLayout.presets.map(\.id))
+            library.saved = library.saved.filter { $0.isValid && ids.insert($0.id).inserted }
+            if !ids.contains(library.selectedID) { library.selectedID = WindowLayout.halves.id }
+            return library
+        }
+        return Self(selectedID: WindowLayout.presets.first(where: { $0.name == legacyName })?.id ?? WindowLayout.halves.id)
     }
 }
 
 extension CGRect {
-    func matchesWindowFrame(_ other: CGRect) -> Bool {
-        let tolerance: CGFloat = 2
+    func matchesWindowFrame(_ other: CGRect, tolerance: CGFloat = 2) -> Bool {
         return abs(minX - other.minX) <= tolerance && abs(minY - other.minY) <= tolerance
             && abs(maxX - other.maxX) <= tolerance && abs(maxY - other.maxY) <= tolerance
+    }
+}
+
+struct StackPillPlacement {
+    static func approach(_ current: CGFloat, target: CGFloat, response: Double, elapsed: TimeInterval) -> CGFloat {
+        let remaining = (current - target) * exp(-response * max(0, elapsed))
+        return abs(remaining) <= 0.001 ? target : target + remaining
+    }
+
+    var anchor = CGPoint(x: 0.5, y: 1)
+    var dock: ZoneSide?
+
+    func center(in bounds: CGRect) -> CGPoint {
+        CGPoint(x: bounds.minX + anchor.x * bounds.width,
+                y: bounds.minY + anchor.y * bounds.height)
+    }
+
+    mutating func remember(_ center: CGPoint, in bounds: CGRect) {
+        anchor = CGPoint(x: min(max((center.x - bounds.minX) / bounds.width, 0), 1),
+                         y: min(max((center.y - bounds.minY) / bounds.height, 0), 1))
+    }
+
+    static func frame(size: CGSize, near center: CGPoint, dock: ZoneSide? = nil,
+                      in bounds: CGRect) -> CGRect {
+        let size = CGSize(width: min(size.width, bounds.width), height: min(size.height, bounds.height))
+        let x = switch dock {
+        case .left: bounds.minX
+        case .right: bounds.maxX - size.width
+        case nil: min(max(center.x - size.width / 2, bounds.minX), bounds.maxX - size.width)
+        }
+        let y = min(max(center.y - size.height / 2, bounds.minY), bounds.maxY - size.height)
+        return CGRect(x: x, y: y, width: size.width, height: size.height)
+    }
+
+    static func magnetizeCenter(_ center: CGPoint, in bounds: CGRect, dock: ZoneSide?,
+                                captured: inout Bool) -> CGPoint {
+        let offset = dock == nil ? center.x - bounds.midX : center.y - bounds.midY
+        captured = abs(offset) <= (captured ? 18 : 10)
+        guard captured else { return center }
+        return dock == nil ? CGPoint(x: bounds.midX, y: center.y) : CGPoint(x: center.x, y: bounds.midY)
+    }
+
+    static func edgeGap(at x: CGFloat, on side: ZoneSide, in bounds: CGRect) -> CGFloat {
+        side == .left ? x - bounds.minX : bounds.maxX - x
+    }
+
+    static func edgeCaptureDistance(expandedWidth: CGFloat, in bounds: CGRect) -> CGFloat {
+        // Leave room to undock in zones where the horizontal pill fills most of the width.
+        min(expandedWidth / 2 + 18, bounds.width * 0.35)
+    }
+
+    static func hoverBounds(_ frame: CGRect, expanded: Bool) -> CGRect {
+        let inset: CGFloat = expanded ? 17 : 7
+        return frame.insetBy(dx: -inset, dy: -inset)
+    }
+}
+
+struct DisplayLayouts: Equatable, Sendable {
+    var fallback: WindowLayout = .halves
+    var assigned: [String: WindowLayout] = [:]
+
+    func layout(for display: String) -> WindowLayout {
+        assigned[display] ?? fallback
+    }
+
+    func resizing(display: String, divider: String, fraction: Double) -> (DisplayLayouts, WindowLayout)? {
+        let original = layout(for: display)
+        var changed = original
+        changed.root = original.root.resizing(divider, to: fraction)
+        guard changed != original, changed.isValid else { return nil }
+        var result = self
+        if WindowLayout.presets.contains(where: { $0.id == changed.id }) {
+            result.assigned[display] = changed
+        } else {
+            if result.fallback.id == changed.id { result.fallback = changed }
+            result.assigned = result.assigned.mapValues { $0.id == changed.id ? changed : $0 }
+        }
+        return (result, changed)
+    }
+
+}
+
+struct WorkspaceProfile: Codable, Identifiable, Equatable, Sendable {
+    var id = UUID()
+    var name: String
+    let assignments: [String: String]
+}
+
+struct WorkspaceLibrary: Codable, Sendable {
+    var assignments: [String: String] = [:]
+    var profiles: [WorkspaceProfile] = []
+
+    func layouts(in library: LayoutLibrary, adjusted: [String: WindowLayout] = [:]) -> DisplayLayouts {
+        let catalog = Dictionary(uniqueKeysWithValues: library.layouts.map { ($0.id, $0) })
+        let assigned = assignments.compactMapValues { catalog[$0] }
+        return DisplayLayouts(fallback: library.selected, assigned: assigned.merging(adjusted) { _, live in live })
+    }
+
+    func capturedAssignments(for displays: [WindowDisplay], fallback: String) -> [String: String] {
+        var result = assignments
+        for display in displays where result[display.id] == nil {
+            result[display.id] = fallback
+        }
+        return result
+    }
+
+    func nameAvailable(_ name: String, excluding id: UUID? = nil) -> Bool {
+        !name.isEmpty && !profiles.contains { $0.id != id && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }
+    }
+
+    static func restore(from data: Data?) -> Self {
+        guard let data, let library = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
+        return library
     }
 }

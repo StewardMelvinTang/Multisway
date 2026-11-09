@@ -8,10 +8,10 @@ Multisway is a native Mac menu bar utility. The first workflow is to keep a refe
 - Origin: `https://github.com/StewardMelvinTang/Multisway.git`. This is the separate private product repository.
 - Open `Multisway.xcodeproj` and use the shared **Multisway** scheme.
 - Swift 6 language mode, SwiftUI menu and Settings, and Apple frameworks with zero third-party packages. Build settings use a provisional macOS 14 minimum and bundle ID `com.multisway.app`. Verify the minimum OS with a live test before listing it publicly.
-- The shell shows a native menu bar item and provides a permission status and explicit request button in Settings. Window movement, stacks, layouts, and shortcuts are the next work.
+- The native menu bar app supports snapping, stacks, shortcuts, drag previews, custom layouts, linked resizing, workspace profiles, and optional movement from a window’s content area. Settings shows Accessibility permission status and provides an explicit request button.
 - **Development machine:** Apple Silicon, macOS 27.2, Xcode 27.2 (27B52), Swift 6.4.2. Use the [README build command](README.md#run-locally) to keep DerivedData on the internal drive. At setup time, Xcode reported a CoreSimulator version mismatch. This project targets **My Mac**.
 - The current app is ad hoc signed for local use. Developer ID signing and notarization belong to the distribution milestone.
-- Baseline verified on this Mac: Debug and Release built for arm64, both signatures passed strict verification, and the Release app started. Check the Settings interaction and Accessibility grant manually before testing M1.
+- M1 and M2 are in milestone branches. The M5 branch carries the M3 recovery, stack pill, and M4 layout work. [M3 verification](M3-VERIFICATION.md) records the hardware checks still open.
 - Start milestone work from the foundation on `main`. The SSD generated `._*` sidecars inside `.git` during cloning. If Git reports an invalid ref or pack index starting with `._`, inspect `.git` for those sidecars before changing refs or objects.
 
 ## Where code should live
@@ -51,22 +51,40 @@ Keep the app quiet at idle. Start with direct actions and available workspace or
 
 - Test mixed-scale displays, Dock relocation, unplugging or reconnecting a display, sleep or unlock, and apps with minimum window sizes.
 - Preserve stack membership through usable-frame changes and transient AX failures. Bring a managed window back into reach if its display disappears.
-- Decide whether named layouts and a shared resize divider belong in the first public build based on daily use. Treat layout presets and reopening particular documents as separate work.
 
-**Done when:** The layout and stack remain usable after those real-world transitions. Save the Release performance measurements and capture the device and display setup used.
+**Done when:** The layout and stack remain usable after those real-world transitions. The [M3 verification notes](M3-VERIFICATION.md) track the Release measurements, device setup, and remaining physical checks.
 
-### M4 — External beta
+### M4 — Custom layouts and linked resizing
 
+- The native editor builds named layouts from split trees. Layouts retain zone IDs as proportions change and save the selected layout for relaunch.
+- Hover where two snapped windows meet to reveal a thin draggable line. The center grip fades in after the drag begins. Dragging the native window edge also resizes neighboring zones. **Resize Zones** shows grips for empty zones. Both use the same resize transaction and retain stack order and selection. If a neighboring window rejects a native edge drag, the grabbed window realigns to the last accepted boundary on release. Display and session transitions recover to the accepted layout.
+- Debug and Release builds and Core checks passed on My Mac. Four disposable AppKit windows followed both grips through simulated mouse events. The upper stack kept its order and selection, and the lower window's minimum size stopped the divider at the last accepted position. Simulated sleep during a drag left the windows at the saved position after wake. A fresh app process loaded the named layout and its adjusted proportions.
+- For physical acceptance, start from **Wide Left / Two Right** in the editor and save it under a new name. Snap a PDF left, Safari and Notes upper right, and another window lower right. Drag both grips, switch the upper stack in both directions, then relaunch and reselect the saved layout. Try Escape during a drag and repeat on an external display.
+
+### M5 — Workspace profiles and move from anywhere
+
+- Save, apply, rename, and delete workspace profiles from the menu bar. The profile stores references to existing layouts by stable display ID and retains assignments for missing displays. When a profile removes a zone, its stack joins the zone containing its former center. Merged stacks stay together when switching back.
+- Per-display assignments use the same reflow as layout changes. Linked resizing updates all displays using the edited saved layout. Preset adjustments are temporary and local to the display.
+- **Settings → Window Movement** enables the optional move chord, initially **⌥⌘**. The Quartz session event filter claims a matching mouse-down or first drag event on a standard movable window. The Accessibility worker coalesces movement updates. Escape cancels the move, and the filter drains the claimed mouse sequence through mouse-up.
+- Core checks and local Debug and Release builds passed. Disposable windows exercised both dividers, switching from three zones to two and back, and relaunch persistence. Simulated input verified chord capture, filter pass-through with the feature off or the chord absent, Escape, disable during drag, sleep interruption, and Shift snapping into an existing stack. The foreground guard skipped the native input injection test. Physical mouse and trackpad input and monitor reconnection remain open.
+- The pill follows the same style of continuous motion as the MacWindowZone reference and can dock to either side of its zone. For pointer movement, Multisway identifies the top-level window from Window Server geometry and resolves it asynchronously. Pointer drops use a shorter snap animation than keyboard commands. Linked resizing verifies window frame writes in groups.
+- An isolated Edge browser profile passed simulated move and drop tests. The native title-bar path also recognized a simulated Edge move and made it eligible for the zone preview. The probe measured about 11–13 ms from simulated release to verified placement in two runs. Those timings exclude physical input and macOS trackpad gesture recognition. Disposable windows verified inner-edge pill docking and linked resizing with a minimum-size limit.
+- In two 12-second idle samples of the same Release build, moving from anywhere off and on used 0.045 and 0.059 ms of CPU time respectively. Both recorded five interrupt wakeups, and package idle wakeups were one and three. The active tap was present only with the feature on. This is a spot check.
+- For physical acceptance, save a named three-zone layout, snap Safari and Notes into its upper-right zone, and save the workspace. Apply a second profile, return to the first, and check stack switching. Turn on move from anywhere and drag a disposable window from inside its content. Release the chord before mouse-up, then repeat and press Escape.
+
+### M6 — External beta
+
+- Check the pre-beta motion pass on a physical Mac. Try Shift previews, snapping, and reversing a stack bar hover, then repeat with Reduce Motion enabled.
 - Review source and asset provenance, then prepare Developer ID signing, notarization, and the beta download.
 - Run a fresh-user install and permission check. Include a support path and test updates before expanding the beta.
 - Evaluate the open-ended trial and one-time purchase idea after users have tried the core workflow.
 
-Always-on-top, move or resize from anywhere, composite zones, full workspace restoration, and a global Alt-Tab replacement are follow-up candidates.
+Full app and document restoration is separate from workspace profiles. Always-on-top, composite zones, and a global Alt-Tab replacement remain candidates.
 
 ## Prototype and provenance
 
 The reconnected SSD copy at `/Volumes/SHARED SSD 2/CODING/MacWindowZone` documents the earlier snap and restore workflow. The fuller prototype in the prior **Clone and validate MacWindowZone** chat records stacks, linked resizing, and the display/session edge cases above. Use those observations as product requirements. Implement Multisway in this repo from those behaviors and documented platform APIs. The prototype's AnyDrag-derived event rewriting is outside the first milestones. Track the origin and license of any third-party assets or dependencies and review them before external distribution.
 
-## Prompt for the engineer
+## Continuing engineering
 
-> Work in `/Volumes/SHARED SSD 2/CODING/Multisway`. Read AGENTS.md, README.md, and HANDOFF.md. Start the branch `m1/window-placement-and-stacks` from the `main` foundation and check the baseline on My Mac. Implement M1 only. Start with menu-driven placement and one stack, then add shortcuts. Build and report the checks you can run and the physical Mac steps I should try. Use the MacWindowZone behaviors as reference and keep the implementation independent.
+Use the checkout and internal DerivedData build in the README. Preserve the local M3 baseline and run the Core checks before live testing. Keep changes on the milestone branch for review, and obtain separate authorization to commit, push, or publish.

@@ -21,23 +21,50 @@ Use internal storage for DerivedData. The SSD holds the checkout, and `._*` file
 
 ## Place and switch windows
 
-Choose **Equal Halves** or **Narrow Left / Wide Right** (40/60) in the menu bar item's **Layout** menu. Focus a window, then choose **Snap Left** or **Snap Right**. Each additional window snapped to the same side joins that zone's stack.
+Choose **Equal Halves**, **Narrow Left / Wide Right** (40/60), **Wide Left / Two Right**, or a saved layout in the menu bar item's **Layout** menu. Focus a window and choose its zone from the snap commands. Each additional window snapped into that zone joins its stack.
 
-While a window in the stack is focused, use **Next Window in Stack** or **Previous Window in Stack**. If focus is outside a managed window, switching uses the last-used zone. A window leaves its stack when it closes or its frame moves away from the snapped frame.
+While a window in the stack is focused, use **Next Window in Stack** or **Previous Window in Stack**. If focus is outside a managed window, switching uses the last-used zone. Closing or moving a snapped window out removes it from the stack. Zooming or resizing it independently hides it from the switcher until it returns to its snapped frame.
 
-The default global shortcuts are **⌃⌥1** and **⌃⌥2** for snapping and **⌃⌥3** and **⌃⌥4** for switching. In **Settings**, choose a different number or **Off** for each action.
+The default global shortcuts are **⌃⌥1** and **⌃⌥2** for snapping to the first two numbered zones and **⌃⌥3** and **⌃⌥4** for switching. In **Settings**, choose a different number or **Off** for each action.
 
 ## Drag to snap and pick a window
 
 Hold **Shift** before grabbing a window's title bar or press it while already dragging. Move the window until a zone highlights, then release the mouse button with **Shift** held to snap. Release **Shift** before letting go for a free drop, or press **Escape** to cancel the preview. A free drop from a stack restores the window's earlier size around the point you grabbed.
 
-When two or more snapped windows share a zone, a tab bar appears near the top while a member is focused. Hover over the app icons to reveal window titles. Click a tab to raise that window. Turn off **Show tabs when windows share a zone** in **Settings** to hide the automatic bar.
+When two or more snapped windows share a zone, a pill appears near the top while a member is focused. Move the pointer near it to reveal window titles, then move farther away to collapse it. Click a tab to raise its window. Drag the pill within its zone or toward either side of the zone to dock it vertically. Pull it back inward to undock.
+
+The expanded pill’s **×** hides it until you next snap a window into that zone. You can also turn **Show tabs when windows share a zone** off and back on in **Settings** to show it again. Use **Window Stacks** settings to adjust pill size and opacity or enable **Reduce Motion**. The pill catches the center of its zone as you drag along its current orientation. Choose **Follow System**, **Light**, or **Dark** under **Appearance**.
 
 Choose **Show Stack Switcher…** or press **⌃⌥5** for the keyboard picker. Use **↑ / ↓** and **Return** to open a window, or **Escape** to dismiss the picker. Stacks are rebuilt by snapping windows in each session.
 
+## Create and resize layouts
+
+1. Open **Layout → Edit Layouts…** to show the editor over the selected display. Choose a preset or a saved layout.
+2. Right-click a zone and choose a split direction, or select a zone and use **Split**. Drag the dividers on the overlay to resize the zones.
+3. Enter a name and choose **Save and Apply**. Saved layouts stay in the **Layout** menu after relaunch.
+4. Hover where two snapped windows meet. A thin line marks their shared boundary. Drag the line or the window edge to resize both zones together. The center grip appears while you drag. **Layout → Resize Zones** can also show grips for empty zones.
+
+Each display uses its own usable bounds. With multiple displays connected, choose **Layout → Display** before assigning or editing a layout. Snap commands and shortcuts target the display containing the focused window. Resizing a saved layout updates every display that uses it and saves the proportions for relaunch. Resizing a built-in preset adjusts it on that display for the current session. Select the preset again to restore its default proportions. When a window cannot fit, the linked zones keep their last accepted position. If you dragged the native window edge past that position, the window realigns on mouse-up. Outer edges and unsnapped windows resize independently.
+
+## Save a workspace profile
+
+Choose **Workspaces → Save Current Workspace…** to name the current layout assignments. Choose the profile from **Workspaces** to apply it. Use **Workspaces → Manage Workspaces** to rename or delete it.
+
+Profiles refer to the saved layouts in the **Layout** menu. Save a resized preset as a named layout if you want to keep its adjusted proportions in a workspace. Profiles retain assignments for disconnected displays and use the fallback layout on displays that have no assignment. If a layout has fewer zones, Multisway keeps stacks whose zone IDs still exist and merges a removed zone into the zone containing its former center. The merged stack stays together if you switch back. Profiles save layout assignments only.
+
+## Move a window from its content area
+
+In **Settings → Window Movement**, turn on **Move windows from anywhere** and choose a chord under **Hold to Move**. The default is **⌥⌘**. Hold the chord before pressing the left mouse button inside a movable window, then drag. Once the move starts, you can release the chord before mouse-up. Press **Escape** to cancel and return the window to its starting position. To snap, hold **Shift** before or during the move and release over the highlighted zone.
+
+## Display and sleep recovery
+
+Multisway keeps existing stacks together when the Dock or display geometry changes. If a display disconnects, its stacks move to the matching zones on the primary display and merge with any stack already there. The windows stay on the primary display after reconnecting, and the returning display gets its saved layout assignment. When an app enforces a larger minimum size, Multisway keeps the window's title bar reachable and preserves its stack membership.
+
+See [M3 verification](M3-VERIFICATION.md) for the Release measurements and physical test steps.
+
 ## Run Core checks
 
-From the checkout, compile and run the layout, stack and drag checks independently of the app.
+From the checkout, compile and run the layout, stack, drag and display recovery checks independently of the app.
 
 ```sh
 check_dir=$(mktemp -d)
