@@ -11,10 +11,11 @@ final class TitleBarDragMonitor {
         let displays: [WindowDisplay]
         let layout: DisplayLayouts
         var pointer: CGPoint
-        var modifier: DragSnapModifier
+        var flags: CGEventFlags
+        var selection = DragSnapSelection()
         var accepted: WindowController.NativeDrag?
-        var release: (point: CGPoint, shifting: Bool)?
-        var sampledShift: Bool
+        var release: (point: CGPoint, flags: CGEventFlags)?
+        var sampledFlags: CGEventFlags
         var sharedEdge: Bool { accepted == .sharedEdge }
         var confirmed = false
         var checking = false
@@ -25,10 +26,11 @@ final class TitleBarDragMonitor {
         var buttonReleasedAt: TimeInterval?
     }
 
+    private static let snapFlags: CGEventFlags = [.maskShift, .maskCommand]
     private let log = Logger(subsystem: "com.multisway.app", category: "Drag")
     private let windows: WindowController
     private let layout: () -> DisplayLayouts
-    private let preview: (WindowLayout.Zone?, String?) -> Void
+    private let preview: (SnapRegion?) -> Void
     private let edgeFinished: @MainActor @Sendable () -> Void
     private let edgeFeedback: (CGPoint?, CGPoint?) -> Void
     private var mouseDownMonitor: Any?
@@ -41,7 +43,7 @@ final class TitleBarDragMonitor {
     private var gesture: Gesture?
 
     init(windows: WindowController, layout: @escaping () -> DisplayLayouts,
-         preview: @escaping (WindowLayout.Zone?, String?) -> Void,
+         preview: @escaping (SnapRegion?) -> Void,
          edgeFinished: @escaping @MainActor @Sendable () -> Void = {},
          edgeFeedback: @escaping (CGPoint?, CGPoint?) -> Void = { _, _ in }) {
         self.windows = windows
@@ -66,7 +68,7 @@ final class TitleBarDragMonitor {
             mouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
                 guard let self else { return }
                 self.mouseDown(at: self.pointer(for: event),
-                                shifting: event.modifierFlags.contains(.shift),
+                                flags: self.flags(for: event),
                                 windowNumber: event.cgEvent.flatMap(mouseWindowNumber))
             }
         }
@@ -96,17 +98,19 @@ final class TitleBarDragMonitor {
                                           callback: { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
             let point = event.location
-            let shifting = event.flags.contains(.maskShift)
-                || (type == .leftMouseUp && CGEventSource.flagsState(.combinedSessionState).contains(.maskShift))
+            var flags = event.flags
+            if type == .leftMouseUp, CGEventSource.flagsState(.combinedSessionState).contains(.maskShift) {
+                flags.insert(.maskShift)
+            }
             let number = type == .leftMouseDown ? mouseWindowNumber(event) : nil
             MainActor.assumeIsolated {
                 let monitor = Unmanaged<TitleBarDragMonitor>.fromOpaque(context).takeUnretainedValue()
                 switch type {
-                case .leftMouseDown: monitor.mouseDown(at: point, shifting: shifting, windowNumber: number)
-                case .leftMouseDragged: monitor.dragged(to: point, shifting: shifting)
-                case .leftMouseUp: monitor.finish(at: point, shifting: shifting)
+                case .leftMouseDown: monitor.mouseDown(at: point, flags: flags, windowNumber: number)
+                case .leftMouseDragged: monitor.dragged(to: point, flags: flags)
+                case .leftMouseUp: monitor.finish(at: point, flags: flags)
                 case .flagsChanged:
-                    if let pointer = monitor.gesture?.pointer { monitor.updatePointer(pointer, shifting: shifting) }
+                    if let pointer = monitor.gesture?.pointer { monitor.updatePointer(pointer, flags: flags) }
                 case .tapDisabledByTimeout:
                     if let tap = monitor.sessionTap { CGEvent.tapEnable(tap: tap, enable: true) }
                 default: break
@@ -131,15 +135,15 @@ final class TitleBarDragMonitor {
         }
     }
 
-    private func mouseDown(at point: CGPoint, shifting: Bool, windowNumber: CGWindowID?) {
+    private func mouseDown(at point: CGPoint, flags: CGEventFlags, windowNumber: CGWindowID?) {
         cancel()
         guard AccessibilityPermission.isGranted else { return }
         let displays = WindowDisplay.connected
         guard let display = displays.first(where: { $0.usableBounds.contains(point) }) else { return }
 
         let newGesture = Gesture(start: point, display: display, displays: displays, layout: layout(), pointer: point,
-                                 modifier: DragSnapModifier(shifting: shifting),
-                                 sampledShift: CGEventSource.flagsState(.combinedSessionState).contains(.maskShift))
+                                 flags: flags, sampledFlags: CGEventSource.flagsState(.combinedSessionState)
+                                    .intersection(Self.snapFlags))
         gesture = newGesture
         let token = newGesture.token
         windows.beginDrag(token, at: point, windowNumber: windowNumber) { [weak self] accepted in
@@ -147,7 +151,7 @@ final class TitleBarDragMonitor {
             guard let accepted else { self.cancel(); return }
             self.gesture?.accepted = accepted
             if let release = self.gesture?.release {
-                self.finish(at: release.point, shifting: release.shifting)
+                self.finish(at: release.point, flags: release.flags)
             } else {
                 self.confirmMovement()
             }
@@ -199,11 +203,12 @@ final class TitleBarDragMonitor {
             return
         }
         let point = pointer()
-        let sampledShift = CGEventSource.flagsState(.combinedSessionState).contains(.maskShift)
-        let shifting = sampledShift == current.sampledShift ? current.modifier.shifting : sampledShift
-        gesture?.sampledShift = sampledShift
+        let sampled = CGEventSource.flagsState(.combinedSessionState).intersection(Self.snapFlags)
+        let changed = sampled.symmetricDifference(current.sampledFlags)
+        let flags = current.flags.subtracting(changed).union(sampled.intersection(changed))
+        gesture?.sampledFlags = sampled
         if sessionTap.map({ CGEvent.tapIsEnabled(tap: $0) }) == true {
-            updatePointer(point, shifting: shifting)
+            updatePointer(point, flags: flags)
             return
         }
         if CGEventSource.buttonState(.combinedSessionState, button: .left)
@@ -211,24 +216,24 @@ final class TitleBarDragMonitor {
             gesture?.buttonReleasedAt = nil
         } else if let releasedAt = current.buttonReleasedAt {
             if now - releasedAt >= 0.09 {
-                finish(at: point, shifting: shifting)
+                finish(at: point, flags: flags)
                 return
             }
         } else {
             gesture?.buttonReleasedAt = now
         }
-        updatePointer(point, shifting: shifting)
+        updatePointer(point, flags: flags)
     }
 
-    private func dragged(to point: CGPoint, shifting: Bool) {
+    private func dragged(to point: CGPoint, flags: CGEventFlags) {
         gesture?.buttonReleasedAt = nil
-        updatePointer(point, shifting: shifting)
+        updatePointer(point, flags: flags)
     }
 
-    private func updatePointer(_ point: CGPoint, shifting: Bool) {
+    private func updatePointer(_ point: CGPoint, flags: CGEventFlags) {
         guard let gesture, gesture.release == nil else { return }
         self.gesture?.pointer = point
-        self.gesture?.modifier.update(shifting: shifting)
+        self.gesture?.flags = flags
         if gesture.sharedEdge {
             let now = ProcessInfo.processInfo.systemUptime
             guard let current = self.gesture, !current.checking, now >= current.nextCheck else { return }
@@ -245,25 +250,26 @@ final class TitleBarDragMonitor {
         confirmMovement()
     }
 
-    private func finish(at point: CGPoint, shifting: Bool) {
+    private func finish(at point: CGPoint, flags: CGEventFlags) {
         guard var current = gesture else { return }
         if current.accepted == nil {
-            if current.release == nil { gesture?.release = (point, shifting) }
+            if current.release == nil { gesture?.release = (point, flags) }
             return
         }
-        current.modifier.update(shifting: shifting)
+        let region = current.selection.update(at: point, flags: flags, layout: current.layout,
+                                              displays: current.displays, moving: true)
         endTracking()
         if current.sharedEdge {
             windows.trackEdgeResize(current.token, finished: true, completion: edgeFinished)
             return
         }
-        guard current.modifier.wasEngaged else {
+        guard current.selection.wasEngaged else {
             windows.cancelDrag(current.token)
             return
         }
         let destination = current.displays.first { $0.bounds.contains(point) } ?? current.display
-        windows.finishDrag(current.token, at: point, display: destination, layout: current.layout,
-                           snapping: current.modifier.shifting, movementConfirmed: current.confirmed)
+        windows.finishDrag(current.token, at: point, display: destination, region: region,
+                           movementConfirmed: current.confirmed)
     }
 
     private func track(_ event: NSEvent) {
@@ -273,19 +279,19 @@ final class TitleBarDragMonitor {
             if Int(event.keyCode) == kVK_Escape { cancel() }
         case .flagsChanged:
             if let point = gesture?.pointer {
-                updatePointer(point, shifting: event.modifierFlags.contains(.shift))
+                updatePointer(point, flags: flags(for: event))
             }
         case .leftMouseDragged:
-            dragged(to: pointer(for: event), shifting: event.modifierFlags.contains(.shift))
+            dragged(to: pointer(for: event), flags: flags(for: event))
         case .leftMouseUp:
-            finish(at: pointer(for: event), shifting: event.modifierFlags.contains(.shift))
+            finish(at: pointer(for: event), flags: flags(for: event))
         default:
             break
         }
     }
 
     private func confirmMovement() {
-        guard var current = gesture, current.accepted == .titleBar, current.modifier.shifting,
+        guard var current = gesture, current.accepted == .titleBar, current.flags.contains(.maskShift),
               !current.confirmed, !current.checking,
               hypot(current.pointer.x - current.start.x, current.pointer.y - current.start.y) >= 6,
               ProcessInfo.processInfo.systemUptime >= current.nextCheck else { return }
@@ -307,14 +313,17 @@ final class TitleBarDragMonitor {
         }
     }
 
+    private func flags(for event: NSEvent) -> CGEventFlags {
+        event.cgEvent?.flags ?? CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue))
+    }
+
     private func updatePreview() {
-        guard let current = gesture, current.confirmed, current.modifier.shifting,
-              let display = current.displays.first(where: { $0.usableBounds.contains(current.pointer) }),
-              let zone = current.layout.layout(for: display.id).zone(at: current.pointer, in: display.usableBounds) else {
-            preview(nil, nil)
-            return
-        }
-        preview(zone, display.id)
+        guard var current = gesture else { return }
+        let moving = current.confirmed || hypot(current.pointer.x - current.start.x, current.pointer.y - current.start.y) >= 6
+        let region = current.selection.update(at: current.pointer, flags: current.flags, layout: current.layout,
+                                              displays: current.displays, moving: moving)
+        gesture = current
+        preview(current.confirmed ? region : nil)
     }
 
     private func endTracking() {
@@ -328,6 +337,6 @@ final class TitleBarDragMonitor {
         trackingMonitor = nil
         localMonitor = nil
         escapeMonitor = nil
-        preview(nil, nil)
+        preview(nil)
     }
 }

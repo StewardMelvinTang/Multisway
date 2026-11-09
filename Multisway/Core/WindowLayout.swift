@@ -26,7 +26,23 @@ struct WindowDisplay: Equatable, Sendable {
 
 struct ZoneID: Hashable, Sendable {
     let display: String
-    let key: String
+    let keys: [String]
+
+    init(display: String, key: String) {
+        self.init(display: display, keys: [key])
+    }
+
+    init(display: String, keys: [String]) {
+        precondition(!keys.isEmpty)
+        self.display = display
+        self.keys = Set(keys).sorted()
+    }
+}
+
+struct SnapRegion: Equatable, Sendable {
+    let id: ZoneID
+    let frame: CGRect
+    let title: String
 }
 
 enum SplitAxis: String, Codable, CaseIterable, Sendable {
@@ -129,6 +145,36 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
         geometry(in: bounds).zones.first { $0.frame.contains(point) }
     }
 
+    func region(_ id: ZoneID, in bounds: CGRect) -> SnapRegion? {
+        let members = geometry(in: bounds).zones.filter { id.keys.contains($0.id) }
+        guard let first = members.first, members.count == id.keys.count else { return nil }
+        let frame = members.dropFirst().reduce(first.frame) { $0.union($1.frame) }
+        let title = members.count == 1 ? first.title : "\(members.count) Zones"
+        return SnapRegion(id: id, frame: frame, title: title)
+    }
+
+    func region(from anchor: ZoneID?, to point: CGPoint, on display: WindowDisplay) -> SnapRegion? {
+        let zones = geometry(in: display.usableBounds).zones
+        guard let hovered = zones.first(where: { $0.frame.contains(point) }) else { return nil }
+        var members = [hovered]
+        var frame = hovered.frame
+        if let anchor, anchor.display == display.id,
+           let first = zones.first(where: { $0.id == anchor.keys.first }), first.id != hovered.id {
+            members.append(first)
+            frame = frame.union(first.frame)
+            // A window is rectangular. Include whole zones where the span
+            // would otherwise cover only part of a neighboring zone.
+            while let next = zones.first(where: { zone in
+                !members.contains(where: { $0.id == zone.id }) && !frame.intersection(zone.frame).isEmpty
+            }) {
+                members.append(next)
+                frame = frame.union(next.frame)
+            }
+        }
+        let id = ZoneID(display: display.id, keys: members.map(\.id))
+        return SnapRegion(id: id, frame: frame, title: members.count == 1 ? hovered.title : "\(members.count) Zones")
+    }
+
     func geometry(in bounds: CGRect) -> (zones: [Zone], dividers: [Divider]) {
         var zones: [Zone] = []
         var dividers: [Divider] = []
@@ -209,13 +255,14 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
         }
     }
 
-    func destination(for key: String, from oldLayout: Self?) -> String {
-        if zones.contains(where: { $0.id == key }) { return key }
-        if let old = oldLayout?.frame(for: key, in: Self.labelBounds),
+    func destination(for source: ZoneID, on display: String, from oldLayout: Self?) -> ZoneID {
+        let matching = ZoneID(display: display, keys: source.keys)
+        if region(matching, in: Self.labelBounds) != nil { return matching }
+        if let old = oldLayout?.region(source, in: Self.labelBounds)?.frame,
            let replacement = zone(at: CGPoint(x: old.midX, y: old.midY), in: Self.labelBounds) {
-            return replacement.id
+            return ZoneID(display: display, key: replacement.id)
         }
-        return zones[0].id
+        return ZoneID(display: display, key: zones[0].id)
     }
 
     var isValid: Bool {

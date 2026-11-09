@@ -8,13 +8,13 @@ final class ZonePreview {
     private var fades: [ZoneID: UUID] = [:]
     private var visibleSide: ZoneID?
 
-    func update(zone: WindowLayout.Zone?, display: String?) {
-        let side = zone.flatMap { zone in display.map { ZoneID(display: $0, key: zone.id) } }
+    func update(_ region: SnapRegion?) {
+        let side = region?.id
         guard side != visibleSide else { return }
         let animate = !MotionPreference.reduce
         if let old = visibleSide { fadeOut(old, animate: animate) }
         visibleSide = side
-        guard let side, let zone else { return }
+        guard let side, let region else { return }
         fades[side] = nil
 
         let window: NSPanel
@@ -31,10 +31,10 @@ final class ZonePreview {
             window.hidesOnDeactivate = false
             window.collectionBehavior = [.transient, .ignoresCycle]
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: PreviewSurface(title: zone.title))
+            window.contentView = NSHostingView(rootView: PreviewSurface(title: side.keys.count == 1 ? "\(region.title) Zone" : region.title))
             panels[side] = window
         }
-        window.setFrame(WindowDisplay.appKitFrame(zone.frame).insetBy(dx: 4, dy: 4), display: true)
+        window.setFrame(WindowDisplay.appKitFrame(region.frame).insetBy(dx: 4, dy: 4), display: true)
         if !window.isVisible {
             window.alphaValue = animate ? 0 : 1
             window.orderFrontRegardless()
@@ -52,7 +52,7 @@ final class ZonePreview {
     private func fadeOut(_ side: ZoneID, animate: Bool) {
         guard let window = panels[side] else { return }
         if !animate {
-            window.orderOut(nil)
+            hide(window, for: side)
             return
         }
         let fade = UUID()
@@ -61,7 +61,16 @@ final class ZonePreview {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120)) { [weak self, weak window] in
             guard let self, self.fades[side] == fade else { return }
             self.fades[side] = nil
-            window?.orderOut(nil)
+            if let window { self.hide(window, for: side) }
+        }
+    }
+
+    private func hide(_ panel: NSPanel, for side: ZoneID) {
+        if side.keys.count == 1 {
+            panel.orderOut(nil)
+        } else {
+            panels.removeValue(forKey: side)
+            panel.close()
         }
     }
 
@@ -87,7 +96,7 @@ private struct PreviewSurface: View {
                     .strokeBorder(Color.accentColor, lineWidth: contrast == .increased ? 3 : 2)
             }
             .overlay {
-                Text("\(title) Zone")
+                Text(title)
                     .font(.headline)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 8)

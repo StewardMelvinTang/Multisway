@@ -39,7 +39,7 @@ struct WindowStacks {
     var occupiedZones: [ZoneID] {
         zones.keys.sorted { lhs, rhs in
             if lhs.display != rhs.display { return lhs.display < rhs.display }
-            return lhs.key < rhs.key
+            return lhs.keys.lexicographicallyPrecedes(rhs.keys)
         }
     }
 

@@ -37,17 +37,20 @@ struct TitleBarDrag {
     }
 }
 
-struct DragSnapModifier {
-    private(set) var shifting: Bool
-    private(set) var wasEngaged: Bool
+struct DragSnapSelection {
+    private(set) var wasEngaged = false
+    private var anchor: ZoneID?
 
-    init(shifting: Bool) {
-        self.shifting = shifting
-        wasEngaged = shifting
-    }
-
-    mutating func update(shifting: Bool) {
-        self.shifting = shifting
+    mutating func update(at point: CGPoint, flags: CGEventFlags, layout: DisplayLayouts,
+                         displays: [WindowDisplay], moving: Bool) -> SnapRegion? {
+        let shifting = flags.contains(.maskShift)
         wasEngaged = wasEngaged || shifting
+        let combining = shifting && flags.contains(.maskCommand)
+        if !combining { anchor = nil }
+        guard shifting, moving, let display = displays.first(where: { $0.usableBounds.contains(point) }),
+              let region = layout.layout(for: display.id).region(from: anchor, to: point, on: display)
+        else { return nil }
+        if combining && anchor?.display != display.id { anchor = region.id }
+        return region
     }
 }

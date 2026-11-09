@@ -504,13 +504,12 @@ final class WindowController: @unchecked Sendable {
     }
 
     func finishPointerMove(_ token: UUID, at point: CGPoint, display: WindowDisplay,
-                           layout: DisplayLayouts, snapping: Bool) {
+                           region: SnapRegion?) {
         queue.async {
             guard let drag = self.currentDrag(token) else { self.clearDrag(token); return }
             self.commandDisplayRevision = drag.revision
-            if snapping, layout.layout(for: display.id).zone(at: point, in: display.usableBounds) != nil,
-               let frame = self.dragFrame(drag) {
-                self.applyDrop(drag, from: frame, at: point, display: display, layout: layout, snapping: true)
+            if let region, let frame = self.dragFrame(drag) {
+                self.applyDrop(drag, from: frame, at: point, display: display, region: region)
                 return
             }
             let origin = drag.gesture.movedOrigin(at: point)
@@ -523,11 +522,11 @@ final class WindowController: @unchecked Sendable {
                 return
             }
             guard !frame.matchesWindowFrame(drag.gesture.frame) else { self.clearDrag(token); return }
-            if !snapping, drag.member == nil, !display.hasReachableTitleBar(frame) {
+            if region == nil, drag.member == nil, !display.hasReachableTitleBar(frame) {
                 let reachable = display.reachableFrame(size: frame.size, near: frame.origin)
                 _ = self.place(drag.window, from: frame, at: reachable)
             }
-            self.applyDrop(drag, from: frame, at: point, display: display, layout: layout, snapping: snapping)
+            self.applyDrop(drag, from: frame, at: point, display: display, region: region)
         }
     }
 
@@ -558,20 +557,20 @@ final class WindowController: @unchecked Sendable {
     }
 
     func finishDrag(_ token: UUID, at point: CGPoint, display: WindowDisplay,
-                    layout: DisplayLayouts, snapping: Bool, movementConfirmed: Bool = false) {
+                    region: SnapRegion?, movementConfirmed: Bool = false) {
         queue.async {
             let generation = self.focusGeneration
             // The session tap sees mouse-up before the target app. Give the
             // native drag one frame to commit before writing our snap frame.
             self.queue.asyncAfter(deadline: .now() + .milliseconds(16)) {
-                self.finishNativeDrop(token, at: point, display: display, layout: layout, snapping: snapping,
+                self.finishNativeDrop(token, at: point, display: display, region: region,
                                       movementConfirmed: movementConfirmed, generation: generation, retries: 3)
             }
         }
     }
 
     private func finishNativeDrop(_ token: UUID, at point: CGPoint, display: WindowDisplay,
-                                  layout: DisplayLayouts, snapping: Bool, movementConfirmed: Bool,
+                                  region: SnapRegion?, movementConfirmed: Bool,
                                   generation: Int, retries: Int) {
         guard generation == focusGeneration, let native = nativeDrag, native.token == token,
               native.revision == displayState.withLock({ $0.revision }), permissionAvailable()
@@ -585,11 +584,11 @@ final class WindowController: @unchecked Sendable {
                                   gesture: native.gesture, member: member, windowNumber: native.number,
                                   motionRevision: native.motionRevision)
             dragTarget = drag
-            applyDrop(drag, from: actual, at: point, display: display, layout: layout, snapping: snapping)
+            applyDrop(drag, from: actual, at: point, display: display, region: region)
         } else if retries > 0 {
             // Quartz and Accessibility may publish the final bounds on different frames.
             queue.asyncAfter(deadline: .now() + .milliseconds(22)) {
-                self.finishNativeDrop(token, at: point, display: display, layout: layout, snapping: snapping,
+                self.finishNativeDrop(token, at: point, display: display, region: region,
                                       movementConfirmed: movementConfirmed, generation: generation, retries: retries - 1)
             }
         } else {
@@ -598,14 +597,13 @@ final class WindowController: @unchecked Sendable {
     }
 
     private func applyDrop(_ drag: DragTarget, from frame: CGRect, at point: CGPoint,
-                           display: WindowDisplay, layout: DisplayLayouts, snapping: Bool) {
+                           display: WindowDisplay, region: SnapRegion?) {
         defer { clearDrag(drag.token) }
         commandDisplayRevision = drag.revision
         focusGeneration += 1
         report(nil)
-        let selected = layout.layout(for: display.id)
-        if snapping, let target = selected.zone(at: point, in: display.usableBounds) {
-            snap(drag.window, from: frame, to: target.id, layout: selected, display: display,
+        if let region {
+            snap(drag.window, from: frame, to: region, display: display,
                  restoreSize: drag.gesture.frame.size, motionRevision: drag.motionRevision, interactive: true)
         } else if let member = drag.member, display.bounds.contains(point) {
             let restored = drag.gesture.restoredFrame(size: member.restoreSize, at: point, in: display.usableBounds)
@@ -909,22 +907,23 @@ final class WindowController: @unchecked Sendable {
             report("That zone isn’t in this display’s layout.")
             return
         }
-        snap(focused, from: original, to: zones[slot].id, layout: selected, display: display,
+        let id = ZoneID(display: display.id, key: zones[slot].id)
+        guard let region = selected.region(id, in: display.usableBounds) else { return }
+        snap(focused, from: original, to: region, display: display,
              restoreSize: original.size, motionRevision: motionRevision)
     }
 
-    private func snap(_ focused: Window, from original: CGRect, to key: String, layout: WindowLayout,
+    private func snap(_ focused: Window, from original: CGRect, to region: SnapRegion,
                       display: WindowDisplay, restoreSize: CGSize, motionRevision: Int?, interactive: Bool = false) {
-        let zone = ZoneID(display: display.id, key: key)
-        guard let target = layout.frame(for: key, in: display.usableBounds), !target.isEmpty else { return }
+        guard region.id.display == display.id, !region.frame.isEmpty else { return }
         let existingID = id(for: focused)
         let slide = display.hasReachableTitleBar(original) ? motionRevision : nil
-        let placedFrame = place(focused, from: original, at: target, motionRevision: slide,
+        let placedFrame = place(focused, from: original, at: region.frame, motionRevision: slide,
                                 interactive: interactive)
         guard displaysAreCurrent else { return }
         guard let actual = placedFrame else {
             if let existingID { _ = reconcile(existingID) }
-            report("The window couldn’t fit in the selected zone.")
+            report("The window couldn’t fit in the selected area.")
             return
         }
 
@@ -933,7 +932,7 @@ final class WindowController: @unchecked Sendable {
             windows[id] = focused
             observe(focused)
         }
-        stacks.place(id, in: zone, frame: actual, restoreSize: restoreSize)
+        stacks.place(id, in: region.id, frame: actual, restoreSize: restoreSize)
         pendingRecovery.remove(id)
         notifyStackChanged()
     }
@@ -966,9 +965,9 @@ final class WindowController: @unchecked Sendable {
             let old = previous.layout(for: display.id)
             let new = layout.layout(for: display.id)
             guard old != new else { continue }
-            let oldFrames = Dictionary(uniqueKeysWithValues: old.geometry(in: display.usableBounds).zones.map { ($0.id, $0.frame) })
-            for region in new.geometry(in: display.usableBounds).zones where oldFrames[region.id] != region.frame {
-                let zone = ZoneID(display: display.id, key: region.id)
+            for zone in stacks.occupiedZones where zone.display == display.id {
+                guard let region = new.region(zone, in: display.usableBounds),
+                      region.frame != old.region(zone, in: display.usableBounds)?.frame else { continue }
                 for member in stacks.members(in: zone) {
                     guard displaysAreCurrent else { return false }
                     guard let window = windows[member.id] else { continue }
@@ -1066,10 +1065,9 @@ final class WindowController: @unchecked Sendable {
         if !pendingOnly {
             for source in stacks.occupiedZones {
                 let display = displays.first { $0.id == source.display } ?? primary
-                let key = layout.layout(for: display.id).destination(
-                    for: source.key, from: settledLayouts?.layout(for: source.display)
+                let fallback = layout.layout(for: display.id).destination(
+                    for: source, on: display.id, from: settledLayouts?.layout(for: source.display)
                 )
-                let fallback = ZoneID(display: display.id, key: key)
                 if source != fallback {
                     pendingRecovery.formUnion(stacks.members(in: source).map(\.id))
                     stacks.moveStack(from: source, to: fallback, preferIncomingSelection: source.display != display.id)
@@ -1122,7 +1120,7 @@ final class WindowController: @unchecked Sendable {
             }
             guard all || geometryChanged || layoutChanged || pendingRecovery.contains(member.id)
                     || !observed.matchesWindowFrame(member.frame) else { continue }
-            guard let target = selected.frame(for: source.key, in: destination.usableBounds), !target.isEmpty else { continue }
+            guard let target = selected.region(source, in: destination.usableBounds)?.frame, !target.isEmpty else { continue }
             let placed = place(window, from: observed, at: target)
             guard displaysAreCurrent else { return }
             if let placed {
@@ -1197,7 +1195,7 @@ final class WindowController: @unchecked Sendable {
                                displays: [WindowDisplay]) -> StackSnapshot? {
         let members = stacks.members(in: zone)
         guard members.count >= 2, let display = displays.first(where: { $0.id == zone.display }),
-              let region = layout.layout(for: display.id).geometry(in: display.usableBounds).zones.first(where: { $0.id == zone.key })
+              let region = layout.layout(for: display.id).region(zone, in: display.usableBounds)
         else { return nil }
         let choices = members.enumerated().compactMap { index, member -> StackChoice? in
             guard reconcile(member.id) != nil, let window = windows[member.id] else { return nil }
@@ -1567,7 +1565,7 @@ final class WindowController: @unchecked Sendable {
                       let member = stacks.member(id), let layout = settledLayouts,
                       let zone = stacks.zone(of: id),
                       let display = settledDisplays.first(where: { $0.id == zone.display }) else { return nil }
-                let target = layout.layout(for: zone.display).frame(for: zone.key, in: display.usableBounds)
+                let target = layout.layout(for: zone.display).region(zone, in: display.usableBounds)?.frame
                 if let target, observed.matchesWindowFrame(target) {
                     pendingRecovery.remove(id)
                     stacks.updateFrame(of: id, in: zone, to: observed)

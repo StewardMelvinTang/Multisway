@@ -70,8 +70,8 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     })
     private lazy var drag = TitleBarDragMonitor(windows: windows, layout: { [weak self] in
         self?.displayLayouts ?? DisplayLayouts()
-    }, preview: { [weak self] zone, display in
-        self?.updatePreview(zone, display: display)
+    }, preview: { [weak self] region in
+        self?.updatePreview(region)
     }, edgeFinished: { [weak self] in
         guard let self else { return }
         if self.layoutSavePending { self.persistLayouts() }
@@ -81,8 +81,8 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     })
     private lazy var pointerMove = PointerMoveMonitor(windows: windows, layout: { [weak self] in
         self?.displayLayouts ?? DisplayLayouts()
-    }, preview: { [weak self] zone, display in
-        self?.updatePreview(zone, display: display)
+    }, preview: { [weak self] region in
+        self?.updatePreview(region)
     }, onGrab: { [weak self] in
         guard let self else { return }
         self.drag.cancel()
@@ -112,14 +112,14 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
                                      && AccessibilityPermission.isGranted)
     }
 
-    private func updatePreview(_ zone: WindowLayout.Zone?, display: String?) {
-        let showing = zone != nil
+    private func updatePreview(_ region: SnapRegion?) {
+        let showing = region != nil
         if showing != showingDragPreview {
             showingDragPreview = showing
             if showing { dismissSwitcher() }
             refreshStackBar()
         }
-        preview.update(zone: zone, display: display)
+        preview.update(region)
     }
 
     private lazy var shortcuts = GlobalShortcuts { [weak self] action in

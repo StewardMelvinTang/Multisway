@@ -31,6 +31,8 @@ The default global shortcuts are **⌃⌥1** and **⌃⌥2** for snapping to the
 
 Hold **Shift** before grabbing a window's title bar or press it while already dragging. Move the window until a zone highlights, then release the mouse button with **Shift** held to snap. Release **Shift** before letting go for a free drop, or press **Escape** to cancel the preview. A free drop from a stack restores the window's earlier size around the point you grabbed.
 
+To span zones, keep **Shift** held, press **Command** over the first zone, and drag to another zone on the same display. The highlight shows the full rectangle the window will fill. Hold both keys through the drop, or release **Command** to return to a single zone. Windows dropped on the same span share their own stack.
+
 When two or more snapped windows share a zone, a pill appears near the top while a member is focused. Move the pointer near it to reveal window titles, then move farther away to collapse it. Click a tab to raise its window. Drag the pill within its zone or toward either side of the zone to dock it vertically. Pull it back inward to undock.
 
 The expanded pill’s **×** hides it until you next snap a window into that zone. You can also turn **Show tabs when windows share a zone** off and back on in **Settings** to show it again. Use **Window Stacks** settings to adjust pill size and opacity or enable **Reduce Motion**. The pill catches the center of its zone as you drag along its current orientation. Choose **Follow System**, **Light**, or **Dark** under **Appearance**.
@@ -55,6 +57,8 @@ Profiles refer to the saved layouts in the **Layout** menu. Save a resized prese
 ## Move a window from its content area
 
 In **Settings → Window Movement**, turn on **Move windows from anywhere** and choose a chord under **Hold to Move**. The default is **⌥⌘**. Hold the chord before pressing the left mouse button inside a movable window, then drag. Once the move starts, you can release the chord before mouse-up. Press **Escape** to cancel and return the window to its starting position. To snap, hold **Shift** before or during the move and release over the highlighted zone.
+
+While a zone is highlighted, keep holding **Shift** and press **Return** to snap before mouse-up. This also works with Command spans.
 
 ## Display and sleep recovery
 

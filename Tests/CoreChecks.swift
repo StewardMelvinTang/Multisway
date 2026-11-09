@@ -11,6 +11,7 @@ struct CoreChecks {
         checkStacks()
         checkStackPill()
         checkDrag()
+        checkMultiZoneDrag()
         checkDisplayRecovery()
         print("Multisway geometry, stack, drag and display recovery checks passed.")
     }
@@ -72,7 +73,8 @@ struct CoreChecks {
         precondition(left.frame.width == 600 && left.frame.height == 743)
         precondition(upper.frame.maxY == lower.frame.minY)
         precondition(preset.zone(at: CGPoint(x: lower.frame.midX, y: lower.frame.minY), in: bounds)?.id == lower.id)
-        precondition(WindowLayout.halves.destination(for: lower.id, from: preset) == upper.id)
+        precondition(WindowLayout.halves.destination(for: ZoneID(display: "display", key: lower.id),
+                                                  on: "display", from: preset).keys == [upper.id])
 
         var edited = WindowLayout(id: "custom", name: "Reading and Notes", root: preset.root)
         edited.root = edited.root.resizing(original.dividers[1].id, to: 0.65)
@@ -130,8 +132,9 @@ struct CoreChecks {
         precondition(layouts.layout(for: "new-display") == .halves)
         library.assignments = [laptop.id: WindowLayout.halves.id, externalID: "unknown-layout"]
         let simpler = library.layouts(in: catalog)
-        let target = simpler.layout(for: laptop.id).destination(for: "lower-right", from: named)
-        precondition(target == "right")
+        let source = ZoneID(display: laptop.id, key: "lower-right")
+        let target = simpler.layout(for: laptop.id).destination(for: source, on: laptop.id, from: named)
+        precondition(target.keys == ["right"])
         precondition(simpler.layout(for: externalID) == .halves)
         precondition(library.profiles[0].assignments[externalID] == WindowLayout.wideRight.id)
 
@@ -141,9 +144,9 @@ struct CoreChecks {
         let safari = WindowID()
         let notes = WindowID()
         let other = WindowID()
-        stacks.place(safari, in: upper, frame: named.frame(for: upper.key, in: laptop.usableBounds)!)
-        stacks.place(notes, in: upper, frame: named.frame(for: upper.key, in: laptop.usableBounds)!)
-        stacks.place(other, in: lower, frame: named.frame(for: lower.key, in: laptop.usableBounds)!)
+        stacks.place(safari, in: upper, frame: named.region(upper, in: laptop.usableBounds)!.frame)
+        stacks.place(notes, in: upper, frame: named.region(upper, in: laptop.usableBounds)!.frame)
+        stacks.place(other, in: lower, frame: named.region(lower, in: laptop.usableBounds)!.frame)
         stacks.moveStack(from: lower, to: upper, preferIncomingSelection: false)
         precondition(stacks.members(in: upper).map(\.id) == [safari, notes, other])
         precondition(stacks.selectedWindow(in: upper) == notes)
@@ -262,14 +265,51 @@ struct CoreChecks {
         precondition(StackPillPlacement.edgeGap(at: bounds.maxX - capture, on: .right, in: bounds) == capture)
     }
 
-    static func checkDrag() {
-        var modifier = DragSnapModifier(shifting: false)
-        precondition(!modifier.shifting && !modifier.wasEngaged)
-        modifier.update(shifting: true)
-        precondition(modifier.shifting && modifier.wasEngaged)
-        modifier.update(shifting: false)
-        precondition(!modifier.shifting && modifier.wasEngaged)
+    static func checkMultiZoneDrag() {
+        let bounds = CGRect(x: -900, y: 40, width: 900, height: 800)
+        let display = WindowDisplay(id: "external", bounds: bounds, usableBounds: bounds)
+        let otherBounds = CGRect(x: 0, y: 40, width: 1000, height: 800)
+        let other = WindowDisplay(id: "internal", bounds: otherBounds, usableBounds: otherBounds)
+        let layout = WindowLayout.threeZones
+        let layouts = DisplayLayouts(fallback: layout)
+        let upper = CGPoint(x: -150, y: 140)
+        let lower = CGPoint(x: -150, y: 740)
+        let left = CGPoint(x: -750, y: 140)
+        let both: CGEventFlags = [.maskShift, .maskCommand]
+        var selection = DragSnapSelection()
+        func target(_ point: CGPoint, _ flags: CGEventFlags, moving: Bool = true) -> SnapRegion? {
+            selection.update(at: point, flags: flags, layout: layouts, displays: [display, other], moving: moving)
+        }
+        precondition(target(upper, [.maskCommand]) == nil && !selection.wasEngaged)
+        precondition(target(upper, both, moving: false) == nil && selection.wasEngaged)
+        precondition(target(upper, [.maskShift])?.id.keys == ["right"])
+        precondition(target(upper, both)?.id.keys == ["right"])
+        let right = target(lower, both)!
+        precondition(right.id.keys == ["lower-right", "right"])
+        precondition(right.frame == CGRect(x: -360, y: 40, width: 360, height: 800))
+        precondition(target(left, both)?.frame == bounds)
+        precondition(target(lower, both) == right)
+        precondition(target(lower, [.maskShift])?.id.keys == ["lower-right"])
+        precondition(target(lower, both)?.id.keys == ["lower-right"])
+        precondition(target(CGPoint(x: 800, y: 140), both)?.id == ZoneID(display: other.id, key: "right"))
+        precondition(target(CGPoint(x: 800, y: 740), both)?.id.keys == right.id.keys)
+        precondition(target(CGPoint(x: 800, y: 0), both) == nil)
+        precondition(target(upper, []) == nil && selection.wasEngaged)
 
+        var stacks = WindowStacks()
+        let first = WindowID(), second = WindowID(), neighbor = WindowID()
+        stacks.place(first, in: right.id, frame: right.frame)
+        let reversed = ZoneID(display: display.id, keys: ["right", "lower-right"])
+        stacks.place(second, in: reversed, frame: right.frame)
+        let single = ZoneID(display: display.id, key: "right")
+        stacks.place(neighbor, in: single, frame: layout.region(single, in: bounds)!.frame)
+        precondition(stacks.members(in: right.id).map(\.id) == [first, second])
+        precondition(stacks.members(in: single).map(\.id) == [neighbor])
+        precondition(WindowLayout.halves.destination(for: right.id, on: other.id, from: layout)
+                     == ZoneID(display: other.id, key: "right"))
+    }
+
+    static func checkDrag() {
         let usable = CGRect(x: -600, y: 39, width: 1200, height: 800)
         let layout = WindowLayout.halves
         precondition(layout.zone(at: CGPoint(x: -1, y: 70), in: usable)?.id == "left")
@@ -316,8 +356,8 @@ struct CoreChecks {
         let resident = WindowID()
         let safari = WindowID()
         let notes = WindowID()
-        let oldFrame = WindowLayout.halves.frame(for: source.key, in: external.usableBounds)!
-        let newFrame = WindowLayout.halves.frame(for: destination.key, in: primary.usableBounds)!
+        let oldFrame = WindowLayout.halves.region(source, in: external.usableBounds)!.frame
+        let newFrame = WindowLayout.halves.region(destination, in: primary.usableBounds)!.frame
         stacks.place(resident, in: destination, frame: newFrame)
         stacks.place(safari, in: source, frame: oldFrame, restoreSize: oversized)
         stacks.place(notes, in: source, frame: oldFrame)

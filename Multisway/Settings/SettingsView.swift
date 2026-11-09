@@ -114,7 +114,7 @@ struct SettingsView: View {
                     ForEach(PointerMoveChord.allCases) { chord in Text(chord.label).tag(chord) }
                 }
                 .disabled(!pointerMoveEnabled)
-                Text("Hold the shortcut before pressing the left mouse button. Press Escape to cancel a move.")
+                Text("Hold the shortcut before pressing the left mouse button. Press Return while holding Shift to snap to the highlighted zone, or Escape to cancel the move.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

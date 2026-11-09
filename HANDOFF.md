@@ -79,7 +79,11 @@ Keep the app quiet at idle. Start with direct actions and available workspace or
 - Run a fresh-user install and permission check. Include a support path and test updates before expanding the beta.
 - Evaluate the open-ended trial and one-time purchase idea after users have tried the core workflow.
 
-Full app and document restoration is separate from workspace profiles. Always-on-top, composite zones, and a global Alt-Tab replacement remain candidates.
+Hold Command during a Shift drag to span zones on one display. The anchor and the hovered zone define a rectangular selection of whole zones. A spanning window belongs to one stack identified by its selected zones, separate from stacks in the individual zones.
+
+Physical three-finger tests on the development Mac captured a 676–759 ms gap between the last drag event and mouse-up on slow drops. During Move from Anywhere, Return with Shift held confirms the highlighted region without waiting for mouse-up. The event filter keeps ownership of the mouse sequence through the eventual release.
+
+Full app and document restoration is separate from workspace profiles. Always-on-top and a global Alt-Tab replacement remain candidates.
 
 ## Prototype and provenance
 
