@@ -10,6 +10,10 @@ final class StackBar {
     private var badgeRequest: UUID?
     private var badges: Set<pid_t> = []
     private let readBadges: (Set<pid_t>, @escaping @MainActor @Sendable (Set<pid_t>) -> Void) -> Void
+    /// The stack whose pill is taking keystrokes (the stack picker), if any.
+    private var pickingZone: ZoneID?
+
+    var isPicking: Bool { pickingZone != nil }
 
     init(readBadges: @escaping (Set<pid_t>, @escaping @MainActor @Sendable (Set<pid_t>) -> Void) -> Void) {
         self.readBadges = readBadges
@@ -18,9 +22,11 @@ final class StackBar {
     func update(_ snapshots: [StackSnapshot], below settings: NSWindow? = nil,
                 onSelect: @escaping (ZoneID, WindowID) -> Void) {
         let incoming = Set(snapshots.map(\.zone))
-        for zone in visible.keys where !incoming.contains(zone) { pills[zone]?.resetPanel() }
+        for zone in visible.keys where !incoming.contains(zone) && zone != pickingZone { pills[zone]?.resetPanel() }
+        let picking = pickingZone.flatMap { zone in visible[zone].map { (zone, $0) } }
         visible.removeAll(keepingCapacity: true)
-        for snapshot in snapshots {
+        if let picking { visible[picking.0] = picking.1 }
+        for snapshot in snapshots where snapshot.zone != pickingZone {
             let pill = pills[snapshot.zone] ?? StackPill()
             pills[snapshot.zone] = pill
             pill.update(snapshot, below: settings) { id in onSelect(snapshot.zone, id) }
@@ -41,12 +47,32 @@ final class StackBar {
     }
 
     func hide() {
-        for zone in visible.keys { pills[zone]?.hide() }
-        visible.removeAll()
+        for zone in visible.keys where zone != pickingZone { pills[zone]?.hide() }
+        visible = visible.filter { $0.key == pickingZone }
+        updateBadgeMonitoring()
+    }
+
+    /// The stack picker: expands the stack's pill and takes the keyboard. ←/→ (or ↑/↓) move the
+    /// highlight, 1–9 pick directly, typing filters by title or app, Return picks, Escape cancels.
+    func pick(_ snapshot: StackSnapshot, onSelect: @escaping (ZoneID, WindowID) -> Void) {
+        if let previous = pickingZone, previous != snapshot.zone { pills[previous]?.endPicking() }
+        let pill = pills[snapshot.zone] ?? StackPill()
+        pills[snapshot.zone] = pill
+        pill.restoreDismissed()
+        pill.update(snapshot, below: nil) { id in onSelect(snapshot.zone, id) }
+        pill.setBadges(badges)
+        guard pill.isVisible else { NSSound.beep(); return }
+        visible[snapshot.zone] = snapshot
+        pickingZone = snapshot.zone
+        pill.beginPicking { [weak self] in
+            if self?.pickingZone == snapshot.zone { self?.pickingZone = nil }
+        }
         updateBadgeMonitoring()
     }
 
     func resetPanel() {
+        if let pickingZone { pills[pickingZone]?.endPicking() }
+        pickingZone = nil
         hide()
         for pill in pills.values { pill.resetPanel() }
     }
@@ -57,10 +83,17 @@ final class StackBar {
 
     func applyPreferences() {
         for zone in visible.keys { pills[zone]?.applyPreferences() }
+        // Start or stop Dock badge polling when its preference changes.
+        if !BadgePreference.enabled, !badges.isEmpty {
+            badges.removeAll()
+            for zone in visible.keys { pills[zone]?.setBadges([]) }
+        }
+        badgePIDs = [-1]
+        updateBadgeMonitoring()
     }
 
     private func updateBadgeMonitoring() {
-        let pids = Set(visible.values.flatMap { $0.choices.map(\.pid) })
+        let pids = BadgePreference.enabled ? Set(visible.values.flatMap { $0.choices.map(\.pid) }) : []
         guard pids != badgePIDs else { return }
         badgePIDs = pids
         badges.formIntersection(pids)
@@ -105,7 +138,11 @@ private final class StackPill: NSObject {
     }
 
     private let model = StackBarModel()
-    private var panel: NSPanel?
+    private var panel: StackPanel?
+    private var picking = false
+    private var pickMonitor: Any?
+    private var resignObserver: NSObjectProtocol?
+    private var onPickingEnded: (() -> Void)?
     private var onSelect: ((WindowID) -> Void)?
     private var dismissed: (members: Set<WindowID>, snapRevision: UUID?)?
     private var placement = StackPillPlacement()
@@ -119,6 +156,7 @@ private final class StackPill: NSObject {
     private var expansionTarget: CGFloat = 0
     private var expansionStart: (value: CGFloat, time: TimeInterval)?
     private var selectionSlide: (from: CGFloat, to: CGFloat, start: TimeInterval)?
+    private var hoverTimeScale = StackAppearance.hoverTimeScale
     private var dockProgress: CGFloat = 0
     private var dockTarget: CGFloat { placement.dock.map { $0 == .left ? -1 : 1 } ?? 0 }
     private var bounds = CGRect.zero
@@ -191,6 +229,7 @@ private final class StackPill: NSObject {
     }
 
     func hide() {
+        if picking { endPicking() }
         panel?.orderOut(nil)
         finishFade()
         if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
@@ -221,6 +260,11 @@ private final class StackPill: NSObject {
             : StackAppearance.limit(defaults.object(forKey: StackAppearance.opacityKey) as? Double
                                     ?? StackAppearance.defaultOpacity, to: StackAppearance.opacityRange)
         panel?.appearance = AppAppearance.current.native
+        hoverTimeScale = StackAppearance.hoverTimeScale
+        if let panel, panel.hasShadow != castsShadow {
+            panel.hasShadow = castsShadow
+            panel.invalidateShadow()
+        }
         model.reduceMotion = MotionPreference.reduce
         if model.reduceMotion {
             finishSelectionSlide()
@@ -234,15 +278,122 @@ private final class StackPill: NSObject {
         layoutPanel()
     }
 
-    private func makePanel() -> NSPanel {
-        let window = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                             backing: .buffered, defer: true)
+    /// macOS draws a window's shadow, and the dark rim that comes with it, at full strength however
+    /// transparent the content is. A see-through pill therefore drops the shadow, so that its outline
+    /// is only the drawn border, which fades with the opacity setting.
+    private var castsShadow: Bool { model.opacity >= 0.8 }
+
+    // MARK: Stack picker
+
+    func beginPicking(ended: @escaping () -> Void) {
+        guard let panel, let snapshot = model.snapshot else { ended(); return }
+        if picking { endPicking() }
+        picking = true
+        onPickingEnded = ended
+        model.filter = ""
+        model.pickerIndex = snapshot.choices.firstIndex { $0.id == snapshot.selected } ?? 0
+        setExpanded(true)
+        panel.allowsKey = true
+        // A non-activating panel can take the keyboard without bringing Multisway forward.
+        panel.makeKeyAndOrderFront(nil)
+        pickMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.picking, event.window === self.panel else { return event }
+            self.handlePickerKey(event)
+            return nil
+        }
+        resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification,
+                                                                object: panel, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.endPicking() }
+        }
+        announceHighlight()
+    }
+
+    func endPicking() {
+        guard picking else { return }
+        picking = false
+        if let pickMonitor { NSEvent.removeMonitor(pickMonitor) }
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        pickMonitor = nil
+        resignObserver = nil
+        model.pickerIndex = nil
+        model.filter = ""
+        if let panel {
+            panel.allowsKey = false
+            if panel.isKeyWindow {
+                // Give the keyboard back to the app the user was in, and keep the pill on screen.
+                panel.orderOut(nil)
+                panel.orderFrontRegardless()
+            }
+        }
+        let ended = onPickingEnded
+        onPickingEnded = nil
+        ended?()
+        updateProximity(at: NSEvent.mouseLocation)
+    }
+
+    private var pickerMatches: [Int] {
+        guard let choices = model.snapshot?.choices else { return [] }
+        let filter = model.filter.trimmingCharacters(in: .whitespaces)
+        return choices.indices.filter { index in
+            filter.isEmpty || choices[index].title.localizedCaseInsensitiveContains(filter)
+                || choices[index].appName.localizedCaseInsensitiveContains(filter)
+        }
+    }
+
+    private func handlePickerKey(_ event: NSEvent) {
+        guard let choices = model.snapshot?.choices, !choices.isEmpty else { endPicking(); return }
+        let matches = pickerMatches
+        func step(_ delta: Int) {
+            guard !matches.isEmpty else { NSSound.beep(); return }
+            let position = matches.firstIndex(of: model.pickerIndex ?? matches[0]) ?? 0
+            model.pickerIndex = matches[(position + delta + matches.count) % matches.count]
+            announceHighlight()
+        }
+        switch Int(event.keyCode) {
+        case 53: endPicking()                                              // Escape
+        case 36, 76:                                                       // Return, Enter
+            if let index = model.pickerIndex, matches.contains(index) { choose(choices[index].id) } else { NSSound.beep() }
+        case 123, 126: step(-1)                                            // ← ↑
+        case 124, 125, 48: step(event.modifierFlags.contains(.shift) ? -1 : 1)  // → ↓ Tab
+        case 51:                                                           // Delete
+            if !model.filter.isEmpty { model.filter.removeLast() }
+            model.pickerIndex = pickerMatches.first ?? model.pickerIndex
+        default:
+            guard let text = event.charactersIgnoringModifiers, !text.isEmpty,
+                  event.modifierFlags.intersection([.command, .control]).isEmpty else { return }
+            if model.filter.isEmpty, let digit = Int(text), (1...9).contains(digit) {
+                if choices.indices.contains(digit - 1) { choose(choices[digit - 1].id) } else { NSSound.beep() }
+                return
+            }
+            guard text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { return }
+            model.filter += text
+            if let first = pickerMatches.first { model.pickerIndex = first; announceHighlight() } else { NSSound.beep() }
+        }
+    }
+
+    private func choose(_ id: WindowID) {
+        let select = onSelect
+        endPicking()
+        select?(id)
+    }
+
+    private func announceHighlight() {
+        guard NSWorkspace.shared.isVoiceOverEnabled, let index = model.pickerIndex,
+              let choices = model.snapshot?.choices, choices.indices.contains(index) else { return }
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: "\(choices[index].title), \(index + 1) of \(choices.count)",
+                                        .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
+    private func makePanel() -> StackPanel {
+        let window = StackPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                backing: .buffered, defer: true)
         window.title = "Window Stack"
         window.level = .floating
         window.isFloatingPanel = true
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.hasShadow = true
+        window.hasShadow = castsShadow
         window.hidesOnDeactivate = false
         window.collectionBehavior = [.moveToActiveSpace, .transient, .ignoresCycle]
         window.isReleasedWhenClosed = false
@@ -367,7 +518,7 @@ private final class StackPill: NSObject {
         // the pill grows inward from a screen edge.
         let collapsed = frame(expansion: 0, docking: dockTarget)
         let hitFrame = expanded ? collapsed.union(frame(expansion: 1, docking: dockTarget)) : collapsed
-        setExpanded(StackPillPlacement.hoverBounds(hitFrame, expanded: expanded).contains(pointer))
+        setExpanded(picking || StackPillPlacement.hoverBounds(hitFrame, expanded: expanded).contains(pointer))
     }
 
     private func setExpanded(_ expanded: Bool) {
@@ -410,16 +561,17 @@ private final class StackPill: NSObject {
         let previousExpansion = model.expansion
         let previousDock = dockProgress
         if let expansionStart {
-            let duration = (expansionTarget == 1 ? 0.20 : 0.18) / 1.15
+            // Ease out: most of the travel happens early and the last part settles slowly.
+            let duration = (expansionTarget == 1 ? 0.27 : 0.23) * hoverTimeScale
             let t = min(max((time - expansionStart.time) / duration, 0), 1)
-            let eased = t * t * t * (10 + t * (6 * t - 15))
+            let eased = 1 - pow(1 - t, 4)
             model.expansion = t == 1 ? expansionTarget
                 : expansionStart.value + (expansionTarget - expansionStart.value) * eased
             if t == 1 { self.expansionStart = nil }
         }
         if let slide = selectionSlide {
-            let t = min(max((time - slide.start) / 0.16, 0), 1)
-            model.selectionPosition = slide.from + (slide.to - slide.from) * t * t * (3 - 2 * t)
+            let t = min(max((time - slide.start) / 0.24, 0), 1)
+            model.selectionPosition = slide.from + (slide.to - slide.from) * (1 - pow(1 - t, 3))
             if t == 1 { finishSelectionSlide() }
         }
         dockProgress = StackPillPlacement.approach(dockProgress, target: dockTarget, response: 18, elapsed: elapsed)
@@ -478,15 +630,25 @@ private final class StackPill: NSObject {
         model.horizontal = sizes.horizontal
         model.vertical = sizes.vertical
         let ideal = frame(expansion: model.expansion, docking: dockProgress)
+        // Snap the size to pairs of pixels around a fixed centre, so both edges step together.
+        // Rounding each edge on its own lets them step on alternate frames, which reads as a wobble
+        // during the slow end of the hover animation.
         let scale = panel.backingScaleFactor
-        let left = (ideal.minX * scale).rounded() / scale
-        let right = (ideal.maxX * scale).rounded() / scale
-        let bottom = (ideal.minY * scale).rounded() / scale
-        let top = (ideal.maxY * scale).rounded() / scale
-        let aligned = CGRect(x: left, y: bottom, width: right - left, height: top - bottom)
+        let pair = 2 / scale
+        let width = (ideal.width / pair).rounded() * pair
+        let height = (ideal.height / pair).rounded() * pair
+        let left = ((ideal.midX - width / 2) * scale).rounded() / scale
+        let bottom = ((ideal.midY - height / 2) * scale).rounded() / scale
+        let aligned = CGRect(x: left, y: bottom, width: width, height: height)
         model.size = aligned.size
         if aligned != panel.frame { panel.setFrame(aligned, display: false) }
     }
+}
+
+/// Takes the keyboard only while the stack picker is open.
+private final class StackPanel: NSPanel {
+    var allowsKey = false
+    override var canBecomeKey: Bool { allowsKey }
 }
 
 private final class StackBarHost<Content: View>: NSHostingView<Content> {
@@ -510,6 +672,9 @@ private final class StackBarModel {
     }
     var reduceMotion = false
     var selectionPosition: CGFloat?
+    /// The tab highlighted by the stack picker, and what the user has typed to filter.
+    var pickerIndex: Int?
+    var filter = ""
     var badges: Set<pid_t> = []
     var size = CGSize.zero
     var horizontal = CGSize.zero
@@ -551,8 +716,9 @@ private struct StackBarContent: View {
             shape.fill(.regularMaterial).opacity(model.backgroundOpacity)
         }
         .overlay {
+            // The outline belongs to the pill's surface, so it fades with the background, not the icons.
             shape.strokeBorder(Color(nsColor: .separatorColor).opacity(0.44))
-                .opacity(model.foregroundOpacity)
+                .opacity(model.backgroundOpacity)
                 .allowsHitTesting(false)
         }
         .clipShape(shape)
@@ -572,6 +738,7 @@ private struct StackBarContent: View {
                             tab(choice, width: vertical ? size.width - 8 * model.scale : model.tab).id(choice.id)
                         }
                     }
+                    .background(alignment: .topLeading) { selectionHighlight(vertical: vertical, size: size) }
                     .overlay(alignment: .topLeading) { selectionIndicator(vertical: vertical, size: size) }
                     .padding(vertical ? .vertical : .horizontal, 4 * model.scale)
                 }
@@ -604,6 +771,24 @@ private struct StackBarContent: View {
         .frame(width: size.width, height: size.height)
     }
 
+    /// The tinted background of the selected tab. One shape that slides with `selectionPosition`, so
+    /// switching windows moves it across instead of turning one tab off and another on.
+    @ViewBuilder
+    private func selectionHighlight(vertical: Bool, size: CGSize) -> some View {
+        if let selectionPosition = model.selectionPosition {
+            let scale = model.scale
+            let step = vertical ? model.row : model.tab
+            let width = vertical ? size.width - 8 * scale : model.tab
+            RoundedRectangle(cornerRadius: 6 * scale)
+                .fill(Color.accentColor.opacity(0.24))
+                .frame(width: max(0, width - 4 * scale), height: max(0, model.row - 6 * scale))
+                .offset(x: 2 * scale + (vertical ? 0 : selectionPosition * step),
+                        y: 3 * scale + (vertical ? selectionPosition * step : 0))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
     @ViewBuilder
     private func selectionIndicator(vertical: Bool, size: CGSize) -> some View {
         if let selectionPosition = model.selectionPosition {
@@ -620,15 +805,25 @@ private struct StackBarContent: View {
         }
     }
 
+    private func matchesFilter(_ choice: StackChoice) -> Bool {
+        let filter = model.filter.trimmingCharacters(in: .whitespaces)
+        return filter.isEmpty || choice.title.localizedCaseInsensitiveContains(filter)
+            || choice.appName.localizedCaseInsensitiveContains(filter)
+    }
+
     private func tab(_ choice: StackChoice, width: CGFloat) -> some View {
         let selected = choice.id == model.snapshot?.selected
         let scale = model.scale
+        // 1 on the selected tab, 0 elsewhere, and in between while the selection slides. It drives the
+        // title's weight, so the text thickens and thins smoothly instead of jumping.
+        let index = CGFloat(model.snapshot?.choices.firstIndex { $0.id == choice.id } ?? 0)
+        let emphasis = model.selectionPosition.map { max(0, 1 - abs($0 - index)) } ?? (selected ? 1 : 0)
         return Button {
             onSelect(choice.id)
         } label: {
             ZStack(alignment: .leading) {
                 Text(choice.title)
-                    .font(.system(size: 12 * scale, weight: selected ? .semibold : .regular))
+                    .font(Font(NSFont.systemFont(ofSize: 12 * scale, weight: NSFont.Weight(0.3 * emphasis)) as CTFont))
                     .lineLimit(1)
                     .padding(.leading, 28 * scale)
                     .padding(.trailing, 6 * scale)
@@ -656,11 +851,27 @@ private struct StackBarContent: View {
             .frame(width: max(0, width - 4 * scale), height: model.row - 6 * scale, alignment: .leading)
             .clipped()
             .background {
-                if selected || hovered == choice.id {
-                    RoundedRectangle(cornerRadius: 6 * scale)
-                        .fill(selected ? Color.accentColor.opacity(0.24) : Color.primary.opacity(0.1))
+                if hovered == choice.id, !selected {
+                    RoundedRectangle(cornerRadius: 6 * scale).fill(Color.primary.opacity(0.1))
                 }
             }
+            .overlay {
+                // The stack picker's keyboard highlight.
+                if model.pickerIndex == Int(index) {
+                    RoundedRectangle(cornerRadius: 6 * scale).strokeBorder(Color.accentColor, lineWidth: 2)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if model.pickerIndex != nil, Int(index) < 9, model.filter.isEmpty {
+                    Text("\(Int(index) + 1)")
+                        .font(.system(size: 9 * scale, weight: .bold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .padding(.trailing, 4 * scale)
+                        .padding(.top, 2 * scale)
+                        .opacity(model.titleOpacity)
+                }
+            }
+            .opacity(matchesFilter(choice) ? 1 : 0.35)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

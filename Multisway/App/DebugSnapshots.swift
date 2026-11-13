@@ -1,0 +1,304 @@
+#if DEBUG
+import AppKit
+import SwiftUI
+
+/// Development aid: renders Settings, the welcome screen and the layout editor to PNG files without
+/// showing them, then quits. It also logs the memory footprint before and after, to check that
+/// closing these windows gives their memory back.
+///
+///     Multisway.app/Contents/MacOS/Multisway -MultiswaySnapshotDir /tmp/multisway-snapshots
+@MainActor
+enum DebugSnapshots {
+    static var directory: String? { UserDefaults.standard.string(forKey: "MultiswaySnapshotDir") }
+
+    /// Development aid for behaviour that needs a real window: snaps the focused window of one app to
+    /// a zone through the same code path as the menu and shortcuts, without needing keyboard input.
+    ///
+    ///     Multisway -MultiswayDebugSnapZone 1 -MultiswayDebugPID 1234 [-MultiswayDebugDelay 3]
+    static func scheduleCommands(app: MultiswayApp) {
+        let defaults = UserDefaults.standard
+        persistenceDisabled = defaults.bool(forKey: "MultiswayDebugNoPersist")
+        scheduleSweep(app: app)
+        if let script = defaults.string(forKey: "MultiswayDebugCommands"), case let target = defaults.integer(forKey: "MultiswayDebugPID"), target > 0 {
+            // Runs window commands against one app, e.g. "snap1,right,right,max,max,restore,left", 0.9 s apart.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                if let layout = defaults.string(forKey: "MultiswayDebugLayout") { app.chooseLayout(layout) }
+                let second = defaults.integer(forKey: "MultiswayDebugPID2")
+                for raw in script.split(separator: ",").map(String.init) {
+                    try? await Task.sleep(for: .seconds(0.9))
+                    // "step@2" sends the step to the second app.
+                    let step = raw.hasSuffix("@2") ? String(raw.dropLast(2)) : raw
+                    let pid = raw.hasSuffix("@2") && second > 0 ? pid_t(second) : pid_t(target)
+                    if step == "picker" {
+                        print(String(format: "CMD %.4f picker", ProcessInfo.processInfo.systemUptime)); fflush(stdout)
+                        app.showStackPicker(fromMenu: false)
+                        try? await Task.sleep(for: .seconds(0.6))
+                        print("PICKING \(app.stackBar.isPicking) key=\(NSApp.keyWindow?.title ?? "none")"); fflush(stdout)
+                        continue
+                    }
+                    if step.hasPrefix("key:") {
+                        // Delivered through the app's own event queue, the way a real key press arrives.
+                        let name = String(step.dropFirst(4))
+                        let codes: [String: (UInt16, String)] = ["right": (124, "\u{F703}"), "left": (123, "\u{F702}"),
+                                                                 "return": (36, "\r"), "esc": (53, "\u{1B}")]
+                        let (code, chars) = codes[name] ?? (UInt16(18 + (Int(name) ?? 1) - 1), name)
+                        if let window = NSApp.keyWindow,
+                           let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                        windowNumber: window.windowNumber, context: nil, characters: chars,
+                                                        charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) {
+                            NSApp.postEvent(event, atStart: false)
+                        }
+                        print(String(format: "CMD %.4f %@ (key window: %@)", ProcessInfo.processInfo.systemUptime, step,
+                                     NSApp.keyWindow?.title ?? "none")); fflush(stdout)
+                        try? await Task.sleep(for: .seconds(0.4))
+                        print("PICKING \(app.stackBar.isPicking)"); fflush(stdout)
+                        continue
+                    }
+                    let command: WindowCommand?
+                    switch step {
+                    case "left", "right", "up", "down": command = .move(MoveDirection(rawValue: step)!)
+                    case "max": command = .maximize
+                    case "restore": command = .restore
+                    default: command = step.hasPrefix("snap") ? Int(step.dropFirst(4)).map { .snapSlot($0 - 1) } : nil
+                    }
+                    print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                    if let command {
+                        app.windows.perform(command, pid: pid, menuToken: nil,
+                                            layout: app.displayLayouts, displays: WindowDisplay.connected)
+                    }
+                }
+                try? await Task.sleep(for: .seconds(1.2))
+                print("SCRIPT end"); fflush(stdout)
+            }
+            return
+        }
+        let zone = defaults.integer(forKey: "MultiswayDebugSnapZone")
+        let pid = pid_t(defaults.integer(forKey: "MultiswayDebugPID"))
+        guard zone > 0, pid > 0 else { return }
+        let delay = defaults.object(forKey: "MultiswayDebugDelay") as? Double ?? 3
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            app.windows.perform(.snapSlot(zone - 1), pid: pid, menuToken: nil,
+                                layout: app.displayLayouts, displays: WindowDisplay.connected)
+        }
+    }
+    private static var memoryCheck: Bool { UserDefaults.standard.bool(forKey: "MultiswayMemoryCheck") }
+
+    static func run(app: MultiswayApp, directory: String) {
+        Task { @MainActor in
+            let folder = URL(fileURLWithPath: directory, isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var report = ["launch: \(footprint())"]
+            if memoryCheck {
+                // Open and close each window several times. A leak grows every cycle; framework caches
+                // (fonts, SwiftUI, Core Animation) are paid once and then plateau.
+                await cycle("Settings", into: &report) {
+                    let model = SettingsModel()
+                    model.layouts = app.layouts.layouts
+                    model.currentLayoutID = app.selectedLayout.id
+                    return AnyView(SettingsView(model: model, shortcuts: app.settings, actions: SettingsActions()))
+                }
+                await cycle("Welcome", into: &report) {
+                    AnyView(OnboardingView(layouts: WindowLayout.presets, currentLayout: app.selectedLayout.id,
+                                           shortcuts: app.settings, chooseLayout: { _ in }, finish: {}))
+                }
+                await cycle("Layout editor", into: &report) {
+                    AnyView(LayoutEditor(layouts: app.layouts.layouts, initial: .threeZones,
+                                         canvasFrame: CGRect(x: 0, y: 0, width: 1200, height: 720),
+                                         shortcuts: app.settings, display: "a", save: { _ in }, cancel: {}))
+                }
+                try? report.joined(separator: "\n").write(to: folder.appendingPathComponent("memory-cycles.txt"),
+                                                           atomically: true, encoding: .utf8)
+                exit(0)
+            }
+            let model = SettingsModel()
+            model.layouts = app.layouts.layouts
+            model.currentLayoutID = app.selectedLayout.id
+            model.displays = [DisplayChoice(id: "a", name: "1. Built-in Display"), DisplayChoice(id: "b", name: "2. Studio Display")]
+            model.displayID = "a"
+            for pane in SettingsPane.allCases {
+                model.pane = pane
+                await snapshot(SettingsView(model: model, shortcuts: app.settings, actions: SettingsActions()),
+                               size: SettingsView.windowSize, titled: true, report: &report,
+                               to: folder.appendingPathComponent("settings-\(pane.rawValue).png"))
+            }
+            // The long panes in full, to check sections below the fold (not a real window size).
+            for pane in [SettingsPane.movement, .shortcuts] {
+                model.pane = pane
+                await snapshot(SettingsView(model: model, shortcuts: app.settings, actions: SettingsActions()),
+                               size: CGSize(width: SettingsView.windowSize.width, height: 2000), titled: false,
+                               report: &report, to: folder.appendingPathComponent("settings-\(pane.rawValue)-full.png"))
+            }
+            report.append("after Settings (8 panes) closed: \(footprint())")
+            let presets = app.layouts.layouts.filter { LayoutLibrary.isPreset($0.id) }
+            for page in OnboardingView.Page.allCases {
+                let view = OnboardingView(layouts: presets, currentLayout: app.selectedLayout.id, shortcuts: app.settings,
+                                          startingAt: page, chooseLayout: { _ in }, finish: {})
+                await snapshot(view, size: OnboardingView.windowSize, titled: true, report: &report,
+                               to: folder.appendingPathComponent("welcome-\(page.rawValue + 1)-\(page).png"))
+                if page == .tour {
+                    // The tour at several moments of its script: dragging, snapped, stacking, switching.
+                    for moment in [1.5, 3.4, 6.1, 8.2, 10.9] {
+                        await snapshot(view, size: OnboardingView.windowSize, delay: moment, titled: true, report: &report,
+                                       to: folder.appendingPathComponent("welcome-2-tour-at-\(moment)s.png"))
+                    }
+                }
+            }
+            report.append("after welcome screen closed: \(footprint())")
+            let canvas = CGRect(x: 0, y: 0, width: 1200, height: 720)
+            for layout in [WindowLayout.threeZones, .fullScreen] {
+                let editor = LayoutEditor(layouts: app.layouts.layouts, initial: layout, canvasFrame: canvas,
+                                          shortcuts: app.settings,
+                                          displays: [DisplayChoice(id: "a", name: "1. Built-in Display"),
+                                                     DisplayChoice(id: "b", name: "2. Studio Display")],
+                                          display: "a", save: { _ in }, cancel: {})
+                await snapshot(editor, size: canvas.size, titled: false, report: &report,
+                               to: folder.appendingPathComponent("editor-\(layout.id).png"))
+            }
+            report.append("after layout editor closed: \(footprint())")
+            try? await Task.sleep(for: .seconds(1))
+            report.append("idle again: \(footprint())")
+            let problems = report.filter { $0.hasPrefix("CONTENT OVERFLOW") || $0.hasPrefix("SIZE MISMATCH") }
+            report.append(problems.isEmpty ? "layout: every window matches its content" : "layout: \(problems.count) PROBLEM(S)")
+            try? report.joined(separator: "\n").write(to: folder.appendingPathComponent("memory.txt"), atomically: true, encoding: .utf8)
+            exit(0)
+        }
+    }
+
+    private static func cycle(_ name: String, into report: inout [String], _ make: () -> AnyView) async {
+        for round in 1...4 {
+            let window = MultiswayApp.hostedWindow(size: SettingsView.windowSize, title: name, rootView: make())
+            window.setFrameOrigin(CGPoint(x: -30_000, y: -30_000))
+            window.orderFrontRegardless()
+            try? await Task.sleep(for: .seconds(1.5))
+            let open = footprint()
+            window.close()
+            window.contentView = nil
+            try? await Task.sleep(for: .seconds(2))
+            report.append("\(name) #\(round): open \(open) → closed \(footprint())")
+        }
+    }
+
+    /// Renders `view` in a window placed far outside every display, so it is never visible.
+    /// `titled` builds the window exactly as the app does (transparent title bar, content filling the
+    /// window) and reports its size, which catches content that is taller than its window.
+    private static func snapshot<Content: View>(_ view: Content, size: CGSize, delay: Double = 0.7, titled: Bool,
+                                                report: inout [String], to url: URL) async {
+        // What the content asks for when offered exactly the window's size. Anything larger is laid
+        // out past the window's edges (this is how the welcome screen once lost its footer).
+        let wanted = NSHostingController(rootView: view).sizeThatFits(in: size)
+        if wanted.width > size.width + 0.5 || wanted.height > size.height + 0.5 {
+            report.append("CONTENT OVERFLOW \(url.lastPathComponent): content wants \(wanted) in a \(size) window")
+        }
+        let window: NSWindow
+        if titled {
+            window = MultiswayApp.hostedWindow(size: size, title: url.lastPathComponent, rootView: view)
+        } else {
+            window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: view)
+            host.frame = CGRect(origin: .zero, size: size)
+            window.contentView = host
+        }
+        // Follow the app's Appearance setting (pass -appAppearance light for readable captures: in dark
+        // mode cacheDisplay drops the grouped form's background but keeps its white text).
+        window.appearance = AppAppearance.current.native
+        window.setFrameOrigin(CGPoint(x: -30_000, y: -30_000))
+        window.orderFrontRegardless()
+        try? await Task.sleep(for: .seconds(delay))
+        guard let content = window.contentView else { return }
+        content.layoutSubtreeIfNeeded()
+        if titled, window.frame.size != size || content.frame.size != size {
+            report.append("SIZE MISMATCH \(url.lastPathComponent): window \(window.frame.size), content \(content.frame.size), expected \(size)")
+        }
+        if let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+            content.cacheDisplay(in: content.bounds, to: bitmap)
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
+        }
+        window.contentView = nil
+        window.close()
+    }
+
+    /// True while a scripted test runs, so it can change layouts without touching saved settings.
+    static var persistenceDisabled = false
+
+    /// Scripted divider drag on real windows, for measuring linked resizing:
+    ///
+    ///     -MultiswayDebugNoPersist YES -MultiswayDebugLayout equal-halves \
+    ///     -MultiswayDebugSnapPIDs 111,222 -MultiswayDebugSweep 0.70,0.30,0.50
+    ///
+    /// Snaps each app's focused window to zones 1, 2, …, then moves the layout's first divider towards
+    /// each fraction in small steps through `resizeLayout`, the path a real drag takes. Prints
+    /// `REQ`/`ACK` lines with timestamps.
+    private static func scheduleSweep(app: MultiswayApp) {
+        let defaults = UserDefaults.standard
+        let pids = (defaults.string(forKey: "MultiswayDebugSnapPIDs") ?? "").split(separator: ",").compactMap { pid_t($0) }
+        let targets = (defaults.string(forKey: "MultiswayDebugSweep") ?? "").split(separator: ",").compactMap { Double($0) }
+        if let stack = defaults.string(forKey: "MultiswayDebugStackPIDs") {
+            // Snap several apps' windows into zone 1 as one stack, then report twice a second whether
+            // that stack counts as on top (what decides if a background stack shows its tabs).
+            let members = stack.split(separator: ",").compactMap { pid_t($0) }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                if let layout = defaults.string(forKey: "MultiswayDebugLayout") { app.chooseLayout(layout) }
+                for pid in members {
+                    try? await Task.sleep(for: .seconds(0.9))
+                    app.windows.perform(.snapSlot(0), pid: pid, menuToken: nil,
+                                        layout: app.displayLayouts, displays: WindowDisplay.connected)
+                }
+                for _ in 0..<14 {
+                    try? await Task.sleep(for: .seconds(0.5))
+                    app.windows.exposedStacks { zones in
+                        print(String(format: "EXPOSED %.2f %d", ProcessInfo.processInfo.systemUptime, zones.count))
+                        fflush(stdout)
+                    }
+                }
+            }
+            return
+        }
+        guard !pids.isEmpty else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            if let layout = defaults.string(forKey: "MultiswayDebugLayout") { app.chooseLayout(layout) }
+            for (index, pid) in pids.enumerated() {
+                try? await Task.sleep(for: .seconds(0.9))
+                app.windows.perform(.snapSlot(index), pid: pid, menuToken: nil,
+                                    layout: app.displayLayouts, displays: WindowDisplay.connected)
+            }
+            try? await Task.sleep(for: .seconds(1.5))
+            guard let display = app.layoutDisplay, let bounds = WindowDisplay.connected.first(where: { $0.id == display })?.usableBounds,
+                  let divider = app.selectedLayout.geometry(in: bounds).dividers.first else { return }
+            var fraction = divider.fraction
+            print(String(format: "SWEEP start %.4f divider %@ from %.4f", ProcessInfo.processInfo.systemUptime, divider.id, fraction))
+            for target in targets {
+                while abs(target - fraction) > 0.0005 {
+                    fraction += max(-0.004, min(0.004, target - fraction))
+                    let requested = fraction
+                    print(String(format: "REQ %.4f %.4f", ProcessInfo.processInfo.systemUptime, requested))
+                    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                        app.resizeLayout(display: display, divider: divider.id, to: requested) { _ in done.resume() }
+                    }
+                    print(String(format: "ACK %.4f %.4f", ProcessInfo.processInfo.systemUptime, requested))
+                    try? await Task.sleep(for: .milliseconds(12))
+                }
+                try? await Task.sleep(for: .seconds(0.4))
+            }
+            print(String(format: "SWEEP end %.4f", ProcessInfo.processInfo.systemUptime))
+            fflush(stdout)
+        }
+    }
+
+    static func footprint() -> String {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return "unknown" }
+        return String(format: "%.1f MB", Double(info.phys_footprint) / 1_048_576)
+    }
+}
+#endif

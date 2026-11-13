@@ -1,0 +1,46 @@
+Multisway icon pack — automated verification
+43 passed, 0 failed
+
+PASS  macOS/Assets.xcassets/AppIcon.appiconset/icon_16x16.png: 16×16 px matches 16x16 @1x
+PASS  macOS/Assets.xcassets/AppIcon.appiconset/icon_16x16@2x.png: 32×32 px matches 16x16 @2x
+PASS  macOS/Assets.xcassets/AppIcon.appiconset/icon_32x32.png: 32×32 px matches 32x32 @1x
+PASS  macOS/Assets.xcassets/AppIcon.appiconset/icon_32x32@2x.png: 64×64 px matches 32x32 @2x
+PASS  macOS/Assets.xcassets/AppIcon.appiconset/icon_128x128.png: 128×128 px matches 128x128 @1x
+PASS  macOS/Assets.xcassets/AppIcon.appiconset/icon_128x128@2x.png: 256×256 px matches 128x128 @2x
+PASS  macOS/Assets.xcassets/AppIcon.appiconset/icon_256x256.png: 256×256 px matches 256x256 @1x
+PASS  macOS/Assets.xcassets/AppIcon.appiconset/icon_256x256@2x.png: 512×512 px matches 256x256 @2x
+PASS  macOS/Assets.xcassets/AppIcon.appiconset/icon_512x512.png: 512×512 px matches 512x512 @1x
+PASS  macOS/Assets.xcassets/AppIcon.appiconset/icon_512x512@2x.png: 1024×1024 px matches 512x512 @2x
+PASS  macOS/Assets.xcassets/AppIcon.appiconset/Contents.json: 10 filenames referenced, all present, no orphans
+PASS  AppIcon has all 10 macOS slots (16–512 pt @1x/@2x): True
+PASS  macOS/Assets.xcassets/MenuBarIcon.imageset/MenuBarIcon.png: 18×16 px matches  @1x
+PASS  macOS/Assets.xcassets/MenuBarIcon.imageset/MenuBarIcon@2x.png: 36×32 px matches  @2x
+PASS  macOS/Assets.xcassets/MenuBarIcon.imageset/Contents.json: 2 filenames referenced, all present, no orphans
+PASS  MenuBarIcon template-rendering-intent = template
+PASS  MenuBarIcon 1x/2x logical sizes match: (18, 16) pt
+PASS  ui/Symbols.xcassets/ms.stack.switch.fill.imageset/ms.stack.switch.fill.png: 16×16 px matches  @1x
+PASS  ui/Symbols.xcassets/ms.stack.switch.fill.imageset/ms.stack.switch.fill@2x.png: 32×32 px matches  @2x
+PASS  ui/Symbols.xcassets/ms.stack.switch.fill.imageset/Contents.json: 2 filenames referenced, all present, no orphans
+PASS  ui/Symbols.xcassets/ms.stack.switch.imageset/ms.stack.switch.png: 16×16 px matches  @1x
+PASS  ui/Symbols.xcassets/ms.stack.switch.imageset/ms.stack.switch@2x.png: 32×32 px matches  @2x
+PASS  ui/Symbols.xcassets/ms.stack.switch.imageset/Contents.json: 2 filenames referenced, all present, no orphans
+PASS  ui/Symbols.xcassets/ms.zones.linked.fill.imageset/ms.zones.linked.fill.png: 16×16 px matches  @1x
+PASS  ui/Symbols.xcassets/ms.zones.linked.fill.imageset/ms.zones.linked.fill@2x.png: 32×32 px matches  @2x
+PASS  ui/Symbols.xcassets/ms.zones.linked.fill.imageset/Contents.json: 2 filenames referenced, all present, no orphans
+PASS  ui/Symbols.xcassets/ms.zones.linked.imageset/ms.zones.linked.png: 16×16 px matches  @1x
+PASS  ui/Symbols.xcassets/ms.zones.linked.imageset/ms.zones.linked@2x.png: 32×32 px matches  @2x
+PASS  ui/Symbols.xcassets/ms.zones.linked.imageset/Contents.json: 2 filenames referenced, all present, no orphans
+PASS  macOS/AppIcon-1024-flattened.png (1024, 1024) RGBA (sRGB IEC61966-2.1)
+PASS  checked 78 PNG files for alpha + sRGB profile
+PASS  parsed and rendered 40 SVG files (cairosvg); none use live text or embedded rasters
+PASS  favicon.ico sizes [(16, 16), (32, 32), (48, 48)]
+PASS  site.webmanifest → /icon-192.png is 192×192
+PASS  site.webmanifest → /icon-512.png is 512×512
+PASS  site.webmanifest → /icon-maskable-512.png is 512×512
+PASS  Multisway.icon layer front-window.svg present
+PASS  Multisway.icon layer fixed-pane.svg present
+PASS  Multisway.icon layer waiting-window.svg present
+PASS  actool (macOS 14.0 target) compiled macOS/Assets.xcassets → AppIcon.icns, Assets.car, partial.plist; 0 warnings/errors
+PASS  Assets.car: MenuBarIcon renditions=2 template mode={'template'}
+PASS  AppIcon.icns readable by sips → (256, 256)
+PASS  actool compiled ui/Symbols.xcassets: rc=0, 0 warnings/errors

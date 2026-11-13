@@ -111,7 +111,9 @@ final class TitleBarDragMonitor {
                 case .leftMouseUp: monitor.finish(at: point, flags: flags)
                 case .flagsChanged:
                     if let pointer = monitor.gesture?.pointer { monitor.updatePointer(pointer, flags: flags) }
-                case .tapDisabledByTimeout:
+                case .tapDisabledByTimeout, .tapDisabledByUserInput:
+                    // macOS disables a tap that answers slowly, or during secure input (password fields).
+                    // Turn it back on at once instead of waiting for the next menu open.
                     if let tap = monitor.sessionTap { CGEvent.tapEnable(tap: tap, enable: true) }
                 default: break
                 }
@@ -263,13 +265,16 @@ final class TitleBarDragMonitor {
             windows.trackEdgeResize(current.token, finished: true, completion: edgeFinished)
             return
         }
-        guard current.selection.wasEngaged else {
+        // A plain drag (Shift never held) only matters when the window was snapped: on release it gets
+        // back the size it had before, if that option is on.
+        let plainDrag = !current.selection.wasEngaged
+        guard !plainDrag || RestoreSizePreference.enabled else {
             windows.cancelDrag(current.token)
             return
         }
         let destination = current.displays.first { $0.bounds.contains(point) } ?? current.display
-        windows.finishDrag(current.token, at: point, display: destination, region: region,
-                           movementConfirmed: current.confirmed)
+        windows.finishDrag(current.token, at: point, display: destination, region: plainDrag ? nil : region,
+                           movementConfirmed: current.confirmed, snappedWindowsOnly: plainDrag)
     }
 
     private func track(_ event: NSEvent) {

@@ -1,0 +1,242 @@
+import AppKit
+import SwiftUI
+
+// User preferences stored in UserDefaults. Each type owns its key and default so the app,
+// overlays and Settings read the same value.
+
+enum StackAppearance {
+    static let sizeKey = "stackPillSize"
+    static let opacityKey = "stackPillOpacity"
+    static let sizeRange = 0.8...1.35
+    static let opacityRange = 0.20...1.0
+    static let defaultOpacity = 0.85
+    /// Multiplies the pill's hover animation time: below 1 is quicker.
+    static let hoverSpeedKey = "stackPillHoverSpeed"
+
+    static var hoverTimeScale: Double {
+        let stored = UserDefaults.standard.object(forKey: hoverSpeedKey) as? Double ?? 1
+        return min(max(stored, 0.4), 2)
+    }
+
+    static func limit(_ value: Double, to range: ClosedRange<Double>) -> Double {
+        min(max(value, range.lowerBound), range.upperBound)
+    }
+}
+
+enum AppAppearance: String, CaseIterable {
+    case system, light, dark
+
+    static let key = "appAppearance"
+
+    static var current: Self {
+        UserDefaults.standard.string(forKey: key).flatMap(Self.init(rawValue:)) ?? .system
+    }
+
+    var label: String {
+        switch self {
+        case .system: "Follow System"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+
+    var native: NSAppearance? {
+        switch self {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
+enum MotionPreference {
+    static let key = "reduceMotion"
+
+    static var reduce: Bool {
+        UserDefaults.standard.bool(forKey: key) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+}
+
+/// Adds a standard window to a zone's stack, without moving it, when its frame already
+/// matches that zone (for example after an app restores its last window position).
+enum AutoStackPreference {
+    static let key = "autoJoinMatchingWindows"
+
+    static var enabled: Bool {
+        UserDefaults.standard.object(forKey: key) as? Bool ?? true
+    }
+}
+
+/// Whether the status item is shown. When hidden, opening Multisway again shows Settings.
+enum MenuBarPreference {
+    static let key = "showMenuBarIcon"
+
+    static var visible: Bool {
+        UserDefaults.standard.object(forKey: key) as? Bool ?? true
+    }
+}
+
+/// Unread-badge dots on stack tabs. Reading them polls the Dock every few seconds while a pill
+/// is visible, so turning this off removes that background work.
+enum BadgePreference {
+    static let key = "showStackBadges"
+
+    static var enabled: Bool {
+        UserDefaults.standard.object(forKey: key) as? Bool ?? true
+    }
+}
+
+/// Gives a snapped window back the size it had before it was snapped when it is dragged out of its zone.
+enum RestoreSizePreference {
+    static let key = "restoreSizeOnDragOut"
+
+    static var enabled: Bool {
+        UserDefaults.standard.object(forKey: key) as? Bool ?? true
+    }
+}
+
+/// Shows a pill over every stack that is on top in its zone, not only the stack being used.
+/// Costs a light check of the window list a little more than once a second while it is on.
+enum AlwaysShowPillsPreference {
+    static let key = "showPillsForUnfocusedStacks"
+
+    static var enabled: Bool { UserDefaults.standard.bool(forKey: key) }
+}
+
+enum OnboardingPreference {
+    static let key = "hasCompletedOnboarding"
+
+    static var completed: Bool {
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+}
+
+/// Colour and strength of the zone highlight shown while dragging, and of the shared-edge line.
+enum HighlightPreference {
+    enum Style: String, CaseIterable, Identifiable {
+        case accent, graphite
+
+        var id: String { rawValue }
+        var label: String { self == .accent ? "System Accent" : "Graphite" }
+    }
+
+    static let styleKey = "highlightStyle"
+    static let fillKey = "zonePreviewFill"
+    static let labelKey = "zonePreviewLabel"
+    static let fillRange = 0.05...0.40
+    static let defaultFill = 0.14
+
+    static var style: Style {
+        UserDefaults.standard.string(forKey: styleKey).flatMap(Style.init(rawValue:)) ?? .accent
+    }
+
+    static var fillOpacity: Double {
+        let stored = UserDefaults.standard.object(forKey: fillKey) as? Double ?? defaultFill
+        return min(max(stored, fillRange.lowerBound), fillRange.upperBound)
+    }
+
+    static var showsLabel: Bool {
+        UserDefaults.standard.object(forKey: labelKey) as? Bool ?? true
+    }
+
+    static var nsColor: NSColor {
+        style == .accent ? .controlAccentColor : .systemGray
+    }
+
+    static var color: Color { Color(nsColor: nsColor) }
+}
+
+/// Colours for Multisway's own screens (the welcome screen): deep ink with a calm blue accent and
+/// slate greys. The app icon keeps its own artwork; see Multisway-Icon-Pack/README.md.
+enum Brand {
+    static let accent = Color(red: 0.36, green: 0.56, blue: 0.92)
+    static let accentBright = Color(red: 0.56, green: 0.72, blue: 0.98)
+    static let accentDeep = Color(red: 0.24, green: 0.44, blue: 0.84)
+    static let slate = Color(red: 0.36, green: 0.44, blue: 0.58)
+    static let slateDeep = Color(red: 0.20, green: 0.26, blue: 0.38)
+    static let ink950 = Color(red: 0x0A / 255, green: 0x11 / 255, blue: 0x1E / 255)
+    static let ink900 = Color(red: 0x10 / 255, green: 0x1B / 255, blue: 0x2D / 255)
+    static let ink800 = Color(red: 0x1A / 255, green: 0x29 / 255, blue: 0x42 / 255)
+    static let ink700 = Color(red: 0x26 / 255, green: 0x38 / 255, blue: 0x56 / 255)
+    static let mist = Color(red: 0xF4 / 255, green: 0xF7 / 255, blue: 0xFB / 255)
+}
+
+/// Apps Multisway leaves alone, by bundle identifier. Stored as JSON in UserDefaults.
+enum AppExclusions {
+    enum Rule: String, Codable, CaseIterable, Sendable {
+        /// Never snapped, moved into zones or stacked, by any command or drag.
+        case snapping
+        /// Can be snapped by hand, but never added to a stack automatically.
+        case autoJoin
+
+        var label: String {
+            switch self {
+            case .snapping: "Never snap or stack"
+            case .autoJoin: "Don’t add to stacks automatically"
+            }
+        }
+    }
+
+    struct Entry: Codable, Hashable, Identifiable, Sendable {
+        var bundleID: String
+        var name: String
+        var rule: Rule
+        var id: String { bundleID }
+    }
+
+    static let key = "appExclusions"
+
+    static func load() -> [Entry] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return [] }
+        return entries
+    }
+
+    static func save(_ entries: [Entry]) {
+        if let data = try? JSONEncoder().encode(entries) { UserDefaults.standard.set(data, forKey: key) }
+    }
+
+    /// True when the app is excluded from `rule`. An app that is never snapped is never auto-joined either.
+    static func excludes(_ bundleID: String?, _ rule: Rule) -> Bool {
+        guard let bundleID, let entry = load().first(where: { $0.bundleID == bundleID }) else { return false }
+        return entry.rule == rule || entry.rule == .snapping
+    }
+
+    static func excludes(pid: pid_t, _ rule: Rule) -> Bool {
+        excludes(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier, rule)
+    }
+}
+
+/// macOS's own window tiling (macOS 15 and later), read from its preferences. Read only: Multisway
+/// never changes these settings, it only explains how they interact and links to them.
+enum MacTiling {
+    struct State: Equatable {
+        /// nil means the setting has never been changed, so macOS uses its default.
+        var edgeDrag: Bool?
+        var menuBarDrag: Bool?
+        var optionDrag: Bool?
+        var margins: Bool?
+
+        /// macOS defaults: edge and menu-bar tiling on; ⌥ tiling and margins as macOS ships them.
+        var tilesAtEdges: Bool { edgeDrag ?? true }
+        var tilesAtMenuBar: Bool { menuBarDrag ?? true }
+    }
+
+    static var available: Bool { ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 15 }
+
+    static func read() -> State {
+        func value(_ key: String) -> Bool? {
+            (CFPreferencesCopyAppValue(key as CFString, "com.apple.WindowManager" as CFString) as? NSNumber)?.boolValue
+        }
+        return State(edgeDrag: value("EnableTilingByEdgeDrag"), menuBarDrag: value("EnableTopTilingByEdgeDrag"),
+                     optionDrag: value("EnableTilingOptionAccelerator"), margins: value("EnableTiledWindowMargins"))
+    }
+
+    /// System Settings ▸ Desktop & Dock, where the tiling options live.
+    static func openSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Desktop-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}

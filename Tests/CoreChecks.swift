@@ -8,6 +8,8 @@ struct CoreChecks {
         checkCustomLayout()
         checkSharedWindowEdges()
         checkWorkspaceProfiles()
+        checkDisplayAssignments()
+        checkZoneNavigation()
         checkStacks()
         checkStackPill()
         checkDrag()
@@ -75,6 +77,45 @@ struct CoreChecks {
         precondition(preset.zone(at: CGPoint(x: lower.frame.midX, y: lower.frame.minY), in: bounds)?.id == lower.id)
         precondition(WindowLayout.halves.destination(for: ZoneID(display: "display", key: lower.id),
                                                   on: "display", from: preset).keys == [upper.id])
+        // Merging: siblings merge directly; zones in different subtrees merge their smallest common subtree.
+        precondition(preset.root.mergeGroup("right", "lower-right") == ["right", "lower-right"])
+        let mergedRight = WindowLayout(id: "m", name: "M", root: preset.root.merging("lower-right", "right")!)
+        precondition(mergedRight.isValid && mergedRight.zones.map(\.id) == ["left", "lower-right"])
+        precondition(mergedRight.frame(for: "lower-right", in: bounds) == upper.frame.union(lower.frame))
+        precondition(preset.root.mergeGroup("left", "lower-right") == ["left", "right", "lower-right"])
+        // Everything can merge down to a single full-screen zone.
+        let single = WindowLayout(id: "x", name: "X", root: preset.root.merging("left", "right")!)
+        precondition(single.isValid && single.zones.count == 1 && single.zones[0].title == "Full")
+        precondition(single.frame(for: "left", in: bounds) == bounds && single.geometry(in: bounds).dividers.isEmpty)
+        precondition(single.destination(for: ZoneID(display: "d", key: "lower-right"), on: "d", from: preset).keys == ["left"])
+        // Every built-in preset is valid, has unique IDs and tiles the screen exactly.
+        precondition(Set(WindowLayout.presets.map(\.id)).count == WindowLayout.presets.count)
+        precondition(Set(WindowLayout.presets.map(\.name)).count == WindowLayout.presets.count)
+        for layout in WindowLayout.presets {
+            precondition(layout.isValid, layout.name)
+            let zones = layout.geometry(in: bounds).zones
+            precondition(zones.map(\.frame).reduce(CGRect.null) { $0.union($1) } == bounds, layout.name)
+            precondition(zones.map { $0.frame.width * $0.frame.height }.reduce(0, +) == bounds.width * bounds.height, layout.name)
+        }
+        precondition(WindowLayout.thirds.zones.map(\.id) == ["left", "center", "right"])
+        precondition(WindowLayout.sixGrid.zones.count == 6 && WindowLayout.fullScreen.zones.count == 1)
+        // Presets can be customized in place and reset; old libraries without `overrides` still decode.
+        var presetLibrary = LayoutLibrary()
+        var custom = WindowLayout.halves
+        custom.name = "My Halves"
+        custom.root = custom.root.resizing("main", to: 0.3)
+        presetLibrary.update(custom, select: false)
+        precondition(presetLibrary.isCustomized("equal-halves") && presetLibrary.layouts[0] == custom && presetLibrary.saved.isEmpty)
+        let reloaded = LayoutLibrary.restore(from: try! JSONEncoder().encode(presetLibrary))
+        precondition(reloaded.layouts[0] == custom)
+        presetLibrary.update(.halves, select: false)
+        precondition(!presetLibrary.isCustomized("equal-halves") && presetLibrary.layouts[0] == .halves)
+        presetLibrary.update(single)
+        presetLibrary.remove("x")
+        precondition(presetLibrary.saved.isEmpty && presetLibrary.selectedID == WindowLayout.halves.id)
+        let legacy = Data(#"{"saved":[],"selectedID":"wide-right"}"#.utf8)
+        precondition(LayoutLibrary.restore(from: legacy).selectedID == "wide-right")
+        precondition(preset.root.mergeGroup("left", "left") == nil)
 
         var edited = WindowLayout(id: "custom", name: "Reading and Notes", root: preset.root)
         edited.root = edited.root.resizing(original.dividers[1].id, to: 0.65)
@@ -90,7 +131,7 @@ struct CoreChecks {
         library.update(edited)
         let loaded = LayoutLibrary.restore(from: try! JSONEncoder().encode(library))
         precondition(loaded.selected == edited)
-        precondition(loaded.layouts.map(\.id) == WindowLayout.presets.map(\.id) + [edited.id])
+        precondition(loaded.layouts.map { $0.id } == WindowLayout.presets.map { $0.id } + [edited.id])
         precondition(LayoutLibrary.restore(from: nil, legacyName: WindowLayout.wideRight.name).selected == .wideRight)
         var invalid = edited
         invalid.root = .split(id: "split", axis: .rows, fraction: 0.5, first: .zone("same"), second: .zone("same"))
@@ -151,6 +192,65 @@ struct CoreChecks {
         precondition(stacks.members(in: upper).map(\.id) == [safari, notes, other])
         precondition(stacks.selectedWindow(in: upper) == notes)
         precondition(stacks.cycleZone(focused: nil, display: laptop.id) == upper)
+    }
+
+    static func checkDisplayAssignments() {
+        // Each display keeps its own layout, connected or not, and a divider adjustment only applies
+        // while that display still uses the layout it was made on.
+        var workspace = WorkspaceLibrary()
+        workspace.assignments = ["built-in": "three-columns", "external": "wide-left"]
+        let library = LayoutLibrary()
+        var tweaked = WindowLayout.wideLeft
+        tweaked.root = tweaked.root.resizing("main", to: 0.7)
+        let layouts = workspace.layouts(in: library, adjusted: ["external": tweaked])
+        precondition(layouts.layout(for: "built-in") == .thirds && layouts.layout(for: "external") == tweaked)
+        precondition(layouts.layout(for: "never-seen") == .halves)
+        workspace.assignments["external"] = "four-quarters"
+        precondition(workspace.layouts(in: library, adjusted: ["external": tweaked]).layout(for: "external") == .quarters)
+        let restored = WorkspaceLibrary.restore(from: try! JSONEncoder().encode(workspace))
+        precondition(restored.assignments == workspace.assignments)
+        let adjustments = try! JSONDecoder().decode([String: WindowLayout].self, from: JSONEncoder().encode(["external": tweaked]))
+        precondition(adjustments["external"] == tweaked)
+    }
+
+    static func checkZoneNavigation() {
+        let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
+        let three = WindowLayout.threeZones          // left | (right over lower-right)
+        func zone(_ key: String) -> ZoneID { ZoneID(display: "d", key: key) }
+        precondition(three.neighbor(of: zone("left"), toward: .right, in: bounds) == "right")   // tie → upper
+        precondition(three.farthestZone(toward: .right, through: CGPoint(x: 300, y: 600), in: bounds) == "lower-right")
+        // Odd heights round one zone a point taller; that must still count as a tie.
+        precondition(three.neighbor(of: zone("left"), toward: .right, in: CGRect(x: 0, y: 39, width: 1800, height: 1073)) == "right")
+        precondition(three.farthestZone(toward: .left, through: CGPoint(x: 1000, y: 100), in: bounds) == "left")
+        precondition(WindowLayout.thirds.farthestZone(toward: .right, through: CGPoint(x: 600, y: 400), in: bounds) == "right")
+        precondition(WindowLayout.thirds.farthestZone(toward: .down, through: CGPoint(x: 600, y: 400), in: bounds) == "center")
+        precondition(three.neighbor(of: zone("right"), toward: .left, in: bounds) == "left")
+        precondition(three.neighbor(of: zone("lower-right"), toward: .left, in: bounds) == "left")
+        precondition(three.neighbor(of: zone("right"), toward: .down, in: bounds) == "lower-right")
+        precondition(three.neighbor(of: zone("lower-right"), toward: .up, in: bounds) == "right")
+        precondition(three.neighbor(of: zone("left"), toward: .left, in: bounds) == nil)
+        precondition(three.neighbor(of: zone("right"), toward: .right, in: bounds) == nil)
+        let six = WindowLayout.sixGrid
+        precondition(six.neighbor(of: zone("left"), toward: .right, in: bounds) == "center")
+        precondition(six.neighbor(of: zone("center"), toward: .down, in: bounds) == "lower-center")
+        precondition(six.neighbor(of: zone("lower-right"), toward: .left, in: bounds) == "lower-center")
+        // A span moves as a whole: the two right zones together have the left zone as their neighbour.
+        precondition(three.neighbor(of: ZoneID(display: "d", keys: ["right", "lower-right"]), toward: .left, in: bounds) == "left")
+        // Entering a display from the left lands in a zone on its left edge, at the same height.
+        precondition(three.entryZone(movingToward: .left, along: 0.2, in: bounds) == "right")
+        precondition(three.entryZone(movingToward: .left, along: 0.8, in: bounds) == "lower-right")
+        precondition(three.entryZone(movingToward: .right, along: 0.5, in: bounds) == "left")
+        precondition(WindowLayout.fullScreen.entryZone(movingToward: .up, along: 0.5, in: bounds) == "main")
+        // Displays: right of the built-in screen, then nothing further right.
+        let main = WindowDisplay(id: "main", bounds: CGRect(x: 0, y: 0, width: 1800, height: 1169), usableBounds: bounds)
+        let right = WindowDisplay(id: "right", bounds: CGRect(x: 1800, y: -200, width: 2560, height: 1440), usableBounds: bounds)
+        let above = WindowDisplay(id: "above", bounds: CGRect(x: 200, y: -1080, width: 1920, height: 1080), usableBounds: bounds)
+        let all = [main, right, above]
+        precondition(WindowDisplay.neighbor(of: main, toward: .right, among: all)?.id == "right")
+        precondition(WindowDisplay.neighbor(of: right, toward: .left, among: all)?.id == "main")
+        precondition(WindowDisplay.neighbor(of: main, toward: .up, among: all)?.id == "above")
+        precondition(WindowDisplay.neighbor(of: right, toward: .right, among: all) == nil)
+        precondition(WindowDisplay.neighbor(of: main, toward: .down, among: all) == nil)
     }
 
     static func checkStacks() {

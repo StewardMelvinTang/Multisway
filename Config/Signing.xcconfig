@@ -1,0 +1,22 @@
+// Code signing for the Multisway target.
+//
+// Default: ad hoc signing ("-"), which needs no certificate and builds on any Mac.
+// With ad hoc signing, macOS identifies each build by a hash of its binary, so every rebuild counts as
+// a new app and loses its Accessibility permission.
+//
+// To keep the permission across rebuilds on your own Mac, create Config/Local.xcconfig (not checked in)
+// that names a signing certificate in your keychain:
+//
+//     CODE_SIGN_IDENTITY = Multisway Local Signing
+//
+// See README.md, "Keep Accessibility access across rebuilds".
+
+CODE_SIGN_IDENTITY = -
+
+// Hardened runtime: required for Developer ID notarisation. Multisway needs no exceptions: it uses
+// Accessibility, an event tap and Carbon hot keys, none of which need an entitlement.
+// Release only: hardened runtime turns on library validation, which refuses Xcode's Debug-only
+// Multisway.debug.dylib when the signing certificate has no Team ID (ad hoc or the local certificate).
+ENABLE_HARDENED_RUNTIME[config=Release] = YES
+
+#include? "Local.xcconfig"

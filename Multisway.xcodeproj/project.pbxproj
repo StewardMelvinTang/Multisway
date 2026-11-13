@@ -4,10 +4,70 @@
 	classes = {};
 	objectVersion = 56;
 	objects = {
+		A10000000000000000000111 /* WindowController+Directions.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WindowController+Directions.swift"; sourceTree = "<group>"; };
+		A10000000000000000000112 /* WindowController+Directions.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000111 /* WindowController+Directions.swift */; };
+		A10000000000000000000109 /* ZoneNavigation.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ZoneNavigation.swift"; sourceTree = "<group>"; };
+		A10000000000000000000110 /* ZoneNavigation.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000109 /* ZoneNavigation.swift */; };
+		A10000000000000000000107 /* WindowController+Limits.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WindowController+Limits.swift"; sourceTree = "<group>"; };
+		A10000000000000000000108 /* WindowController+Limits.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000107 /* WindowController+Limits.swift */; };
+		A10000000000000000000105 /* Signing.xcconfig */ = { isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		A10000000000000000000106 /* Config */ = { isa = PBXGroup; children = (A10000000000000000000105 /* Signing.xcconfig */,); path = Config; sourceTree = "<group>"; };
+		A10000000000000000000103 /* DebugSnapshots.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DebugSnapshots.swift"; sourceTree = "<group>"; };
+		A10000000000000000000104 /* DebugSnapshots.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000103 /* DebugSnapshots.swift */; };
+		A10000000000000000000101 /* MultiswayApp+Onboarding.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MultiswayApp+Onboarding.swift"; sourceTree = "<group>"; };
+		A10000000000000000000102 /* MultiswayApp+Onboarding.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000101 /* MultiswayApp+Onboarding.swift */; };
+		A10000000000000000000099 /* OnboardingView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "OnboardingView.swift"; sourceTree = "<group>"; };
+		A10000000000000000000100 /* OnboardingView.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000099 /* OnboardingView.swift */; };
+		A10000000000000000000097 /* LayoutThumbnail.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LayoutThumbnail.swift"; sourceTree = "<group>"; };
+		A10000000000000000000098 /* LayoutThumbnail.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000097 /* LayoutThumbnail.swift */; };
+		A10000000000000000000095 /* Preferences.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Preferences.swift"; sourceTree = "<group>"; };
+		A10000000000000000000096 /* Preferences.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000095 /* Preferences.swift */; };
+		A10000000000000000000093 /* ShortcutRecorder.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ShortcutRecorder.swift"; sourceTree = "<group>"; };
+		A10000000000000000000094 /* ShortcutRecorder.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000093 /* ShortcutRecorder.swift */; };
+		A10000000000000000000091 /* KeyCombo.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyCombo.swift"; sourceTree = "<group>"; };
+		A10000000000000000000092 /* KeyCombo.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000091 /* KeyCombo.swift */; };
+		A10000000000000000000089 /* LaunchAtLogin.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LaunchAtLogin.swift"; sourceTree = "<group>"; };
+		A10000000000000000000090 /* LaunchAtLogin.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000089 /* LaunchAtLogin.swift */; };
+		A10000000000000000000087 /* WindowController+AutoJoin.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WindowController+AutoJoin.swift"; sourceTree = "<group>"; };
+		A10000000000000000000088 /* WindowController+AutoJoin.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000087 /* WindowController+AutoJoin.swift */; };
+		A10000000000000000000085 /* MultiswayApp+Settings.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MultiswayApp+Settings.swift"; sourceTree = "<group>"; };
+		A10000000000000000000086 /* MultiswayApp+Settings.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000085 /* MultiswayApp+Settings.swift */; };
+		A10000000000000000000083 /* MultiswayApp+Workspaces.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MultiswayApp+Workspaces.swift"; sourceTree = "<group>"; };
+		A10000000000000000000084 /* MultiswayApp+Workspaces.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000083 /* MultiswayApp+Workspaces.swift */; };
+		A10000000000000000000081 /* MultiswayApp+Layouts.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MultiswayApp+Layouts.swift"; sourceTree = "<group>"; };
+		A10000000000000000000082 /* MultiswayApp+Layouts.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000081 /* MultiswayApp+Layouts.swift */; };
+		A10000000000000000000079 /* MultiswayApp+Menus.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MultiswayApp+Menus.swift"; sourceTree = "<group>"; };
+		A10000000000000000000080 /* MultiswayApp+Menus.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000079 /* MultiswayApp+Menus.swift */; };
+		A10000000000000000000077 /* MultiswayApp+Session.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MultiswayApp+Session.swift"; sourceTree = "<group>"; };
+		A10000000000000000000078 /* MultiswayApp+Session.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000077 /* MultiswayApp+Session.swift */; };
+		A10000000000000000000075 /* WindowController+Stacks.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WindowController+Stacks.swift"; sourceTree = "<group>"; };
+		A10000000000000000000076 /* WindowController+Stacks.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000075 /* WindowController+Stacks.swift */; };
+		A10000000000000000000073 /* WindowController+Placement.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WindowController+Placement.swift"; sourceTree = "<group>"; };
+		A10000000000000000000074 /* WindowController+Placement.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000073 /* WindowController+Placement.swift */; };
+		A10000000000000000000071 /* WindowController+Observation.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WindowController+Observation.swift"; sourceTree = "<group>"; };
+		A10000000000000000000072 /* WindowController+Observation.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000071 /* WindowController+Observation.swift */; };
+		A10000000000000000000069 /* WindowController+Dragging.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WindowController+Dragging.swift"; sourceTree = "<group>"; };
+		A10000000000000000000070 /* WindowController+Dragging.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000069 /* WindowController+Dragging.swift */; };
+		A10000000000000000000067 /* WindowController+DockBadges.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WindowController+DockBadges.swift"; sourceTree = "<group>"; };
+		A10000000000000000000068 /* WindowController+DockBadges.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000067 /* WindowController+DockBadges.swift */; };
+		A10000000000000000000065 /* WindowController+Displays.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WindowController+Displays.swift"; sourceTree = "<group>"; };
+		A10000000000000000000066 /* WindowController+Displays.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000065 /* WindowController+Displays.swift */; };
+		A10000000000000000000063 /* WindowController+Accessibility.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WindowController+Accessibility.swift"; sourceTree = "<group>"; };
+		A10000000000000000000064 /* WindowController+Accessibility.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000063 /* WindowController+Accessibility.swift */; };
+		A10000000000000000000060 /* Assets.xcassets */ = { isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A10000000000000000000061 /* Assets.xcassets in Resources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000060 /* Assets.xcassets */; };
+		A10000000000000000000062 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000061 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		A10000000000000000000001 /* Multisway */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = A10000000000000000000009 /* Target configuration list */;
-			buildPhases = (A10000000000000000000005 /* Sources */,);
+			buildPhases = (A10000000000000000000005 /* Sources */,A10000000000000000000062 /* Resources */,);
 			buildRules = ();
 			dependencies = ();
 			name = Multisway;
@@ -33,6 +93,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000007 /* Multisway */,
+				A10000000000000000000106 /* Config */,
 				A10000000000000000000004 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -59,10 +120,33 @@
 				A10000000000000000000029 /* TitleBarDragMonitor.swift in Sources */,
 				A10000000000000000000050 /* PointerMoveMonitor.swift in Sources */,
 				A10000000000000000000038 /* ZonePreview.swift in Sources */,
-				A10000000000000000000039 /* StackSwitcher.swift in Sources */,
 				A10000000000000000000044 /* StackBar.swift in Sources */,
 				A10000000000000000000048 /* ZoneDividers.swift in Sources */,
 				A10000000000000000000047 /* LayoutEditor.swift in Sources */,
+				A10000000000000000000064 /* WindowController+Accessibility.swift in Sources */,
+				A10000000000000000000066 /* WindowController+Displays.swift in Sources */,
+				A10000000000000000000068 /* WindowController+DockBadges.swift in Sources */,
+				A10000000000000000000070 /* WindowController+Dragging.swift in Sources */,
+				A10000000000000000000072 /* WindowController+Observation.swift in Sources */,
+				A10000000000000000000074 /* WindowController+Placement.swift in Sources */,
+				A10000000000000000000076 /* WindowController+Stacks.swift in Sources */,
+				A10000000000000000000078 /* MultiswayApp+Session.swift in Sources */,
+				A10000000000000000000080 /* MultiswayApp+Menus.swift in Sources */,
+				A10000000000000000000082 /* MultiswayApp+Layouts.swift in Sources */,
+				A10000000000000000000084 /* MultiswayApp+Workspaces.swift in Sources */,
+				A10000000000000000000086 /* MultiswayApp+Settings.swift in Sources */,
+				A10000000000000000000088 /* WindowController+AutoJoin.swift in Sources */,
+				A10000000000000000000090 /* LaunchAtLogin.swift in Sources */,
+				A10000000000000000000092 /* KeyCombo.swift in Sources */,
+				A10000000000000000000094 /* ShortcutRecorder.swift in Sources */,
+				A10000000000000000000096 /* Preferences.swift in Sources */,
+				A10000000000000000000098 /* LayoutThumbnail.swift in Sources */,
+				A10000000000000000000100 /* OnboardingView.swift in Sources */,
+				A10000000000000000000102 /* MultiswayApp+Onboarding.swift in Sources */,
+				A10000000000000000000104 /* DebugSnapshots.swift in Sources */,
+				A10000000000000000000108 /* WindowController+Limits.swift in Sources */,
+				A10000000000000000000110 /* ZoneNavigation.swift in Sources */,
+				A10000000000000000000112 /* WindowController+Directions.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -81,6 +165,7 @@
 				A10000000000000000000032 /* Settings */,
 				A10000000000000000000033 /* Core */,
 				A10000000000000000000034 /* Overlays */,
+				A10000000000000000000060 /* Assets.xcassets */,
 			);
 			path = Multisway;
 			sourceTree = "<group>";
@@ -114,7 +199,6 @@
 		A10000000000000000000018 /* TitleBarDrag.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TitleBarDrag.swift; sourceTree = "<group>"; };
 		A10000000000000000000019 /* TitleBarDragMonitor.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TitleBarDragMonitor.swift; sourceTree = "<group>"; };
 		A10000000000000000000035 /* ZonePreview.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZonePreview.swift; sourceTree = "<group>"; };
-		A10000000000000000000036 /* StackSwitcher.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StackSwitcher.swift; sourceTree = "<group>"; };
 		A10000000000000000000037 /* StackBar.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StackBar.swift; sourceTree = "<group>"; };
 		A10000000000000000000020 /* MultiswayApp.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000010 /* MultiswayApp.swift */; };
 		A10000000000000000000021 /* AccessibilityPermission.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000011 /* AccessibilityPermission.swift */; };
@@ -127,19 +211,18 @@
 		A10000000000000000000028 /* TitleBarDrag.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000018 /* TitleBarDrag.swift */; };
 		A10000000000000000000029 /* TitleBarDragMonitor.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000019 /* TitleBarDragMonitor.swift */; };
 		A10000000000000000000038 /* ZonePreview.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000035 /* ZonePreview.swift */; };
-		A10000000000000000000039 /* StackSwitcher.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000036 /* StackSwitcher.swift */; };
 		A10000000000000000000044 /* StackBar.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000037 /* StackBar.swift */; };
 		A10000000000000000000045 /* LayoutEditor.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutEditor.swift; sourceTree = "<group>"; };
 		A10000000000000000000047 /* LayoutEditor.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000045 /* LayoutEditor.swift */; };
 		A10000000000000000000046 /* ZoneDividers.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoneDividers.swift; sourceTree = "<group>"; };
 		A10000000000000000000048 /* ZoneDividers.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000046 /* ZoneDividers.swift */; };
-		A10000000000000000000030 /* App */ = { isa = PBXGroup; children = (A10000000000000000000010 /* MultiswayApp.swift */,); path = App; sourceTree = "<group>"; };
+		A10000000000000000000030 /* App */ = { isa = PBXGroup; children = (A10000000000000000000010 /* MultiswayApp.swift */, A10000000000000000000077 /* MultiswayApp+Session.swift */, A10000000000000000000079 /* MultiswayApp+Menus.swift */, A10000000000000000000081 /* MultiswayApp+Layouts.swift */, A10000000000000000000083 /* MultiswayApp+Workspaces.swift */, A10000000000000000000085 /* MultiswayApp+Settings.swift */, A10000000000000000000101 /* MultiswayApp+Onboarding.swift */, A10000000000000000000103 /* DebugSnapshots.swift */,); path = App; sourceTree = "<group>"; };
 		A10000000000000000000049 /* PointerMoveMonitor.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointerMoveMonitor.swift; sourceTree = "<group>"; };
 		A10000000000000000000050 /* PointerMoveMonitor.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000049 /* PointerMoveMonitor.swift */; };
-		A10000000000000000000031 /* Platform */ = { isa = PBXGroup; children = (A10000000000000000000011 /* AccessibilityPermission.swift */, A10000000000000000000013 /* WindowController.swift */, A10000000000000000000016 /* GlobalShortcuts.swift */, A10000000000000000000019 /* TitleBarDragMonitor.swift */, A10000000000000000000049 /* PointerMoveMonitor.swift */,); path = Platform; sourceTree = "<group>"; };
-		A10000000000000000000032 /* Settings */ = { isa = PBXGroup; children = (A10000000000000000000045 /* LayoutEditor.swift */, A10000000000000000000012 /* SettingsView.swift */, A10000000000000000000017 /* ShortcutSettings.swift */,); path = Settings; sourceTree = "<group>"; };
-		A10000000000000000000033 /* Core */ = { isa = PBXGroup; children = (A10000000000000000000014 /* WindowLayout.swift */, A10000000000000000000015 /* WindowStacks.swift */, A10000000000000000000018 /* TitleBarDrag.swift */,); path = Core; sourceTree = "<group>"; };
-		A10000000000000000000034 /* Overlays */ = { isa = PBXGroup; children = (A10000000000000000000046 /* ZoneDividers.swift */, A10000000000000000000035 /* ZonePreview.swift */, A10000000000000000000036 /* StackSwitcher.swift */, A10000000000000000000037 /* StackBar.swift */,); path = Overlays; sourceTree = "<group>"; };
+		A10000000000000000000031 /* Platform */ = { isa = PBXGroup; children = (A10000000000000000000011 /* AccessibilityPermission.swift */, A10000000000000000000013 /* WindowController.swift */, A10000000000000000000016 /* GlobalShortcuts.swift */, A10000000000000000000019 /* TitleBarDragMonitor.swift */, A10000000000000000000049 /* PointerMoveMonitor.swift */, A10000000000000000000063 /* WindowController+Accessibility.swift */, A10000000000000000000065 /* WindowController+Displays.swift */, A10000000000000000000067 /* WindowController+DockBadges.swift */, A10000000000000000000069 /* WindowController+Dragging.swift */, A10000000000000000000071 /* WindowController+Observation.swift */, A10000000000000000000073 /* WindowController+Placement.swift */, A10000000000000000000075 /* WindowController+Stacks.swift */, A10000000000000000000087 /* WindowController+AutoJoin.swift */, A10000000000000000000091 /* KeyCombo.swift */, A10000000000000000000107 /* WindowController+Limits.swift */, A10000000000000000000111 /* WindowController+Directions.swift */,); path = Platform; sourceTree = "<group>"; };
+		A10000000000000000000032 /* Settings */ = { isa = PBXGroup; children = (A10000000000000000000045 /* LayoutEditor.swift */, A10000000000000000000012 /* SettingsView.swift */, A10000000000000000000017 /* ShortcutSettings.swift */, A10000000000000000000089 /* LaunchAtLogin.swift */, A10000000000000000000093 /* ShortcutRecorder.swift */, A10000000000000000000095 /* Preferences.swift */, A10000000000000000000097 /* LayoutThumbnail.swift */, A10000000000000000000099 /* OnboardingView.swift */,); path = Settings; sourceTree = "<group>"; };
+		A10000000000000000000033 /* Core */ = { isa = PBXGroup; children = (A10000000000000000000014 /* WindowLayout.swift */, A10000000000000000000015 /* WindowStacks.swift */, A10000000000000000000018 /* TitleBarDrag.swift */, A10000000000000000000109 /* ZoneNavigation.swift */,); path = Core; sourceTree = "<group>"; };
+		A10000000000000000000034 /* Overlays */ = { isa = PBXGroup; children = (A10000000000000000000046 /* ZoneDividers.swift */, A10000000000000000000035 /* ZonePreview.swift */, A10000000000000000000037 /* StackBar.swift */,); path = Overlays; sourceTree = "<group>"; };
 		A10000000000000000000040 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -170,8 +253,9 @@
 		};
 		A10000000000000000000042 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A10000000000000000000105 /* Signing.xcconfig */;
 			buildSettings = {
-				CODE_SIGN_IDENTITY = "-";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Manual;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_APP_SANDBOX = NO;
@@ -185,8 +269,9 @@
 		};
 		A10000000000000000000043 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A10000000000000000000105 /* Signing.xcconfig */;
 			buildSettings = {
-				CODE_SIGN_IDENTITY = "-";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Manual;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_APP_SANDBOX = NO;

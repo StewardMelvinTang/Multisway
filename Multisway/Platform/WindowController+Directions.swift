@@ -1,0 +1,146 @@
+import AppKit
+@preconcurrency import ApplicationServices
+import os
+
+// Keyboard window commands that work by position rather than zone number: move to the neighbouring
+// zone (joining its stack, or crossing to the next display at an edge), maximize and return, restore
+// the size a window had before it was snapped, and send a window into a chosen stack.
+extension WindowController {
+    func move(_ focused: Window?, toward direction: MoveDirection, layout: DisplayLayouts,
+              displays: [WindowDisplay], motionRevision: Int) {
+        guard let focused, case .frame(let original) = frame(of: focused),
+              let display = display(for: original, in: displays) else {
+            report("Focus a standard window on the desktop before moving it.")
+            return
+        }
+        guard allowsSnapping(focused.pid) else { return }
+        let existing = id(for: focused)
+        let currentZone = existing.flatMap { stacks.zone(of: $0) }.flatMap { zone -> ZoneID? in
+            displays.contains { $0.id == zone.display } ? zone : nil
+        }
+        let target: (zone: ZoneID, display: WindowDisplay)?
+        if let currentZone, let here = displays.first(where: { $0.id == currentZone.display }) {
+            let selected = layout.layout(for: here.id)
+            if let key = selected.neighbor(of: currentZone, toward: direction, in: here.usableBounds) {
+                target = (ZoneID(display: here.id, key: key), here)
+            } else if let next = WindowDisplay.neighbor(of: here, toward: direction, among: displays) {
+                let along = Self.fraction(of: original, along: direction, in: here.usableBounds)
+                let key = layout.layout(for: next.id).entryZone(movingToward: direction, along: along, in: next.usableBounds)
+                target = (ZoneID(display: next.id, key: key), next)
+            } else {
+                target = nil
+            }
+        } else {
+            // A loose window goes to the zone furthest in that direction, level with its centre.
+            let selected = layout.layout(for: display.id)
+            let centre = CGPoint(x: original.midX, y: original.midY)
+            target = selected.farthestZone(toward: direction, through: centre, in: display.usableBounds)
+                .map { (ZoneID(display: display.id, key: $0), display) }
+        }
+        guard let target, let region = layout.layout(for: target.display.id).region(target.zone, in: target.display.usableBounds)
+        else {
+            report("There’s no zone \(Self.phrase(direction)) this one.")
+            return
+        }
+        snap(focused, from: original, to: region, display: target.display,
+             restoreSize: existing.flatMap { stacks.member($0)?.restoreSize } ?? original.size, motionRevision: motionRevision)
+    }
+
+    func send(_ focused: Window?, to zone: ZoneID, layout: DisplayLayouts, displays: [WindowDisplay], motionRevision: Int) {
+        guard let focused, case .frame(let original) = frame(of: focused),
+              let display = displays.first(where: { $0.id == zone.display }),
+              let region = layout.layout(for: display.id).region(zone, in: display.usableBounds) else {
+            report("Focus a standard window before sending it to a stack.")
+            return
+        }
+        guard allowsSnapping(focused.pid) else { return }
+        snap(focused, from: original, to: region, display: display, restoreSize: original.size, motionRevision: nil)
+    }
+
+    /// Fills the display's usable area; run again to return. A snapped window returns to its zone and
+    /// is left out of stack switching while maximized. A loose window returns to where it was.
+    func toggleMaximize(_ focused: Window?, displays: [WindowDisplay]) {
+        guard let focused, case .frame(let current) = frame(of: focused),
+              let display = display(for: current, in: displays) else {
+            report("Focus a standard window before maximizing it.")
+            return
+        }
+        let full = display.usableBounds
+        let member = id(for: focused).flatMap { stacks.member($0) }
+        if current.matchesWindowFrame(full) {
+            if let member, !member.frame.matchesWindowFrame(full) {
+                _ = place(focused, from: current, at: member.frame, rollback: false)
+                if let id = id(for: focused) { _ = reconcile(id) }
+                notifyStackChanged()
+            } else if let index = maximizeReturns.lastIndex(where: { $0.window.matches(focused) }) {
+                let back = maximizeReturns.remove(at: index).frame
+                _ = place(focused, from: current, at: back, rollback: false)
+            } else {
+                report("This window already fills the screen.")
+            }
+            return
+        }
+        if member == nil {
+            maximizeReturns.removeAll { $0.window.matches(focused) }
+            maximizeReturns.append((focused, current))
+            if maximizeReturns.count > 24 { maximizeReturns.removeFirst() }
+        }
+        if place(focused, from: current, at: full, rollback: false) == nil {
+            report("The app didn’t let this window fill the screen.")
+        }
+        if let id = id(for: focused) { _ = reconcile(id) }
+        notifyStackChanged()
+    }
+
+    /// Takes a window out of its stack and gives it back the frame it had before it was first snapped
+    /// (or, if that isn't known, its earlier size around its current centre).
+    func restore(_ focused: Window?, displays: [WindowDisplay]) {
+        guard let focused, case .frame(let current) = frame(of: focused) else {
+            report("Focus a standard window before restoring it.")
+            return
+        }
+        if let id = id(for: focused), let member = stacks.member(id) {
+            let display = display(for: current, in: displays)
+            var back = restoreFrames[id] ?? CGRect(x: current.midX - member.restoreSize.width / 2,
+                                                   y: current.midY - member.restoreSize.height / 2,
+                                                   width: member.restoreSize.width, height: member.restoreSize.height)
+            if let display, !display.hasReachableTitleBar(back) {
+                back = display.reachableFrame(size: back.size, near: back.origin)
+            }
+            remove(id)
+            _ = place(focused, from: current, at: back, rollback: false)
+            return
+        }
+        if let index = maximizeReturns.lastIndex(where: { $0.window.matches(focused) }) {
+            let back = maximizeReturns.remove(at: index).frame
+            _ = place(focused, from: current, at: back, rollback: false)
+            return
+        }
+        report("This window isn’t in a zone, so there’s nothing to restore.")
+    }
+
+    // MARK: Helpers
+
+    /// False, with a status message, for an app the user told Multisway to leave alone.
+    func allowsSnapping(_ pid: pid_t) -> Bool {
+        guard AppExclusions.excludes(pid: pid, .snapping) else { return true }
+        let name = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "This app"
+        report("\(name) is set to be left alone. Change this in Settings → Snapping & Movement.")
+        return false
+    }
+
+    static func fraction(of frame: CGRect, along direction: MoveDirection, in bounds: CGRect) -> CGFloat {
+        direction.horizontal
+            ? (frame.midY - bounds.minY) / max(bounds.height, 1)
+            : (frame.midX - bounds.minX) / max(bounds.width, 1)
+    }
+
+    static func phrase(_ direction: MoveDirection) -> String {
+        switch direction {
+        case .left: "to the left of"
+        case .right: "to the right of"
+        case .up: "above"
+        case .down: "below"
+        }
+    }
+}

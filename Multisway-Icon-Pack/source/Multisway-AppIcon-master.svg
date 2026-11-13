@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" viewBox="0 0 1024 1024" width="1024" height="1024">
+<title>Multisway app icon — editable master</title>
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22344F"/><stop offset="1" stop-color="#0B1322"/></linearGradient>
+  <radialGradient id="glow" cx="0.62" cy="0.40" r="0.55"><stop offset="0" stop-color="#6A9BF2" stop-opacity="0.16"/><stop offset="1" stop-color="#6A9BF2" stop-opacity="0"/></radialGradient>
+  <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.10"/><stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>
+  <linearGradient id="fixed" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F1F5FA"/><stop offset="1" stop-color="#C2CDDC"/></linearGradient>
+  <linearGradient id="front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8DB6FA"/><stop offset="1" stop-color="#4A7DE0"/></linearGradient>
+  <linearGradient id="back" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8497B8"/><stop offset="1" stop-color="#4A5C82"/></linearGradient>
+  <filter id="tileShadow" x="-20%" y="-20%" width="140%" height="150%"><feGaussianBlur in="SourceAlpha" stdDeviation="12"/><feOffset dy="12" result="b"/><feComponentTransfer><feFuncA type="linear" slope="0.32"/></feComponentTransfer><feMerge><feMergeNode/></feMerge></filter>
+  <filter id="paneShadow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4.5"/></filter>
+  <clipPath id="tileClip"><path d="M383.41 100H640.59C722.19 100 763 103.9 799.79 112.14L806.92 113.89C854.88 131.34 892.66 169.12 910.11 217.08L911.86 224.21C920.1 261 924 301.81 924 383.41V640.59C924 722.19 920.1 763 911.86 799.79L910.11 806.92C892.66 854.88 854.88 892.66 806.92 910.11L799.79 911.86C763 920.1 722.19 924 640.59 924H383.41C301.81 924 261 920.1 224.21 911.86L217.08 910.11C169.12 892.66 131.34 854.88 113.89 806.92L112.14 799.79C103.9 763 100 722.19 100 640.59V383.41C100 301.81 103.9 261 112.14 224.21L113.89 217.08C131.34 169.12 169.12 131.34 217.08 113.89L224.21 112.14C261 103.9 301.81 100 383.41 100Z"/></clipPath>
+</defs>
+<g id="tile-shadow" inkscape:groupmode="layer" inkscape:label="Tile shadow (macOS drop shadow)">
+<path d="M383.41 100H640.59C722.19 100 763 103.9 799.79 112.14L806.92 113.89C854.88 131.34 892.66 169.12 910.11 217.08L911.86 224.21C920.1 261 924 301.81 924 383.41V640.59C924 722.19 920.1 763 911.86 799.79L910.11 806.92C892.66 854.88 854.88 892.66 806.92 910.11L799.79 911.86C763 920.1 722.19 924 640.59 924H383.41C301.81 924 261 920.1 224.21 911.86L217.08 910.11C169.12 892.66 131.34 854.88 113.89 806.92L112.14 799.79C103.9 763 100 722.19 100 640.59V383.41C100 301.81 103.9 261 112.14 224.21L113.89 217.08C131.34 169.12 169.12 131.34 217.08 113.89L224.21 112.14C261 103.9 301.81 100 383.41 100Z" fill="#000" filter="url(#tileShadow)"/>
+</g>
+<g id="background" inkscape:groupmode="layer" inkscape:label="Background tile">
+<path d="M383.41 100H640.59C722.19 100 763 103.9 799.79 112.14L806.92 113.89C854.88 131.34 892.66 169.12 910.11 217.08L911.86 224.21C920.1 261 924 301.81 924 383.41V640.59C924 722.19 920.1 763 911.86 799.79L910.11 806.92C892.66 854.88 854.88 892.66 806.92 910.11L799.79 911.86C763 920.1 722.19 924 640.59 924H383.41C301.81 924 261 920.1 224.21 911.86L217.08 910.11C169.12 892.66 131.34 854.88 113.89 806.92L112.14 799.79C103.9 763 100 722.19 100 640.59V383.41C100 301.81 103.9 261 112.14 224.21L113.89 217.08C131.34 169.12 169.12 131.34 217.08 113.89L224.21 112.14C261 103.9 301.81 100 383.41 100Z" fill="url(#bg)"/>
+<path d="M383.41 100H640.59C722.19 100 763 103.9 799.79 112.14L806.92 113.89C854.88 131.34 892.66 169.12 910.11 217.08L911.86 224.21C920.1 261 924 301.81 924 383.41V640.59C924 722.19 920.1 763 911.86 799.79L910.11 806.92C892.66 854.88 854.88 892.66 806.92 910.11L799.79 911.86C763 920.1 722.19 924 640.59 924H383.41C301.81 924 261 920.1 224.21 911.86L217.08 910.11C169.12 892.66 131.34 854.88 113.89 806.92L112.14 799.79C103.9 763 100 722.19 100 640.59V383.41C100 301.81 103.9 261 112.14 224.21L113.89 217.08C131.34 169.12 169.12 131.34 217.08 113.89L224.21 112.14C261 103.9 301.81 100 383.41 100Z" fill="url(#glow)"/>
+<path d="M383.41 100H640.59C722.19 100 763 103.9 799.79 112.14L806.92 113.89C854.88 131.34 892.66 169.12 910.11 217.08L911.86 224.21C920.1 261 924 301.81 924 383.41V640.59C924 722.19 920.1 763 911.86 799.79L910.11 806.92C892.66 854.88 854.88 892.66 806.92 910.11L799.79 911.86C763 920.1 722.19 924 640.59 924H383.41C301.81 924 261 920.1 224.21 911.86L217.08 910.11C169.12 892.66 131.34 854.88 113.89 806.92L112.14 799.79C103.9 763 100 722.19 100 640.59V383.41C100 301.81 103.9 261 112.14 224.21L113.89 217.08C131.34 169.12 169.12 131.34 217.08 113.89L224.21 112.14C261 103.9 301.81 100 383.41 100Z" fill="url(#sheen)"/>
+</g>
+<g id="mark" inkscape:label="Mark" transform="translate(512 504) scale(2.85375) translate(-128.000 -128.000)" clip-path="none">
+<g id="waiting-window" inkscape:groupmode="layer" inkscape:label="Waiting window (stack, back)">
+<path d="M172.09 52.21 218.46 64.63C226.99 66.92 232.06 75.69 229.77 84.23L209.68 159.22V88C209.68 72.54 197.14 60 181.68 60H153.9C157.35 53.66 164.81 50.25 172.09 52.21Z" fill="url(#back)"/>
+</g>
+<g id="front-shadow" inkscape:groupmode="layer" inkscape:label="Front window shadow">
+<path d="M133.68 75H181.68C190.52 75 197.68 82.16 197.68 91V195C197.68 203.84 190.52 211 181.68 211H133.68C124.84 211 117.68 203.84 117.68 195V91C117.68 82.16 124.84 75 133.68 75Z" fill="#03070D" opacity="0.55" filter="url(#paneShadow)"/>
+</g>
+<g id="front-window" inkscape:groupmode="layer" inkscape:label="Front window (stack, active)">
+<path d="M133.68 72H181.68C190.52 72 197.68 79.16 197.68 88V192C197.68 200.84 190.52 208 181.68 208H133.68C124.84 208 117.68 200.84 117.68 192V88C117.68 79.16 124.84 72 133.68 72Z" fill="url(#front)"/>
+</g>
+<g id="fixed-shadow" inkscape:groupmode="layer" inkscape:label="Fixed pane shadow">
+<path d="M41.68 51H85.68C94.52 51 101.68 58.16 101.68 67V195C101.68 203.84 94.52 211 85.68 211H41.68C32.84 211 25.68 203.84 25.68 195V67C25.68 58.16 32.84 51 41.68 51Z" fill="#03070D" opacity="0.45" filter="url(#paneShadow)"/>
+</g>
+<g id="fixed-pane" inkscape:groupmode="layer" inkscape:label="Fixed pane (reference)">
+<path d="M41.68 48H85.68C94.52 48 101.68 55.16 101.68 64V192C101.68 200.84 94.52 208 85.68 208H41.68C32.84 208 25.68 200.84 25.68 192V64C25.68 55.16 32.84 48 41.68 48Z" fill="url(#fixed)"/>
+</g>
+</g>
+</svg>

@@ -1,0 +1,16 @@
+// Replace the status item image setup in Multisway/App/MultiswayApp.swift
+// (currently: NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "Multisway")).
+
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let icon = NSImage(named: "MenuBarIcon")
+            ?? NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "Multisway")
+        icon?.isTemplate = true                       // macOS tints it for light, dark and selected states
+        icon?.accessibilityDescription = "Multisway"  // VoiceOver label for the image
+        item.button?.image = icon
+        item.button?.imagePosition = .imageOnly
+        item.button?.setAccessibilityLabel("Multisway")
+        item.button?.toolTip = "Multisway"
+
+// Custom in-app glyphs (optional, from ui/Symbols.xcassets once added to the target):
+//   SwiftUI:  Image("ms.stack.switch").renderingMode(.template).accessibilityLabel("Switch window in stack")
+//   AppKit:   let img = NSImage(named: "ms.stack.switch"); img?.isTemplate = true

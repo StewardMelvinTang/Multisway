@@ -82,6 +82,45 @@ indirect enum ZoneNode: Equatable, Codable, Sendable {
         return .split(id: id, axis: axis, fraction: fraction,
                       first: first.resizing(divider, to: proposed), second: second.resizing(divider, to: proposed))
     }
+
+    var leaves: [String] {
+        switch self {
+        case .zone(let key): [key]
+        case .split(_, _, _, let first, let second): first.leaves + second.leaves
+        }
+    }
+
+    /// The zones that merge when dragging from zone `a` to zone `b`: every leaf of the smallest
+    /// subtree that contains both. That region is always a rectangle, so the result stays a split tree.
+    func mergeGroup(_ a: String, _ b: String) -> [String]? {
+        guard a != b else { return nil }
+        switch self {
+        case .zone: return nil
+        case .split(_, _, _, let first, let second):
+            let inFirst = first.leaves, inSecond = second.leaves
+            if inFirst.contains(a) && inFirst.contains(b) { return first.mergeGroup(a, b) }
+            if inSecond.contains(a) && inSecond.contains(b) { return second.mergeGroup(a, b) }
+            return (inFirst + inSecond).contains(a) && (inFirst + inSecond).contains(b) ? inFirst + inSecond : nil
+        }
+    }
+
+    /// Replaces the smallest subtree containing `a` and `b` with the single zone `a`.
+    /// Keeping `a`'s ID keeps that zone's stack; the other zones' stacks reflow into it.
+    func merging(_ a: String, _ b: String) -> Self? {
+        guard a != b else { return nil }
+        switch self {
+        case .zone: return nil
+        case .split(let id, let axis, let fraction, let first, let second):
+            let inFirst = first.leaves, inSecond = second.leaves
+            if inFirst.contains(a) && inFirst.contains(b) {
+                return first.merging(a, b).map { .split(id: id, axis: axis, fraction: fraction, first: $0, second: second) }
+            }
+            if inSecond.contains(a) && inSecond.contains(b) {
+                return second.merging(a, b).map { .split(id: id, axis: axis, fraction: fraction, first: first, second: $0) }
+            }
+            return (inFirst + inSecond).contains(a) && (inFirst + inSecond).contains(b) ? .zone(a) : nil
+        }
+    }
 }
 
 struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
@@ -123,15 +162,54 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
     var name: String
     var root: ZoneNode
 
+    // Zone IDs are reused across presets ("left", "right", …) so stacks stay put when switching
+    // between layouts that share a zone. Split IDs only need to be unique within one layout.
+    static let fullScreen = Self(id: "full-screen", name: "Full Screen", root: .zone("main"))
     static let halves = Self(id: "equal-halves", name: "Equal Halves",
                              root: .split(id: "main", axis: .columns, fraction: 0.5, first: .zone("left"), second: .zone("right")))
     static let wideRight = Self(id: "wide-right", name: "Narrow Left / Wide Right",
                                 root: .split(id: "main", axis: .columns, fraction: 0.4, first: .zone("left"), second: .zone("right")))
+    static let wideLeft = Self(id: "wide-left", name: "Wide Left / Narrow Right",
+                               root: .split(id: "main", axis: .columns, fraction: 0.6, first: .zone("left"), second: .zone("right")))
+    static let thirds = Self(id: "three-columns", name: "Three Columns",
+                             root: .split(id: "main", axis: .columns, fraction: 1.0 / 3, first: .zone("left"),
+                                          second: .split(id: "rest", axis: .columns, fraction: 0.5,
+                                                         first: .zone("center"), second: .zone("right"))))
+    static let centerFocus = Self(id: "center-focus", name: "Wide Center",
+                                  root: .split(id: "main", axis: .columns, fraction: 0.25, first: .zone("left"),
+                                               second: .split(id: "rest", axis: .columns, fraction: 2.0 / 3,
+                                                              first: .zone("center"), second: .zone("right"))))
     static let threeZones = Self(id: "three-zones", name: "Wide Left / Two Right",
                                  root: .split(id: "main", axis: .columns, fraction: 0.6, first: .zone("left"),
                                               second: .split(id: "right-split", axis: .rows, fraction: 0.5,
                                                              first: .zone("right"), second: .zone("lower-right"))))
-    static let presets = [halves, wideRight, threeZones]
+    static let twoLeftWideRight = Self(id: "two-left-wide-right", name: "Two Left / Wide Right",
+                                       root: .split(id: "main", axis: .columns, fraction: 0.4,
+                                                    first: .split(id: "left-split", axis: .rows, fraction: 0.5,
+                                                                  first: .zone("left"), second: .zone("lower-left")),
+                                                    second: .zone("right")))
+    static let quarters = Self(id: "four-quarters", name: "Four Quarters",
+                               root: .split(id: "main", axis: .columns, fraction: 0.5,
+                                            first: .split(id: "left-split", axis: .rows, fraction: 0.5,
+                                                          first: .zone("left"), second: .zone("lower-left")),
+                                            second: .split(id: "right-split", axis: .rows, fraction: 0.5,
+                                                           first: .zone("right"), second: .zone("lower-right"))))
+    static let rows = Self(id: "top-bottom", name: "Top and Bottom",
+                           root: .split(id: "main", axis: .rows, fraction: 0.5, first: .zone("upper"), second: .zone("lower")))
+    static let mainAndStrip = Self(id: "main-bottom-strip", name: "Tall Top / Short Bottom",
+                                   root: .split(id: "main", axis: .rows, fraction: 0.7, first: .zone("upper"), second: .zone("lower")))
+    static let sixGrid = Self(id: "six-grid", name: "Six Grid",
+                              root: .split(id: "main", axis: .columns, fraction: 1.0 / 3,
+                                           first: .split(id: "left-split", axis: .rows, fraction: 0.5,
+                                                         first: .zone("left"), second: .zone("lower-left")),
+                                           second: .split(id: "rest", axis: .columns, fraction: 0.5,
+                                                          first: .split(id: "center-split", axis: .rows, fraction: 0.5,
+                                                                        first: .zone("center"), second: .zone("lower-center")),
+                                                          second: .split(id: "right-split", axis: .rows, fraction: 0.5,
+                                                                         first: .zone("right"), second: .zone("lower-right")))))
+    /// Built-in layouts, most common first. Users can customize them in place; see `LayoutLibrary.overrides`.
+    static let presets = [halves, wideRight, wideLeft, thirds, centerFocus, threeZones, twoLeftWideRight,
+                          quarters, rows, mainAndStrip, sixGrid, fullScreen]
     private static let labelBounds = CGRect(x: 0, y: 0, width: 1000, height: 1000)
     static let maximumZones = 8
 
@@ -182,7 +260,7 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
             switch node {
             case .zone(let id):
                 let title = [vertical, horizontal].compactMap { $0 }.joined(separator: " ")
-                zones.append(Zone(id: id, title: title.isEmpty ? "Zone" : title, frame: frame))
+                zones.append(Zone(id: id, title: title.isEmpty ? "Full" : title, frame: frame))
             case .split(let id, let axis, let fraction, let first, let second):
                 if axis == .columns {
                     let width = (frame.width * fraction).rounded(.down)
@@ -280,7 +358,7 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
             }
         }
         return !id.isEmpty && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && validate(root, depth: 0) && (2...Self.maximumZones).contains(leafCount)
+            && validate(root, depth: 0) && (1...Self.maximumZones).contains(leafCount)
             && zones.allSatisfy { $0.frame.width >= 45 && $0.frame.height >= 45 }
     }
 }
@@ -321,24 +399,57 @@ struct ZoneResizeSeam: Equatable, Sendable {
 
 struct LayoutLibrary: Codable, Sendable {
     var saved: [WindowLayout] = []
+    /// Customized built-in presets, keyed by preset ID. The built-in definition stays available for "Reset".
+    var overrides: [String: WindowLayout] = [:]
     var selectedID = WindowLayout.halves.id
-    var layouts: [WindowLayout] { WindowLayout.presets + saved }
+
+    init(saved: [WindowLayout] = [], overrides: [String: WindowLayout] = [:], selectedID: String = WindowLayout.halves.id) {
+        self.saved = saved
+        self.overrides = overrides
+        self.selectedID = selectedID
+    }
+
+    // Decoded by hand so libraries saved before `overrides` existed still load.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        saved = try container.decodeIfPresent([WindowLayout].self, forKey: .saved) ?? []
+        overrides = try container.decodeIfPresent([String: WindowLayout].self, forKey: .overrides) ?? [:]
+        selectedID = try container.decodeIfPresent(String.self, forKey: .selectedID) ?? WindowLayout.halves.id
+    }
+
+    var layouts: [WindowLayout] { WindowLayout.presets.map { overrides[$0.id] ?? $0 } + saved }
     var selected: WindowLayout {
         layouts.first(where: { $0.id == selectedID }) ?? .halves
     }
 
+    static func isPreset(_ id: String) -> Bool {
+        WindowLayout.presets.contains { $0.id == id }
+    }
+
+    func isCustomized(_ id: String) -> Bool { overrides[id] != nil }
+
     mutating func update(_ layout: WindowLayout, select: Bool = true) {
-        if let index = saved.firstIndex(where: { $0.id == layout.id }) {
+        if let preset = WindowLayout.presets.first(where: { $0.id == layout.id }) {
+            overrides[layout.id] = layout == preset ? nil : layout
+        } else if let index = saved.firstIndex(where: { $0.id == layout.id }) {
             saved[index] = layout
-        } else if !WindowLayout.presets.contains(where: { $0.id == layout.id }) {
+        } else {
             saved.append(layout)
         }
         if select { selectedID = layout.id }
     }
 
+    /// Deletes a saved layout, or restores a customized preset to its built-in definition.
+    mutating func remove(_ id: String) {
+        overrides[id] = nil
+        saved.removeAll { $0.id == id }
+        if !layouts.contains(where: { $0.id == selectedID }) { selectedID = WindowLayout.halves.id }
+    }
+
     static func restore(from data: Data?, legacyName: String? = nil) -> Self {
         if let data, var library = try? JSONDecoder().decode(Self.self, from: data) {
             var ids = Set(WindowLayout.presets.map(\.id))
+            library.overrides = library.overrides.filter { ids.contains($0.key) && $0.value.id == $0.key && $0.value.isValid }
             library.saved = library.saved.filter { $0.isValid && ids.insert($0.id).inserted }
             if !ids.contains(library.selectedID) { library.selectedID = WindowLayout.halves.id }
             return library
@@ -445,8 +556,13 @@ struct WorkspaceLibrary: Codable, Sendable {
 
     func layouts(in library: LayoutLibrary, adjusted: [String: WindowLayout] = [:]) -> DisplayLayouts {
         let catalog = Dictionary(uniqueKeysWithValues: library.layouts.map { ($0.id, $0) })
-        let assigned = assignments.compactMapValues { catalog[$0] }
-        return DisplayLayouts(fallback: library.selected, assigned: assigned.merging(adjusted) { _, live in live })
+        var assigned = assignments.compactMapValues { catalog[$0] }
+        // A per-display adjustment refines the layout that display uses. It never replaces a different
+        // layout, so a stale adjustment cannot bring an old layout back after the assignment changes.
+        for (display, layout) in adjusted where (assigned[display] ?? library.selected).id == layout.id {
+            assigned[display] = layout
+        }
+        return DisplayLayouts(fallback: library.selected, assigned: assigned)
     }
 
     func capturedAssignments(for displays: [WindowDisplay], fallback: String) -> [String: String] {

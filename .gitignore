@@ -9,3 +9,6 @@ DerivedData/
 xcuserdata/
 *.xcuserstate
 *.xcarchive
+
+# Per-machine signing override (names a certificate in the local keychain)
+Config/Local.xcconfig

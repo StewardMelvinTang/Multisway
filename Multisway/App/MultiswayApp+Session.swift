@@ -1,0 +1,153 @@
+import AppKit
+import SwiftUI
+
+// App activation, Space, sleep/wake, session and display-change handling.
+extension MultiswayApp {
+    @objc func activated(_ notification: Notification) {
+        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        rememberExternalApp(app)
+        if settingsWindow?.isKeyWindow != true, !AlwaysShowPillsPreference.enabled {
+            stackBar.hideIfUnrelated(to: app?.processIdentifier)
+        }
+        if !dividers.isDragging { dividers.invalidateHover() }
+        if sessionActive && !screensAwake, app?.activationPolicy == .regular, CGDisplayIsAsleep(CGMainDisplayID()) == 0 {
+            screensWoke()
+        }
+        if sessionActive && screensAwake {
+            drag.refreshPermission()
+            refreshPointerMove()
+            let displays = WindowDisplay.connected
+            if !displays.isEmpty && displays != lastDisplaySnapshot {
+                displayChanged()
+            } else if let pid = app?.processIdentifier {
+                windows.retryRecovery(for: pid, layout: displayLayouts, displays: displays)
+                if pid != ProcessInfo.processInfo.processIdentifier {
+                    // The activated app may publish or restore its window a moment later.
+                    windows.adoptMatchingWindows(pids: [pid], layout: displayLayouts, displays: displays)
+                    windows.adoptMatchingWindows(pids: [pid], layout: displayLayouts, displays: displays, after: 450)
+                }
+            }
+        }
+        refreshStackBar()
+    }
+
+    @objc func spaceChanged() {
+        layoutEditor?.close()
+        if sessionActive && screensAwake {
+            stackBarRetries = max(stackBarRetries, 3)
+            sessionRecoveryDeadline = max(sessionRecoveryDeadline, ProcessInfo.processInfo.systemUptime + 1.5)
+            windows.recoverSpace(WindowDisplay.connected, layout: displayLayouts)
+        }
+        dividers.hide()
+        stackBar.hide()
+        drag.cancel()
+        pointerMove.cancel()
+        preview.clear()
+        refreshStackBar()
+    }
+
+    @objc func launched(_ notification: Notification) {
+        guard sessionActive && screensAwake,
+              let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.activationPolicy == .regular else { return }
+        // Apps restore their windows over the first second or two after launch.
+        for delay in [600, 1_500, 3_000] {
+            windows.adoptMatchingWindows(pids: [app.processIdentifier], layout: displayLayouts,
+                                         displays: WindowDisplay.connected, after: delay)
+        }
+    }
+
+    @objc func terminated(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        else { return }
+        if lastExternalPID == app.processIdentifier { lastExternalPID = nil }
+        windows.appTerminated(app.processIdentifier)
+    }
+
+    @objc func screensSlept() {
+        screensAwake = false
+        suspendSessionPresentation()
+    }
+
+    @objc func screensWoke() {
+        screensAwake = true
+        sessionNeedsRecovery = true
+        if sessionActive { drag.refreshPermission() }
+        displayChanged()
+    }
+
+    @objc func sessionResigned() {
+        sessionActive = false
+        suspendSessionPresentation()
+    }
+
+    func suspendSessionPresentation() {
+        sessionNeedsRecovery = true
+        sessionRecoveryDeadline = 0
+        stackBarRetries = 0
+        displayChanged()
+        drag.stop()
+        stackBar.resetPanel()
+    }
+
+    @objc func sessionResumed() {
+        sessionActive = true
+        screensAwake = CGDisplayIsAsleep(CGMainDisplayID()) == 0
+        sessionNeedsRecovery = true
+        if screensAwake { drag.refreshPermission() }
+        displayChanged()
+    }
+
+    @objc func displayChanged() {
+        layoutEditor?.close()
+        let revision = windows.beginDisplayTransition()
+        pointerMove.refresh(active: false)
+        dividers.hide()
+        dividers.updateSeams([])
+        displayRecoveryRequest = revision
+        stackBarRequest = nil
+        drag.cancel()
+        preview.clear()
+        stackBar.hide()
+        guard sessionActive && screensAwake else { return }
+        scheduleDisplayRecovery(revision, delay: 250, retries: 2)
+    }
+
+    func scheduleDisplayRecovery(_ revision: Int, delay: Int, retries: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
+            guard let self, self.displayRecoveryRequest == revision, self.sessionActive, self.screensAwake else { return }
+            let displays = WindowDisplay.connected
+            guard !displays.isEmpty else {
+                if retries > 0 { self.scheduleDisplayRecovery(revision, delay: 350, retries: retries - 1) }
+                return
+            }
+            self.lastDisplaySnapshot = displays
+            self.refreshPointerMove()
+            self.rebuildLayoutMenus()
+            let resumedSession = self.sessionNeedsRecovery
+            if resumedSession {
+                self.drag.refreshPermission()
+                self.stackBarRetries = 4
+                self.sessionRecoveryDeadline = ProcessInfo.processInfo.systemUptime + 2.5
+                self.sessionNeedsRecovery = false
+            }
+            let sessionIsSettling = ProcessInfo.processInfo.systemUptime < self.sessionRecoveryDeadline
+            self.windows.recoverDisplays(displays, layout: self.displayLayouts, revision: revision,
+                                         resumedSession: sessionIsSettling)
+            // Rebuild stacks from windows that already sit in a zone (launch, wake, display change).
+            // A resumed session is still settling, so look again once windows have stopped moving.
+            self.windows.adoptMatchingWindows(layout: self.displayLayouts, displays: displays)
+            if sessionIsSettling {
+                self.windows.adoptMatchingWindows(layout: self.displayLayouts, displays: displays, after: 1_600)
+            }
+        }
+    }
+
+    func refreshPointerMove() {
+        pointerMove.refresh(active: layoutEditor == nil && sessionActive && screensAwake)
+    }
+
+    @objc func accessibilityDisplayOptionsChanged() {
+        stackBar.applyPreferences()
+    }
+}

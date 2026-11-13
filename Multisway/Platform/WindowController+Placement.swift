@@ -1,0 +1,365 @@
+import AppKit
+@preconcurrency import ApplicationServices
+import os
+
+// Snapping, linked zone resizing and reflowing stacks into the current layouts.
+extension WindowController {
+    func snap(_ focused: Window?, toSlot slot: Int, layout: DisplayLayouts,
+                      displays: [WindowDisplay], motionRevision: Int) {
+        guard let focused, case .frame(let original) = frame(of: focused),
+              let display = display(for: original, in: displays) else {
+            report("Focus a standard window on the desktop before snapping.")
+            return
+        }
+        let selected = layout.layout(for: display.id)
+        let zones = selected.zones
+        guard zones.indices.contains(slot) else {
+            report("That zone isn’t in this display’s layout.")
+            return
+        }
+        let id = ZoneID(display: display.id, key: zones[slot].id)
+        guard let region = selected.region(id, in: display.usableBounds) else { return }
+        snap(focused, from: original, to: region, display: display,
+             restoreSize: original.size, motionRevision: motionRevision)
+    }
+
+    func snap(_ focused: Window, from original: CGRect, to region: SnapRegion,
+                      display: WindowDisplay, restoreSize: CGSize, motionRevision: Int?, interactive: Bool = false) {
+        guard region.id.display == display.id, !region.frame.isEmpty else { return }
+        guard allowsSnapping(focused.pid) else { return }
+        let existingID = id(for: focused)
+        let slide = display.hasReachableTitleBar(original) ? motionRevision : nil
+        var placedFrame = place(focused, from: original, at: region.frame, motionRevision: slide,
+                                interactive: interactive, rollback: false)
+        guard displaysAreCurrent else { return }
+        var keptOwnSize = false
+        if placedFrame == nil {
+            // The app won't take the zone's size, usually because its minimum window size is larger.
+            // Keep the window in the zone at the size the app allows. Sending it back where it came
+            // from made it jump into the zone and out again, which read as a glitch.
+            placedFrame = settle(focused, inZone: region.frame, on: display, interactive: interactive)
+            keptOwnSize = placedFrame != nil
+            guard displaysAreCurrent else { return }
+        }
+        guard let actual = placedFrame else {
+            // The window could not be put in the zone at all (it can't be moved). Restore it.
+            if let current = readFrame(of: focused), !current.matchesWindowFrame(original) {
+                _ = place(focused, from: current, at: original, interactive: interactive, rollback: false)
+            }
+            if let existingID { _ = reconcile(existingID) }
+            report("The window couldn’t be moved into the selected area.")
+            return
+        }
+
+        let id = existingID ?? WindowID()
+        if existingID == nil {
+            windows[id] = focused
+            observe(focused)
+            // Remember where it was, for Restore (⌃⌥⌫ by default).
+            restoreFrames[id] = original
+        }
+        stacks.place(id, in: region.id, frame: actual, restoreSize: restoreSize)
+        pendingRecovery.remove(id)
+        if keptOwnSize { learnLimit(id, requested: region.frame.size, actual: actual.size) }
+        notifyStackChanged()
+        if keptOwnSize {
+            report("This window can’t match the zone’s size, so it kept its own size.")
+        }
+    }
+
+    /// What a divider drag step achieved: the layouts now in effect (nil when nothing changed) and the
+    /// divider's fraction, which is short of the request when a window would not go further.
+    struct LinkedResizeOutcome: Sendable {
+        let layouts: DisplayLayouts?
+        let changed: WindowLayout?
+        let fraction: Double?
+    }
+
+    enum LinkedResize {
+        case applied
+        /// A window refused its size and its limit is now known; nothing was left changed.
+        case refused
+        case failed
+    }
+
+    /// Moves one divider towards `requested`, resizing every window in the zones it borders.
+    func resizeDivider(display: String, divider: String, to requested: Double, from previous: DisplayLayouts,
+                       displays: [WindowDisplay],
+                       completion: @escaping @MainActor @Sendable (LinkedResizeOutcome) -> Void) {
+        let revision = displayState.withLock { $0.revision }
+        queue.async {
+            let current = self.dividerFraction(display: display, divider: divider, in: previous, displays: displays)
+            var outcome = LinkedResizeOutcome(layouts: nil, changed: nil, fraction: current)
+            // Never ask a window for a size it has just refused: that only shoves it and pulls it back.
+            var fraction = self.feasibleFraction(requested, display: display, divider: divider,
+                                                 from: previous, displays: displays)
+            for _ in 0..<2 {
+                guard let (proposed, changed) = previous.resizing(display: display, divider: divider, fraction: fraction)
+                else { break }
+                let result = self.applyLinkedResize(from: previous, to: proposed, displays: displays, revision: revision)
+                if result == .applied {
+                    outcome = LinkedResizeOutcome(layouts: proposed, changed: changed, fraction: fraction)
+                    break
+                }
+                guard result == .refused else { break }
+                // The limit is known now. Go as far as it allows, in the same step.
+                fraction = self.feasibleFraction(requested, display: display, divider: divider,
+                                                 from: previous, displays: displays)
+            }
+            let result = outcome
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    func applyLinkedResize(from previous: DisplayLayouts, to layout: DisplayLayouts,
+                           displays: [WindowDisplay], revision: Int, nativeSource: WindowID? = nil) -> LinkedResize {
+        commandDisplayRevision = revision
+        guard displaysAreCurrent, displaysAreReady, permissionAvailable() else { return .failed }
+        if settledLayouts != previous || settledDisplays != displays {
+            reflow(previous, displays: displays)
+        }
+        guard displaysAreCurrent else { return .failed }
+        focusGeneration += 1
+        defer { lastLinkedResize = ProcessInfo.processInfo.systemUptime }
+        typealias Change = (zone: ZoneID, id: WindowID, window: Window, original: CGRect, target: CGRect, room: CGRect)
+        var shrinking: [Change] = []
+        var growing: [Change] = []
+        var deferred: Set<WindowID> = []
+        var nativeFrame: (zone: ZoneID, id: WindowID, frame: CGRect)?
+        let started = ProcessInfo.processInfo.systemUptime
+        for display in displays {
+            let old = previous.layout(for: display.id)
+            let new = layout.layout(for: display.id)
+            guard old != new else { continue }
+            for zone in stacks.occupiedZones where zone.display == display.id {
+                guard let region = new.region(zone, in: display.usableBounds),
+                      region.frame != old.region(zone, in: display.usableBounds)?.frame else { continue }
+                for member in stacks.members(in: zone) {
+                    guard displaysAreCurrent else { return .failed }
+                    guard let window = windows[member.id] else { continue }
+                    if member.id == nativeSource {
+                        nativeFrame = (zone, member.id, region.frame)
+                        continue
+                    }
+                    if member.isResized || pendingRecovery.contains(member.id) {
+                        deferred.insert(member.id)
+                        continue
+                    }
+                    let original: CGRect
+                    if let recent = verifiedFrames[member.id], started - recent.time < 0.25,
+                       recent.frame.matchesWindowFrame(member.frame) {
+                        // Written and read back by the previous step of this drag a moment ago.
+                        original = recent.frame
+                    } else {
+                        switch frame(of: window, timeout: 0.065, checkingParked: true) {
+                        case .frame(let frame): original = frame
+                        case .parked:
+                            deferred.insert(member.id)
+                            continue
+                        case .closed, .unavailable:
+                            report("A window is unavailable. Try resizing again when it responds.")
+                            return .failed
+                        }
+                    }
+                    if !original.matchesWindowFrame(member.frame) {
+                        _ = reconcile(member.id)
+                        if stacks.member(member.id)?.isResized == true { deferred.insert(member.id) }
+                        continue
+                    }
+                    // A window that keeps its own size is asked for that size, not for the zone's.
+                    let target = fittedFrame(for: member.id, zone: region.frame, on: display)
+                    if original.matchesWindowFrame(target, tolerance: 0.5) { continue }
+                    let change: Change = (zone, member.id, window, original, target, display.usableBounds)
+                    if target.width < original.width - 0.5 || target.height < original.height - 0.5 {
+                        shrinking.append(change)
+                    } else {
+                        growing.append(change)
+                    }
+                }
+            }
+        }
+
+        // Order matters for what the eye sees. Windows that grow go first, and each window is written so
+        // that it overlaps a neighbour for a moment instead of pulling away from it: a shrinking window is
+        // moved before it is resized, and a growing one is resized before it is moved. Shrinking first, or
+        // resizing a shrinking window before moving it, opens a strip of desktop on every step.
+        // One exception: macOS will not let a window grow past the edge of the screen, so a growing
+        // window that has no room to grow in place is moved first.
+        let attempted = growing + shrinking
+        for (index, change) in attempted.enumerated() {
+            guard displaysAreCurrent, AXIsProcessTrusted() else { return .failed }
+            let grows = index < growing.count
+            let moves = abs(change.original.minX - change.target.minX) > 0.5 || abs(change.original.minY - change.target.minY) > 0.5
+            let resizes = abs(change.original.width - change.target.width) > 0.5 || abs(change.original.height - change.target.height) > 0.5
+            let grownInPlace = CGRect(origin: change.original.origin, size: change.target.size)
+            if grows, change.room.insetBy(dx: -1, dy: -1).contains(grownInPlace) {
+                if resizes { _ = setSize(change.target.size, of: change.window) }
+                if moves { _ = setPosition(change.target.origin, of: change.window) }
+            } else {
+                if moves { _ = setPosition(change.target.origin, of: change.window) }
+                if resizes { _ = setSize(change.target.size, of: change.window) }
+            }
+        }
+
+        // Read every frame back on shared deadlines. The last, longer wait is only reached when a window
+        // has not taken its frame, and separates a slow app from one that refuses the size.
+        var placed: [(zone: ZoneID, id: WindowID, frame: CGRect)] = []
+        var measuredFrames: [WindowID: CGRect] = [:]
+        var waiting = attempted
+        for wait: TimeInterval in [0, 0.008, 0.014, 0.020, 0.060] {
+            if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+            guard displaysAreCurrent else { return .failed }
+            waiting = waiting.filter { change in
+                guard let measured = readFrame(of: change.window, timeout: 0.065) else { return true }
+                measuredFrames[change.id] = measured
+                guard measured.matchesWindowFrame(change.target) else { return true }
+                placed.append((change.zone, change.id, measured))
+                return false
+            }
+            if waiting.isEmpty { break }
+        }
+        guard waiting.isEmpty else {
+            var learned = false
+            // Only a refused *shrink* is taken as a limit. A window that failed to grow or to move may
+            // have been held back by the screen edge or by timing, which says nothing about the app.
+            for change in waiting where shrinking.contains(where: { $0.id == change.id }) {
+                guard let measured = measuredFrames[change.id] else { continue }
+                if learnLimit(change.id, requested: change.target.size, actual: measured.size, minimumOnly: true) { learned = true }
+            }
+            for change in attempted.reversed() {
+                guard displaysAreCurrent else { return .failed }
+                verifiedFrames[change.id] = nil
+                if let observed = readFrame(of: change.window, timeout: 0.065),
+                   place(change.window, from: observed, at: change.original, interactive: true, knownMovable: true) != nil { continue }
+                pendingRecovery.insert(change.id)
+            }
+            retryRecovery(previous, displays: displays, revision: revision)
+            if !learned { report("A window couldn’t fit. The divider stayed at its last accepted position.") }
+            return learned ? .refused : .failed
+        }
+        if let nativeFrame { placed.append(nativeFrame) }
+        // A display notification may arrive on another thread. Publish the accepted layout
+        // and its member frames together before display recovery can observe this sample.
+        guard displayState.withLock({ [placed, deferred] state in
+            guard state.revision == revision && state.ready else { return false }
+            for result in placed {
+                stacks.updateFrame(of: result.id, in: result.zone, to: result.frame)
+                pendingRecovery.remove(result.id)
+            }
+            pendingRecovery.formUnion(deferred)
+            settledLayouts = layout
+            return true
+        }) else { return .failed }
+        let finished = ProcessInfo.processInfo.systemUptime
+        for result in placed { verifiedFrames[result.id] = (result.frame, finished) }
+        report(nil)
+        notifyStackChanged()
+        return .applied
+    }
+
+    func reflow(_ layout: DisplayLayouts, displays: [WindowDisplay], all: Bool = false,
+                        pendingOnly: Bool = false, pid: pid_t? = nil) {
+        guard let primary = displays.first, displaysAreCurrent else { return }
+        var constrained = false
+        var changed = false
+        if !pendingOnly {
+            for source in stacks.occupiedZones {
+                let display = displays.first { $0.id == source.display } ?? primary
+                let fallback = layout.layout(for: display.id).destination(
+                    for: source, on: display.id, from: settledLayouts?.layout(for: source.display)
+                )
+                if source != fallback {
+                    pendingRecovery.formUnion(stacks.members(in: source).map(\.id))
+                    stacks.moveStack(from: source, to: fallback, preferIncomingSelection: source.display != display.id)
+                    changed = true
+                }
+            }
+        }
+
+        let placements = stacks.occupiedZones.flatMap { zone in
+            stacks.members(in: zone).map { (zone, $0) }
+        }
+        for (source, member) in placements {
+            guard displaysAreCurrent else { return }
+            guard let window = windows[member.id], pid == nil || window.pid == pid,
+                  dragTarget?.window.matches(window) != true,
+                  nativeDrag.map({ nativeDragMatches($0, id: member.id) }) != true,
+                  !pendingOnly || pendingRecovery.contains(member.id),
+                  let destination = displays.first(where: { $0.id == source.display }) else { continue }
+
+            let previous = settledDisplays.first { $0.id == source.display }
+            let selected = layout.layout(for: source.display)
+            let layoutChanged = settledLayouts?.layout(for: source.display) != selected
+            let geometryChanged = previous != destination
+            let reading = frame(of: window, checkingParked: true)
+            guard displaysAreCurrent else { return }
+            let observed: CGRect
+            switch reading {
+            case .frame(let frame): observed = frame
+            case .closed:
+                if pendingOnly, ProcessInfo.processInfo.systemUptime >= sessionSettlingUntil,
+                   let openWindows = attribute(application(window.pid), kAXWindowsAttribute, as: [AXUIElement].self),
+                   !openWindows.contains(where: { CFEqual($0, window.element) }) {
+                    remove(member.id)
+                } else {
+                    pendingRecovery.insert(member.id)
+                }
+                continue
+            case .parked, .unavailable:
+                pendingRecovery.insert(member.id)
+                continue
+            }
+            if member.isResized {
+                stacks.reconcile(member.id, observedFrame: observed)
+                if stacks.member(member.id) == nil { remove(member.id) }
+                if stacks.member(member.id)?.isResized != false {
+                    if geometryChanged || layoutChanged, stacks.member(member.id) != nil { pendingRecovery.insert(member.id) }
+                    continue
+                }
+                changed = true
+            }
+            guard all || geometryChanged || layoutChanged || pendingRecovery.contains(member.id)
+                    || !observed.matchesWindowFrame(member.frame) else { continue }
+            guard let zoneFrame = selected.region(source, in: destination.usableBounds)?.frame, !zoneFrame.isEmpty else { continue }
+            // A window that keeps its own size is asked for that size, so it is not nudged on every reflow.
+            let target = fittedFrame(for: member.id, zone: zoneFrame, on: destination)
+            let placed = place(window, from: observed, at: target, rollback: false)
+            guard displaysAreCurrent else { return }
+            if let placed {
+                stacks.updateFrame(of: member.id, in: source, to: placed)
+                pendingRecovery.remove(member.id)
+                changed = true
+                continue
+            }
+
+            // An app may enforce a larger minimum than the zone. Keep its real size and
+            // prioritize an accessible title bar if the system left it offscreen.
+            guard case .frame(let current) = frame(of: window) else {
+                pendingRecovery.insert(member.id)
+                continue
+            }
+            learnLimit(member.id, requested: zoneFrame.size, actual: current.size)
+            let reachable = destination.reachableFrame(size: current.size, near: zoneFrame.origin)
+            let rescued = place(window, from: current, at: reachable)
+                ?? (destination.hasReachableTitleBar(current) ? current : nil)
+            guard displaysAreCurrent else { return }
+            if let rescued, destination.hasReachableTitleBar(rescued) {
+                stacks.updateFrame(of: member.id, in: source, to: rescued)
+                pendingRecovery.remove(member.id)
+                constrained = true
+                changed = true
+            } else {
+                pendingRecovery.insert(member.id)
+            }
+        }
+        guard displaysAreCurrent else { return }
+        if !pendingOnly {
+            settledDisplays = displays
+            settledLayouts = layout
+        }
+        if changed { notifyStackChanged() }
+        if constrained {
+            report("Some windows kept a larger size because they couldn’t fit their zones.")
+        }
+    }
+}

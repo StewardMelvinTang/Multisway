@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" viewBox="0 0 32 32" width="32" height="32">
+<title>Multisway app icon (small-size cut)</title>
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22344F"/><stop offset="1" stop-color="#0B1322"/></linearGradient>
+</defs>
+<g id="tile-shadow" inkscape:groupmode="layer" inkscape:label="Tile shadow">
+<path d="M11.943 3.6H20.057C22.632 3.6 23.92 3.723 25.081 3.983L25.306 4.038C26.819 4.589 28.011 5.781 28.562 7.294L28.617 7.519C28.877 8.68 29 9.968 29 12.543V20.657C29 23.232 28.877 24.52 28.617 25.681L28.562 25.906C28.011 27.419 26.819 28.611 25.306 29.162L25.081 29.217C23.92 29.477 22.632 29.6 20.057 29.6H11.943C9.368 29.6 8.08 29.477 6.919 29.217L6.694 29.162C5.181 28.611 3.989 27.419 3.438 25.906L3.383 25.681C3.123 24.52 3 23.232 3 20.657V12.543C3 9.968 3.123 8.68 3.383 7.519L3.438 7.294C3.989 5.781 5.181 4.589 6.694 4.038L6.919 3.983C8.08 3.723 9.368 3.6 11.943 3.6Z" fill="#000" opacity="0.28"/>
+
+</g>
+<g id="background" inkscape:groupmode="layer" inkscape:label="Background tile">
+<path d="M11.943 3H20.057C22.632 3 23.92 3.123 25.081 3.383L25.306 3.438C26.819 3.989 28.011 5.181 28.562 6.694L28.617 6.919C28.877 8.08 29 9.368 29 11.943V20.057C29 22.632 28.877 23.92 28.617 25.081L28.562 25.306C28.011 26.819 26.819 28.011 25.306 28.562L25.081 28.617C23.92 28.877 22.632 29 20.057 29H11.943C9.368 29 8.08 28.877 6.919 28.617L6.694 28.562C5.181 28.011 3.989 26.819 3.438 25.306L3.383 25.081C3.123 23.92 3 22.632 3 20.057V11.943C3 9.368 3.123 8.08 3.383 6.919L3.438 6.694C3.989 5.181 5.181 3.989 6.694 3.438L6.919 3.383C8.08 3.123 9.368 3 11.943 3Z" fill="url(#bg)"/>
+</g>
+<g id="waiting-window" inkscape:groupmode="layer" inkscape:label="Waiting window">
+<path d="M19.859 8.347 23.43 9.646C24.26 9.949 24.688 10.867 24.386 11.697L22.5 16.879V12.6C22.5 10.888 21.112 9.5 19.4 9.5H17.736L17.808 9.303C18.11 8.473 19.029 8.044 19.859 8.347Z" fill="#8497B8"/>
+</g>
+<g id="front-window" inkscape:groupmode="layer" inkscape:label="Front window">
+<path d="M15.6 11H19.4C20.284 11 21 11.716 21 12.6V20.4C21 21.284 20.284 22 19.4 22H15.6C14.716 22 14 21.284 14 20.4V12.6C14 11.716 14.716 11 15.6 11Z" fill="#6A9BF2"/>
+</g>
+<g id="fixed-pane" inkscape:groupmode="layer" inkscape:label="Fixed pane">
+<path d="M8.6 8H10.4C11.284 8 12 8.716 12 9.6V20.4C12 21.284 11.284 22 10.4 22H8.6C7.716 22 7 21.284 7 20.4V9.6C7 8.716 7.716 8 8.6 8Z" fill="#F1F5FA"/>
+</g>
+</svg>

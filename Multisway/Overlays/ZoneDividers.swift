@@ -33,21 +33,24 @@ final class ZoneDividers {
     private var localHoverMonitor: Any?
     private var showingGrip = false
     private var nativeSeamID: ZoneResizeSeam.ID?
+    /// Set when a window refused to go further during this drag: the line holds at `fraction` while the
+    /// pointer is beyond it in `direction`, and no more requests are sent that way.
+    private var limit: (fraction: Double, direction: Double)?
 
-    let onResize: (String, String, Double, @escaping @MainActor @Sendable () -> Void) -> Void
+    let onResize: (String, String, Double, @escaping @MainActor @Sendable (Double?) -> Void) -> Void
     let onDismiss: () -> Void
     let onGrab: () -> Void
     let onSettled: () -> Void
 
-    let validate: (ZoneResizeSeam, CGWindowID, CGWindowID, @escaping @MainActor @Sendable (Bool) -> Void) -> Void
+    let validate: (ZoneResizeSeam, [CGWindowID], [CGWindowID], @escaping @MainActor @Sendable ((CGWindowID, CGWindowID)?) -> Void) -> Void
 
     var isVisible: Bool { manual }
     var isDragging: Bool { grab != nil || nativeSeamID != nil }
 
-    init(onResize: @escaping (String, String, Double, @escaping @MainActor @Sendable () -> Void) -> Void,
+    init(onResize: @escaping (String, String, Double, @escaping @MainActor @Sendable (Double?) -> Void) -> Void,
          onDismiss: @escaping () -> Void, onGrab: @escaping () -> Void,
          onSettled: @escaping () -> Void,
-         validate: @escaping (ZoneResizeSeam, CGWindowID, CGWindowID, @escaping @MainActor @Sendable (Bool) -> Void) -> Void = { _, _, _, done in done(false) }) {
+         validate: @escaping (ZoneResizeSeam, [CGWindowID], [CGWindowID], @escaping @MainActor @Sendable ((CGWindowID, CGWindowID)?) -> Void) -> Void = { _, _, _, done in done(nil) }) {
         self.onResize = onResize
         self.onDismiss = onDismiss
         self.onGrab = onGrab
@@ -153,13 +156,21 @@ final class ZoneDividers {
         let mouse = NSEvent.mouseLocation
         let point = CGPoint(x: mouse.x, y: top - mouse.y)
         pointerMoved(at: point) { position in
-            let number = NSWindow.windowNumber(at: CGPoint(x: position.x, y: top - position.y),
-                                               belowWindowWithWindowNumber: 0)
-            return number > 0 ? CGWindowID(exactly: number) : nil
+            // The windows under the point, front to back. A snapped window may sit under another one here.
+            var numbers: [CGWindowID] = []
+            var below = 0
+            for _ in 0..<5 {
+                let number = NSWindow.windowNumber(at: CGPoint(x: position.x, y: top - position.y),
+                                                   belowWindowWithWindowNumber: below)
+                guard number > 0, let id = CGWindowID(exactly: number) else { break }
+                numbers.append(id)
+                below = number
+            }
+            return numbers
         }
     }
 
-    private func pointerMoved(at point: CGPoint, hit: (CGPoint) -> CGWindowID?) {
+    private func pointerMoved(at point: CGPoint, hit: (CGPoint) -> [CGWindowID]) {
         var best: ZoneResizeSeam?
         var reach: CGFloat = 8
         for seam in seams {
@@ -179,14 +190,15 @@ final class ZoneDividers {
         guard !validationInFlight, now - lastValidation >= 0.085 else { return }
         lastValidation = now
         let (first, second) = best.pointsBeside(point)
-        guard let firstNumber = hit(first), let secondNumber = hit(second), firstNumber != secondNumber else {
+        let firstWindows = hit(first), secondWindows = hit(second)
+        guard !firstWindows.isEmpty, !secondWindows.isEmpty else {
             retireHoverPanel()
             return
         }
         let request = UUID()
         hoverRequest = request
         validationInFlight = true
-        validate(best, firstNumber, secondNumber) { [weak self] valid in
+        validate(best, firstWindows, secondWindows) { [weak self] pair in
             guard let self else { return }
             self.validationInFlight = false
             guard self.hoverRequest == request, self.automaticEnabled, !self.manual,
@@ -194,12 +206,14 @@ final class ZoneDividers {
                 self.pointerMoved()
                 return
             }
-            if valid && NSEvent.pressedMouseButtons == 0 { self.present(best) }
+            if let pair, NSEvent.pressedMouseButtons == 0 { self.present(best, windows: [pair.0, pair.1]) }
             else { self.retireHoverPanel() }
         }
     }
 
-    private func present(_ seam: ZoneResizeSeam) {
+    /// - Parameter windows: the two windows that share the seam. When known, the line is drawn only
+    ///   where no other window lies in front of the seam, so it never paints over a covering window.
+    private func present(_ seam: ZoneResizeSeam, windows: Set<CGWindowID>? = nil) {
         let key = Handle(display: seam.display, divider: seam.divider.id)
         if hoverSeam?.id != seam.id { retireHoverPanel() }
         hoverSeam = seam
@@ -211,20 +225,73 @@ final class ZoneDividers {
             panel.alphaValue = 0
             hoverPanel = panel
         }
-        let coordinate = seam.divider.coordinate
-        let span = seam.span
-        let length = span.upperBound - span.lowerBound
-        let bounds = seam.vertical
-            ? CGRect(x: coordinate - 11, y: span.lowerBound, width: 22, height: length)
-            : CGRect(x: span.lowerBound, y: coordinate - 11, width: length, height: 22)
+        let bounds = hoverBounds(seam, coordinate: seam.divider.coordinate)
+        let visible = windows.map { Self.uncoveredRanges(of: bounds, vertical: seam.vertical, below: $0) }
+            ?? [(seam.vertical ? bounds.minY : bounds.minX)...(seam.vertical ? bounds.maxY : bounds.maxX)]
+        guard !visible.isEmpty else { retireHoverPanel(); return }
         let frame = WindowDisplay.appKitFrame(bounds)
-        if panel.frame != frame { panel.setFrame(frame, display: true) }
+        // While this seam is being dragged the pointer owns the line's position (see `move`). Snapping
+        // it back to each accepted step would make it stutter behind the pointer.
+        if grab?.handle != key, panel.frame != frame { panel.setFrame(frame, display: true) }
+        // Convert to the panel's local axis (AppKit y grows upward).
+        (panel.contentView as? DividerGrip)?.visibleRanges = visible.map { range in
+            seam.vertical ? (bounds.maxY - range.upperBound)...(bounds.maxY - range.lowerBound)
+                : (range.lowerBound - bounds.minX)...(range.upperBound - bounds.minX)
+        }
         panel.contentView?.setAccessibilityValue(Int((seam.divider.fraction * 100).rounded()))
         panel.ignoresMouseEvents = nativeSeamID != nil
         if !panel.isVisible {
             panel.orderFrontRegardless()
             fade(panel, to: 1)
         }
+    }
+
+    private func hoverBounds(_ seam: ZoneResizeSeam, coordinate: CGFloat) -> CGRect {
+        let span = seam.span
+        let length = span.upperBound - span.lowerBound
+        return seam.vertical
+            ? CGRect(x: coordinate - 11, y: span.lowerBound, width: 22, height: length)
+            : CGRect(x: span.lowerBound, y: coordinate - 11, width: length, height: 22)
+    }
+
+    /// Puts the line back on the boundary the windows actually have, after a drag ends.
+    private func realignHover() {
+        guard grab == nil, let seam = hoverSeam, let panel = hoverPanel else { return }
+        let frame = WindowDisplay.appKitFrame(hoverBounds(seam, coordinate: seam.divider.coordinate))
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
+    }
+
+    /// Parts of the seam band (top-left screen coordinates) where the boundary is visible: not covered
+    /// by another app's window lying in front of *both* snapped windows. A window that sits behind the
+    /// front one of the two hides nothing of that window's edge.
+    private static func uncoveredRanges(of band: CGRect, vertical: Bool,
+                                        below seamWindows: Set<CGWindowID>) -> [ClosedRange<CGFloat>] {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        var covered: [ClosedRange<CGFloat>] = []
+        for info in list {   // front to back
+            let number = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value ?? 0
+            // Stop at the front one of the two snapped windows: its edge is in front of everything after it.
+            if seamWindows.contains(number) { break }
+            guard (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value != own,
+                  let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue, (0...8).contains(layer),
+                  let boundsInfo = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: boundsInfo), rect.intersects(band) else { continue }
+            let overlap = rect.intersection(band)
+            covered.append(vertical ? overlap.minY...overlap.maxY : overlap.minX...overlap.maxX)
+        }
+        var visible = [vertical ? band.minY...band.maxY : band.minX...band.maxX]
+        for cover in covered {
+            visible = visible.flatMap { part -> [ClosedRange<CGFloat>] in
+                guard cover.overlaps(part) else { return [part] }
+                var pieces: [ClosedRange<CGFloat>] = []
+                if cover.lowerBound > part.lowerBound { pieces.append(part.lowerBound...cover.lowerBound) }
+                if cover.upperBound < part.upperBound { pieces.append(cover.upperBound...part.upperBound) }
+                return pieces
+            }
+        }
+        return visible.filter { $0.upperBound - $0.lowerBound >= 6 }
     }
 
     func nativeResizeFeedback(start: CGPoint?, current: CGPoint?) {
@@ -303,12 +370,14 @@ final class ZoneDividers {
             let offset = (axis == .columns ? point.x : point.y) - divider.coordinate
             self.grab = Grab(handle: key, offset: offset)
             self.pending = nil
+            self.limit = nil
             self.onGrab()
         }
         view.onDrag = { [weak self] point in self?.move(key, to: point) }
         view.onUp = { [weak self, weak view] point in
             self?.move(key, to: point)
             self?.grab = nil
+            self?.limit = nil
             self?.showingGrip = false
             view?.setGripVisible(false)
             self?.flush()
@@ -349,27 +418,53 @@ final class ZoneDividers {
         }
         var point = point
         if divider.axis == .columns { point.x -= grab.offset } else { point.y -= grab.offset }
-        pending = (key, divider.axis.fraction(at: point, in: divider.bounds))
+        var fraction = min(max(divider.axis.fraction(at: point, in: divider.bounds), 0.15), 0.85)
+        if let limit {
+            // Beyond the limit the line holds. Back inside it, forget the limit, so the next push is
+            // asked again (answered at once if the window's limit is still known).
+            if (fraction - limit.fraction) * limit.direction > 0 { fraction = limit.fraction } else { self.limit = nil }
+        }
+        if !manual, let seam = hoverSeam, let panel = hoverPanel, fraction.isFinite {
+            // The line follows the pointer immediately; the windows catch up a few milliseconds later.
+            let bounds = divider.bounds
+            let length = divider.axis == .columns ? bounds.width : bounds.height
+            let origin = divider.axis == .columns ? bounds.minX : bounds.minY
+            let frame = WindowDisplay.appKitFrame(hoverBounds(seam, coordinate: origin + (length * fraction).rounded(.down)))
+            if panel.frame != frame { panel.setFrame(frame, display: true) }
+        }
+        pending = (key, fraction)
         flush()
     }
 
     private func flush() {
         guard !inFlight else { return }
         guard let sample = pending, let divider = divider(for: sample.handle) else {
-            if grab == nil { onSettled() }
+            if grab == nil {
+                realignHover()
+                onSettled()
+            }
             return
         }
         pending = nil
         let fraction = min(max(sample.fraction, 0.15), 0.85)
         let length = divider.axis == .columns ? divider.bounds.width : divider.bounds.height
         guard fraction.isFinite, abs(fraction - divider.fraction) * length >= 3 else {
-            if grab == nil { onSettled() }
+            if grab == nil {
+                realignHover()
+                onSettled()
+            }
             return
         }
         inFlight = true
-        onResize(sample.handle.display, divider.id, fraction) { [weak self] in
-            self?.inFlight = false
-            self?.flush()
+        let handle = sample.handle
+        onResize(handle.display, divider.id, fraction) { [weak self] applied in
+            guard let self else { return }
+            self.inFlight = false
+            if let applied, self.grab?.handle == handle, abs(applied - fraction) * Double(length) > 1.5 {
+                // A window would not go as far as asked. Hold the line there until the pointer comes back.
+                self.limit = (applied, fraction > applied ? 1 : -1)
+            }
+            self.flush()
         }
     }
 }
@@ -378,6 +473,8 @@ private final class DividerGrip: NSView {
     let axis: SplitAxis
     let automatic: Bool
     private var grip: DividerGrip?
+    /// Local spans along the seam where the hover line may draw (and receive clicks).
+    var visibleRanges: [ClosedRange<CGFloat>]? { didSet { needsDisplay = true } }
     var onDown: ((CGPoint) -> Void)?
     var onDrag: ((CGPoint) -> Void)?
     var onUp: ((CGPoint) -> Void)?
@@ -430,19 +527,32 @@ private final class DividerGrip: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
+        if automatic, hit != nil, let visibleRanges {
+            let local = convert(point, from: superview)
+            let along = axis == .columns ? local.y : local.x
+            guard visibleRanges.contains(where: { $0.contains(along) }) else { return nil }
+        }
         return automatic && hit != nil ? self : hit
     }
 
     override func draw(_ dirtyRect: NSRect) {
         if automatic {
-            // A faint hit band makes the whole seam trackable on transparent panels.
-            NSColor.controlAccentColor.withAlphaComponent(0.035).setFill()
-            bounds.fill()
-            let line = axis == .columns
-                ? CGRect(x: bounds.midX - 1, y: 0, width: 2, height: bounds.height)
-                : CGRect(x: 0, y: bounds.midY - 1, width: bounds.width, height: 2)
-            NSColor.controlAccentColor.setFill()
-            NSBezierPath(roundedRect: line, xRadius: 1, yRadius: 1).fill()
+            let spans = visibleRanges ?? [0...(axis == .columns ? bounds.height : bounds.width)]
+            for span in spans {
+                let length = span.upperBound - span.lowerBound
+                let band = axis == .columns
+                    ? CGRect(x: 0, y: span.lowerBound, width: bounds.width, height: length)
+                    : CGRect(x: span.lowerBound, y: 0, width: length, height: bounds.height)
+                // A faint hit band keeps the visible part of the seam trackable; covered parts stay
+                // fully transparent, so clicks there reach the window on top.
+                HighlightPreference.nsColor.withAlphaComponent(0.025).setFill()
+                band.fill()
+                let line = axis == .columns
+                    ? CGRect(x: bounds.midX - 1, y: band.minY, width: 2, height: band.height)
+                    : CGRect(x: band.minX, y: bounds.midY - 1, width: band.width, height: 2)
+                HighlightPreference.nsColor.withAlphaComponent(0.7).setFill()   // 30 % lighter than before
+                NSBezierPath(roundedRect: line, xRadius: 1, yRadius: 1).fill()
+            }
             return
         }
         let surface = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 8, yRadius: 8)

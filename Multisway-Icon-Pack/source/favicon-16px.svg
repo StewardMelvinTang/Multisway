@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+<title>Multisway</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22344F"/><stop offset="1" stop-color="#0B1322"/></linearGradient></defs>
+<path fill="url(#bg)" d="M3.6 0H12.4C14.388 0 16 1.612 16 3.6V12.4C16 14.388 14.388 16 12.4 16H3.6C1.612 16 0 14.388 0 12.4V3.6C0 1.612 1.612 0 3.6 0Z"/>
+<path fill="#8497B8" d="M12 3 13.9 3.8 13 9.5H12Z"/>
+<path fill="#6A9BF2" d="M8 5H10C10.552 5 11 5.448 11 6V12C11 12.552 10.552 13 10 13H8C7.448 13 7 12.552 7 12V6C7 5.448 7.448 5 8 5Z"/>
+<path fill="#F4F7FB" d="M3 3H5C5.552 3 6 3.448 6 4V12C6 12.552 5.552 13 5 13H3C2.448 13 2 12.552 2 12V4C2 3.448 2.448 3 3 3Z"/>
+</svg>

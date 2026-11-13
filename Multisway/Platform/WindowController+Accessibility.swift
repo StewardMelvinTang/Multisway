@@ -1,0 +1,304 @@
+import AppKit
+@preconcurrency import ApplicationServices
+import os
+
+// Low-level Accessibility I/O: window lookup, frame reads and bounded, verified frame writes.
+// Every write re-checks `displaysAreCurrent` so a display change cancels in-flight placement.
+extension WindowController {
+    func report(_ message: String?) {
+        DispatchQueue.main.async { self.status(message) }
+    }
+
+    func permissionAvailable() -> Bool {
+        AXIsProcessTrusted()
+    }
+
+    func focusedWindow(pid: pid_t?) -> Window? {
+        guard let pid, pid != ProcessInfo.processInfo.processIdentifier else { return nil }
+        let app = application(pid)
+        guard let element = attribute(app, kAXFocusedWindowAttribute, as: AXUIElement.self) else { return nil }
+        return standardWindow(element, pid: pid)
+    }
+
+    func standardWindow(_ element: AXUIElement, pid: pid_t) -> Window? {
+        guard pid != ProcessInfo.processInfo.processIdentifier,
+              attribute(element, kAXRoleAttribute, as: String.self) == kAXWindowRole,
+              attribute(element, kAXSubroleAttribute, as: String.self) == kAXStandardWindowSubrole,
+              attribute(element, "AXFullScreen", as: Bool.self) != true,
+              attribute(element, kAXMinimizedAttribute, as: Bool.self) != true else { return nil }
+        return Window(pid: pid, element: element)
+    }
+
+    func readFrame(of window: Window, timeout: Float = 0.075) -> CGRect? {
+        guard case .frame(let frame) = frame(of: window, timeout: timeout) else { return nil }
+        return frame
+    }
+
+    func windowForDrag(server: (pid: pid_t, frame: CGRect),
+                               deadline: DispatchTime = .now() + .milliseconds(150)) -> (Window, CGRect)? {
+        let app = application(server.pid)
+        _ = AXUIElementSetMessagingTimeout(app, 0.045)
+        func match(_ element: AXUIElement) -> (Window, CGRect)? {
+            let candidate = Window(pid: server.pid, element: element)
+            guard let frame = readFrame(of: candidate, timeout: 0.045),
+                  frame.matchesWindowFrame(server.frame, tolerance: 6), DispatchTime.now() < deadline,
+                  let window = standardWindow(element, pid: server.pid) else { return nil }
+            return (window, frame)
+        }
+        // Native window attributes avoid descending into a browser's renderer AX tree.
+        if let focused = attribute(app, kAXFocusedWindowAttribute, as: AXUIElement.self),
+           let candidate = match(focused) { return candidate }
+        if DispatchTime.now() < deadline,
+           let elements = attribute(app, kAXWindowsAttribute, as: [AXUIElement].self) {
+            var found: (Window, CGRect)?
+            for element in elements {
+                guard DispatchTime.now() < deadline else { return nil }
+                guard let candidate = match(element) else { continue }
+                if found != nil {
+                    found = nil
+                    break
+                }
+                found = candidate
+            }
+            if let found { return found }
+        }
+        return nil
+    }
+
+    func display(for frame: CGRect, in displays: [WindowDisplay]) -> WindowDisplay? {
+        var best: WindowDisplay?
+        var largestArea: CGFloat = 0
+        for display in displays {
+            let overlap = display.bounds.intersection(frame)
+            guard !overlap.isNull else { continue }
+            let area = overlap.width * overlap.height
+            if area > largestArea {
+                best = display
+                largestArea = area
+            }
+        }
+        return best
+    }
+
+    func id(for window: Window) -> WindowID? {
+        windows.first { $0.value.matches(window) }?.key
+    }
+
+
+    func application(_ pid: pid_t) -> AXUIElement {
+        let app = AXUIElementCreateApplication(pid)
+        _ = AXUIElementSetMessagingTimeout(app, 0.25)
+        return app
+    }
+
+    func attribute<T>(_ element: AXUIElement, _ name: String, as type: T.Type) -> T? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        // AXUIElement is a CF type and needs a type-ID check before conversion.
+        if type == AXUIElement.self, let value, CFGetTypeID(value) != AXUIElementGetTypeID() { return nil }
+        return value as? T
+    }
+
+    func frame(of window: Window, timeout: Float = 0.25, checkingParked: Bool = false) -> FrameRead {
+        if checkingParked, NSRunningApplication(processIdentifier: window.pid)?.isHidden == true { return .parked }
+        let element = window.element
+        _ = AXUIElementSetMessagingTimeout(element, timeout)
+        var attributes: CFArray?
+        let geometry = [kAXPositionAttribute, kAXSizeAttribute]
+        let keys = checkingParked ? geometry + [kAXMinimizedAttribute, "AXFullScreen"] : geometry
+        let result = AXUIElementCopyMultipleAttributeValues(element, keys as CFArray, [], &attributes)
+        if result == .invalidUIElement { return .closed }
+        guard result == .success, let values = attributes as? [AnyObject], values.count == keys.count else { return .unavailable }
+        if checkingParked, values.dropFirst(2).contains(where: { ($0 as? Bool) == true }) { return .parked }
+        guard CFGetTypeID(values[0]) == AXValueGetTypeID(), CFGetTypeID(values[1]) == AXValueGetTypeID()
+        else { return .unavailable }
+        let position = values[0]
+        let size = values[1]
+        var point = CGPoint.zero
+        var dimensions = CGSize.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &point),
+              AXValueGetValue(size as! AXValue, .cgSize, &dimensions) else { return .unavailable }
+        return .frame(CGRect(origin: point, size: dimensions))
+    }
+
+    /// Moves and resizes `window` to `target` and returns the frame it took, or nil when the app did
+    /// not accept that exact frame. With `rollback`, a refused window is put back at `original`;
+    /// pass false when the caller decides what happens to it next.
+    func place(_ window: Window, from original: CGRect, at target: CGRect,
+                       motionRevision: Int? = nil, interactive: Bool = false,
+                       knownMovable: Bool = false, rollback: Bool = true) -> CGRect? {
+        guard displaysAreCurrent else { return nil }
+        if original.matchesWindowFrame(target) { return original }
+        let element = window.element
+        if interactive { _ = AXUIElementSetMessagingTimeout(element, 0.065) }
+        var canMove = DarwinBoolean(knownMovable)
+        var canResize = DarwinBoolean(knownMovable)
+        if !knownMovable {
+            _ = AXUIElementIsAttributeSettable(element, kAXPositionAttribute as CFString, &canMove)
+            _ = AXUIElementIsAttributeSettable(element, kAXSizeAttribute as CFString, &canResize)
+        }
+        guard (original.origin == target.origin || canMove.boolValue),
+              (original.size == target.size || canResize.boolValue) else { return nil }
+
+        var current = original
+        if let motionRevision, canMove.boolValue {
+            current = slide(window, from: original, toward: target.origin, revision: motionRevision,
+                            timeout: interactive ? 0.065 : 0.25, interactive: interactive)
+        }
+        let actual = setFrame(target, of: window, from: current,
+                              canMove: canMove.boolValue, canResize: canResize.boolValue, interactive: interactive)
+        if displaysAreCurrent, actual.matchesWindowFrame(target) { return actual }
+        if rollback, displaysAreCurrent, AXIsProcessTrusted() {
+            let observed = interactive ? readFrame(of: window, timeout: 0.065) ?? actual : actual
+            _ = setFrame(original, of: window, from: observed,
+                         canMove: canMove.boolValue, canResize: canResize.boolValue, interactive: interactive)
+        }
+        return nil
+    }
+
+    /// For a window whose app refuses a zone's size (a minimum, maximum or fixed window size): keeps
+    /// the size the app allows and lines the window up with the zone's top-left corner, shifted only
+    /// as far as needed to stay on the display. Returns its frame, or nil if it could not be put there.
+    func settle(_ window: Window, inZone zone: CGRect, on display: WindowDisplay, interactive: Bool) -> CGRect? {
+        guard let current = readFrame(of: window, timeout: interactive ? 0.065 : 0.25) else { return nil }
+        let anchored = display.reachableFrame(size: current.size, near: zone.origin)
+        if current.matchesWindowFrame(anchored) { return current }
+        guard let moved = place(window, from: current, at: anchored, interactive: interactive, rollback: false),
+              display.hasReachableTitleBar(moved) else { return nil }
+        return moved
+    }
+
+    func slide(_ window: Window, from original: CGRect, toward target: CGPoint,
+                       revision: Int, timeout: Float, interactive: Bool) -> CGRect {
+        let dx = target.x - original.minX
+        let dy = target.y - original.minY
+        guard hypot(dx, dy) >= 32, !MotionPreference.reduce,
+              displayState.withLock({ $0.inputRevision == revision }),
+              AXUIElementSetMessagingTimeout(window.element, 0.045) == .success else { return original }
+
+        // AX controls other apps' windows. Use a small, time-bounded sequence of position
+        // writes on the worker, then let normal placement verify size, position and rollback.
+        let started = ProcessInfo.processInfo.systemUptime
+        var moved = false
+        let steps = interactive ? 3 : 5
+        let interval: TimeInterval = interactive ? 0.011 : 0.015
+        for step in 1...steps {
+            let deadline = started + Double(step - 1) * interval
+            let delay = deadline - ProcessInfo.processInfo.systemUptime
+            if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+            guard displaysAreCurrent, displayState.withLock({ $0.inputRevision == revision }) else { break }
+            if ProcessInfo.processInfo.systemUptime > deadline + 0.012 { continue }
+            let t = CGFloat(step) / CGFloat(steps + 1)
+            let eased = t * t * (3 - 2 * t)
+            let point = CGPoint(x: original.minX + dx * eased, y: original.minY + dy * eased)
+            guard setPosition(point, of: window) else { break }
+            moved = true
+        }
+
+        _ = AXUIElementSetMessagingTimeout(window.element, timeout)
+        if moved, displaysAreCurrent, let measured = readFrame(of: window, timeout: timeout) { return measured }
+        return original
+    }
+
+    func setPosition(_ point: CGPoint, of window: Window) -> Bool {
+        var origin = point
+        guard let value = AXValueCreate(.cgPoint, &origin) else { return false }
+        return AXUIElementSetAttributeValue(window.element, kAXPositionAttribute as CFString, value) == .success
+    }
+
+    func setFrame(_ target: CGRect, of window: Window, from original: CGRect,
+                          canMove: Bool, canResize: Bool, interactive: Bool) -> CGRect {
+        var actual = original
+        // macOS can clamp a position until the window has resized. Correct any
+        // remaining difference using the measured frame rather than repeating every write.
+        for _ in 0..<2 {
+            guard displaysAreCurrent, AXIsProcessTrusted(), !actual.matchesWindowFrame(target) else { break }
+            let updated: CGRect?
+            if interactive {
+                updated = writeInteractiveFrame(target, of: window, from: actual, canMove: canMove, canResize: canResize)
+            } else {
+                updated = setPositionAndSize(target, of: window, from: actual,
+                                             canMove: canMove, canResize: canResize)
+            }
+            guard let updated, !interactive || updated != actual else { break }
+            actual = updated
+        }
+        return actual
+    }
+
+    func writeInteractiveFrame(_ target: CGRect, of window: Window, from original: CGRect,
+                                       canMove: Bool, canResize: Bool) -> CGRect? {
+        guard submitInteractiveFrame(target, of: window, from: original, canMove: canMove, canResize: canResize)
+        else { return nil }
+        return settledFrame(of: window, interactive: true, matching: { $0.matchesWindowFrame(target) })
+    }
+
+    func submitInteractiveFrame(_ target: CGRect, of window: Window, from original: CGRect,
+                                        canMove: Bool, canResize: Bool) -> Bool {
+        let moved = canMove && (abs(original.minX - target.minX) > 2 || abs(original.minY - target.minY) > 2)
+        let resized = canResize && (abs(original.width - target.width) > 2 || abs(original.height - target.height) > 2)
+        let reduced = CGSize(width: min(target.width, original.width), height: min(target.height, original.height))
+        // Submit an ordered set of writes, then verify the resulting frame once.
+        let shrinkFirst = moved && resized && reduced != original.size
+        if shrinkFirst { _ = setSize(reduced, of: window) }
+        guard displaysAreCurrent else { return false }
+        if moved { _ = setPosition(target.origin, of: window) }
+        guard displaysAreCurrent else { return false }
+        if resized && (!shrinkFirst || reduced != target.size) { _ = setSize(target.size, of: window) }
+        return true
+    }
+
+    func setPositionAndSize(_ target: CGRect, of window: Window, from original: CGRect,
+                                    canMove: Bool, canResize: Bool) -> CGRect? {
+        var actual = original
+        // An oversized window can be clamped before it reaches the destination.
+        // Shrink only the dimensions that need it before moving across the desktop.
+        let reducedSize = CGSize(width: min(target.width, original.width), height: min(target.height, original.height))
+        if canResize, target.origin != original.origin, reducedSize != original.size {
+            actual = resize(window, to: reducedSize, from: actual)
+        }
+        guard displaysAreCurrent else { return nil }
+        if canMove, abs(actual.minX - target.minX) > 2 || abs(actual.minY - target.minY) > 2 {
+            if setPosition(target.origin, of: window) {
+                guard let moved = settledFrame(of: window, matching: {
+                    abs($0.minX - target.minX) <= 2 && abs($0.minY - target.minY) <= 2
+                }) else { return nil }
+                actual = moved
+            }
+        }
+        guard displaysAreCurrent else { return nil }
+        if canResize, abs(actual.width - target.width) > 2 || abs(actual.height - target.height) > 2 {
+            actual = resize(window, to: target.size, from: actual)
+        }
+        return actual
+    }
+
+    func setSize(_ dimensions: CGSize, of window: Window) -> Bool {
+        var size = dimensions
+        guard let value = AXValueCreate(.cgSize, &size) else { return false }
+        return AXUIElementSetAttributeValue(window.element, kAXSizeAttribute as CFString, value) == .success
+    }
+
+    func resize(_ window: Window, to target: CGSize, from original: CGRect) -> CGRect {
+        guard setSize(target, of: window) else { return original }
+        return settledFrame(of: window, matching: {
+            abs($0.width - target.width) <= 2 && abs($0.height - target.height) <= 2
+        }) ?? original
+    }
+
+    func settledFrame(of window: Window, interactive: Bool = false,
+                              matching expected: (CGRect) -> Bool) -> CGRect? {
+        let timeout: Float = interactive ? 0.065 : 0.25
+        guard var actual = readFrame(of: window, timeout: timeout) else { return nil }
+        if expected(actual) { return actual }
+        // An acknowledged AX write can take another display frame to become observable.
+        let waits: [TimeInterval] = interactive ? [0.008, 0.014, 0.020] : [0.12]
+        for wait in waits {
+            Thread.sleep(forTimeInterval: wait)
+            guard displaysAreCurrent, let measured = readFrame(of: window, timeout: timeout) else { return nil }
+            actual = measured
+            if expected(actual) { break }
+        }
+        return actual
+    }
+}

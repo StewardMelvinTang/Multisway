@@ -7,10 +7,23 @@ final class ZonePreview {
     private var panels: [ZoneID: NSPanel] = [:]
     private var fades: [ZoneID: UUID] = [:]
     private var visibleSide: ZoneID?
+    private var purge: DispatchWorkItem?
 
     func update(_ region: SnapRegion?) {
         let side = region?.id
         guard side != visibleSide else { return }
+        // Panels are cached while a drag moves between zones, then released shortly after it ends,
+        // so an idle Multisway holds no zone-sized windows.
+        purge?.cancel()
+        purge = nil
+        if side == nil {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.visibleSide == nil else { return }
+                self.clear()
+            }
+            purge = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+        }
         let animate = !MotionPreference.reduce
         if let old = visibleSide { fadeOut(old, animate: animate) }
         visibleSide = side
@@ -43,6 +56,8 @@ final class ZonePreview {
     }
 
     func clear() {
+        purge?.cancel()
+        purge = nil
         visibleSide = nil
         fades.removeAll()
         for panel in panels.values { panel.close() }
@@ -89,18 +104,22 @@ private struct PreviewSurface: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
+        // Read once per panel; `ZonePreview.clear()` drops panels when the preference changes.
+        let color = HighlightPreference.color
         RoundedRectangle(cornerRadius: 14)
-            .fill(Color.accentColor.opacity(0.14))
+            .fill(color.opacity(HighlightPreference.fillOpacity))
             .overlay {
                 RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(Color.accentColor, lineWidth: contrast == .increased ? 3 : 2)
+                    .strokeBorder(color, lineWidth: contrast == .increased ? 3 : 2)
             }
             .overlay {
-                Text(title)
-                    .font(.headline)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
+                if HighlightPreference.showsLabel {
+                    Text(title)
+                        .font(.headline)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule())
+                }
             }
             .accessibilityHidden(true)
     }

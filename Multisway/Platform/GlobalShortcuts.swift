@@ -1,43 +1,16 @@
 import Carbon
 
-enum ShortcutAction: Int, CaseIterable, Identifiable {
-    case snapLeft = 1
-    case snapRight
-    case next
-    case previous
-    case showStack
-
-    var id: Int { rawValue }
-
-    var title: String {
-        switch self {
-        case .snapLeft: "Snap to Zone 1"
-        case .snapRight: "Snap to Zone 2"
-        case .next: "Next Window in Stack"
-        case .previous: "Previous Window in Stack"
-        case .showStack: "Show Stack Switcher…"
-        }
-    }
-
-    var command: WindowCommand {
-        switch self {
-        case .snapLeft: .snapSlot(0)
-        case .snapRight: .snapSlot(1)
-        case .next: .cycle(.next)
-        case .previous: .cycle(.previous)
-        case .showStack: .showStack
-        }
-    }
-}
-
+/// Registers system-wide hotkeys with Carbon's `RegisterEventHotKey` and reports presses.
 @MainActor
 final class GlobalShortcuts {
-    private let onPress: (ShortcutAction) -> Void
+    private static let signature: OSType = 0x4D535759 // "MSWY"
+    private let onPress: (HotKeyAction) -> Void
     private var handler: EventHandlerRef?
-    private var registrations: [ShortcutAction: EventHotKeyRef] = [:]
-    private var registeredDigits: [ShortcutAction: Int] = [:]
+    private var registrations: [HotKeyAction: (combo: KeyCombo, ref: EventHotKeyRef)] = [:]
+    private var desired: [HotKeyAction: KeyCombo] = [:]
+    private var suspended = false
 
-    init(onPress: @escaping (ShortcutAction) -> Void) {
+    init(onPress: @escaping (HotKeyAction) -> Void) {
         self.onPress = onPress
         var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
@@ -46,8 +19,8 @@ final class GlobalShortcuts {
             let result = GetEventParameter(event, EventParamName(kEventParamDirectObject),
                                            EventParamType(typeEventHotKeyID), nil,
                                            MemoryLayout<EventHotKeyID>.size, nil, &hotKey)
-            guard result == noErr, hotKey.signature == 0x4D535759,
-                  let action = ShortcutAction(rawValue: Int(hotKey.id)) else {
+            guard result == noErr, hotKey.signature == GlobalShortcuts.signature,
+                  let action = HotKeyAction(id: hotKey.id) else {
                 return OSStatus(eventNotHandledErr)
             }
             MainActor.assumeIsolated {
@@ -58,39 +31,47 @@ final class GlobalShortcuts {
         }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
     }
 
-    func update(_ digits: [ShortcutAction: Int]) -> [ShortcutAction] {
-        for action in ShortcutAction.allCases where registeredDigits[action] != digits[action] {
-            if let registration = registrations.removeValue(forKey: action) {
-                UnregisterEventHotKey(registration)
-            }
-            registeredDigits[action] = nil
+    /// Registers `bindings`, replacing only what changed. Returns the actions macOS refused,
+    /// usually because another app already owns that combination.
+    @discardableResult
+    func update(_ bindings: [HotKeyAction: KeyCombo]) -> Set<HotKeyAction> {
+        desired = bindings
+        guard !suspended else { return [] }
+        for (action, registration) in registrations where bindings[action] != registration.combo {
+            UnregisterEventHotKey(registration.ref)
+            registrations[action] = nil
         }
-
-        let keys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
-                    kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
-        var unavailable: [ShortcutAction] = []
-        for action in ShortcutAction.allCases {
-            guard let digit = digits[action], keys.indices.contains(digit - 1),
-                  registrations[action] == nil else { continue }
-            let hotKey = EventHotKeyID(signature: 0x4D535759, id: UInt32(action.rawValue))
-            var registration: EventHotKeyRef?
+        var unavailable: Set<HotKeyAction> = []
+        for (action, combo) in bindings where registrations[action] == nil {
+            let hotKey = EventHotKeyID(signature: Self.signature, id: action.id)
+            var ref: EventHotKeyRef?
             if handler != nil,
-               RegisterEventHotKey(UInt32(keys[digit - 1]), UInt32(controlKey | optionKey), hotKey,
-                                   GetApplicationEventTarget(), UInt32(kEventHotKeyExclusive),
-                                   &registration) == noErr, let registration {
-                registrations[action] = registration
-                registeredDigits[action] = digit
+               RegisterEventHotKey(combo.keyCode, combo.modifiers, hotKey, GetApplicationEventTarget(),
+                                   UInt32(kEventHotKeyExclusive), &ref) == noErr, let ref {
+                registrations[action] = (combo, ref)
             } else {
-                unavailable.append(action)
+                unavailable.insert(action)
             }
         }
         return unavailable
     }
 
+    /// Releases every hotkey while the user records a new shortcut, so the combination reaches
+    /// the recorder instead of triggering its current action.
+    func setSuspended(_ suspend: Bool) {
+        guard suspend != suspended else { return }
+        suspended = suspend
+        if suspend {
+            for registration in registrations.values { UnregisterEventHotKey(registration.ref) }
+            registrations.removeAll()
+        } else {
+            update(desired)
+        }
+    }
+
     func stop() {
-        for registration in registrations.values { UnregisterEventHotKey(registration) }
+        for registration in registrations.values { UnregisterEventHotKey(registration.ref) }
         registrations.removeAll()
-        registeredDigits.removeAll()
         if let handler {
             RemoveEventHandler(handler)
             self.handler = nil
