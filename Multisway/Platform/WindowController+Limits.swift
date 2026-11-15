@@ -48,12 +48,13 @@ extension WindowController {
 
     /// The frame a member should take for a zone: the zone itself, or, when the app will not take that
     /// size, the closest size it allows, lined up with the zone's top-left corner and kept on the display.
-    func fittedFrame(for id: WindowID, zone: CGRect, on display: WindowDisplay) -> CGRect {
+    /// `zoneFrame` is the whole zone when `zone` sits below a tab bar, which keeps the window below it.
+    func fittedFrame(for id: WindowID, zone: CGRect, within zoneFrame: CGRect? = nil, on display: WindowDisplay) -> CGRect {
         guard let limit = limit(for: id) else { return zone }
         let size = CGSize(width: min(max(zone.width, limit.minimum.width), limit.maximum.width),
                           height: min(max(zone.height, limit.minimum.height), limit.maximum.height))
         if abs(size.width - zone.width) <= 2, abs(size.height - zone.height) <= 2 { return zone }
-        return display.reachableFrame(size: size, near: zone.origin)
+        return StackFrames.keptSizeFrame(size: size, target: zone, zone: zoneFrame ?? zone, on: display)
     }
 
     func dividerFraction(display: String, divider: String, in layouts: DisplayLayouts,

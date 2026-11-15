@@ -41,6 +41,7 @@ final class TitleBarDragMonitor {
     private var escapeMonitor: Any?
     private var trackingTimer: Timer?
     private var gesture: Gesture?
+    private let touches = TouchReleaseWatcher()
 
     init(windows: WindowController, layout: @escaping () -> DisplayLayouts,
          preview: @escaping (SnapRegion?) -> Void,
@@ -329,11 +330,26 @@ final class TitleBarDragMonitor {
                                               displays: current.displays, moving: moving)
         gesture = current
         preview(current.confirmed ? region : nil)
+        // Once Shift is used, a drop does something. On a trackpad, end the drag when the fingers lift
+        // instead of when macOS gets round to its mouse-up (`TouchReleaseWatcher`).
+        if current.accepted == .titleBar, current.selection.wasEngaged, !touches.isWatching {
+            touches.start { [weak self] in self?.releaseEarly() }
+        }
+    }
+
+    /// The fingers left the trackpad during a three-finger (or tap-to-) drag. End the app's drag with a
+    /// mouse-up of our own and drop the window now; the later real mouse-up then finds nothing to end.
+    private func releaseEarly() {
+        guard let current = gesture, current.accepted == .titleBar,
+              CGEventSource.buttonState(.combinedSessionState, button: .left) else { return }
+        TouchReleaseWatcher.postMouseUp(at: current.pointer, flags: current.flags)
+        finish(at: current.pointer, flags: current.flags)
     }
 
     private func endTracking() {
         if gesture?.sharedEdge == true { edgeFeedback(nil, nil) }
         gesture = nil
+        touches.stop()
         trackingTimer?.invalidate()
         trackingTimer = nil
         if let trackingMonitor { NSEvent.removeMonitor(trackingMonitor) }

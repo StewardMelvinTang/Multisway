@@ -21,6 +21,8 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         return stored.filter { LayoutLibrary.isPreset($0.value.id) && $0.value.isValid }
     }()
     var exposureTimer: Timer?
+    /// The latest app activation's follow-up exposure checks; a newer activation replaces them.
+    var exposureFollowUp: UUID?
     var shownStackZones: Set<ZoneID> = []
     var layoutDisplayID: String?
     let workspaceMenu = NSMenu(title: "Workspaces")
@@ -235,6 +237,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         moveItem.submenu = buildMoveMenu()
         moveItem.image = Self.menuSymbol("arrow.up.and.down.and.arrow.left.and.right")
         windows.stacksSummary = { [weak self] summaries in self?.stackSummaries = summaries }
+        windows.selectionsChanged = { [weak self] selections in self?.stackBar.applySelections(selections) }
 
         menu.addItem(.separator())
         let layoutItem = addMenuItem("Layout", nil)
@@ -460,6 +463,25 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         RunLoop.main.add(timer, forMode: .common)
         exposureTimer = timer
         refreshStackBar()
+    }
+
+    /// After an app is activated its windows take a moment to come forward (longer when it launches from
+    /// the Dock), so check which stacks are uncovered twice more shortly after, instead of waiting for
+    /// the slow timer. A newer activation replaces these checks.
+    func checkExposureSoon() {
+        guard showsBackgroundStacks else { return }
+        let token = UUID()
+        exposureFollowUp = token
+        for delay in [150, 450] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
+                guard let self, self.exposureFollowUp == token, self.sessionActive, self.screensAwake,
+                      !self.dividers.isDragging else { return }
+                self.windows.exposedStacks { [weak self] zones in
+                    guard let self, self.showsBackgroundStacks, zones != self.shownStackZones else { return }
+                    self.refreshStackBar()
+                }
+            }
+        }
     }
 
     /// Connected displays in menu order, named as in the Layout menu.

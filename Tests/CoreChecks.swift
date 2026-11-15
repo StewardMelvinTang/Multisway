@@ -13,11 +13,13 @@ struct CoreChecks {
         checkStacks()
         checkStackPill()
         checkStackFrames()
+        checkKeptSizeFrames()
         checkPointerResize()
+        checkHoldKeys()
         checkDrag()
         checkMultiZoneDrag()
         checkDisplayRecovery()
-        print("Multisway geometry, stack, tab bar, drag, resize and display recovery checks passed.")
+        print("Multisway geometry, stack, tab bar, drag, resize, hold key and display recovery checks passed.")
     }
 
     static func checkLayouts() {
@@ -373,6 +375,64 @@ struct CoreChecks {
         // The pointer at the zone's own top edge (on the strip) is not the window's edge.
         precondition(rows.sharedEdge(at: CGPoint(x: lowerWindow.midX, y: lowerZone.minY - 1), of: lowerWindow,
                                      in: bounds, topInset: inset) == nil)
+    }
+
+    static func checkKeptSizeFrames() {
+        // Right half of a 3008 × 1634 display below a 30 pt menu bar, holding two windows in Tab bar style.
+        let usable = CGRect(x: 0, y: 30, width: 3008, height: 1604)
+        let display = WindowDisplay(id: "d", bounds: CGRect(x: 0, y: 0, width: 3008, height: 1634), usableBounds: usable)
+        let zone = CGRect(x: 1504, y: 30, width: 1504, height: 1604)
+        let below = StackFrames.windowFrame(zone: zone, style: .tabBar, members: 2)
+        precondition(below == CGRect(x: 1504, y: 60, width: 1504, height: 1574))
+        // A window that stays as tall as the whole zone keeps its top below the strip (it used to be
+        // pushed up under the strip to stay on screen) and reaches past the bottom instead.
+        let tall = StackFrames.keptSizeFrame(size: CGSize(width: 1504, height: 1604), target: below, zone: zone, on: display)
+        precondition(tall == CGRect(x: 1504, y: 60, width: 1504, height: 1604))
+        // A shorter window sits at the target's corner.
+        let short = StackFrames.keptSizeFrame(size: CGSize(width: 1504, height: 900), target: below, zone: zone, on: display)
+        precondition(short.origin == below.origin)
+        // Without a strip (pill style or one window) the window is still kept on screen as before.
+        let pill = StackFrames.keptSizeFrame(size: CGSize(width: 1504, height: 1700), target: zone, zone: zone, on: display)
+        precondition(pill.minY == 30)
+        // A window wider than the zone is still moved left to stay on the display.
+        let wide = StackFrames.keptSizeFrame(size: CGSize(width: 1800, height: 900), target: below, zone: zone, on: display)
+        precondition(wide.minX == 3008 - 1800 && wide.minY == 60)
+    }
+
+    static func checkHoldKeys() {
+        typealias Chord = PointerMoveChord
+        // The fixed choices of earlier versions still read back.
+        precondition(Chord(rawValue: "optionCommand")?.keys == [.option, .command])
+        precondition(Chord(rawValue: "controlOption")?.keys == [.control, .option])
+        precondition(Chord(rawValue: "controlCommand")?.keys == [.control, .command])
+        precondition(Chord(rawValue: "option")?.keys == [.option])
+        // New combinations round-trip.
+        let optionShift = Chord([.option, .shift])
+        precondition(optionShift.rawValue == "option+shift" && Chord(rawValue: optionShift.rawValue) == optionShift)
+        precondition(optionShift.symbols == "⌥⇧" && optionShift.label == "Option + Shift (⌥⇧)")
+        precondition(Chord(rawValue: "control+option+command")?.symbols == "⌃⌥⌘")
+        precondition(Chord(rawValue: "hyper") == nil && Chord(rawValue: "") == nil)
+        // Combinations that clash are refused and don't load.
+        for keys: Chord.Keys in [[], .command, .shift, .control, [.shift, .command], [.option, .shift, .command]] {
+            precondition(Chord(keys).problem != nil)
+            precondition(Chord(rawValue: Chord(keys).rawValue) == nil)
+        }
+        for keys: Chord.Keys in [.option, [.option, .command], [.control, .option], [.control, .command],
+                                 [.option, .shift], [.control, .shift], [.control, .option, .command]] {
+            precondition(Chord(keys).problem == nil)
+        }
+        precondition(optionShift.caution != nil && Chord([.option, .command]).caution == nil)
+        // Matching: Shift may be added to a chord without it (it shows the zones); a chord with Shift needs it.
+        let optionCommand = Chord([.option, .command])
+        precondition(optionCommand.matches([.maskAlternate, .maskCommand]))
+        precondition(optionCommand.matches([.maskAlternate, .maskCommand, .maskShift]))
+        precondition(!optionCommand.matches([.maskAlternate]))
+        precondition(!optionCommand.matches([.maskAlternate, .maskCommand, .maskControl]))
+        precondition(optionShift.matches([.maskAlternate, .maskShift]))
+        precondition(!optionShift.matches([.maskAlternate]))
+        precondition(!optionShift.matches([.maskAlternate, .maskShift, .maskCommand]))
+        // Caps Lock and other non-modifier flags don't matter.
+        precondition(optionShift.matches([.maskAlternate, .maskShift, .maskAlphaShift, .maskNonCoalesced]))
     }
 
     static func checkPointerResize() {

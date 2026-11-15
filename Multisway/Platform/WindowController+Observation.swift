@@ -39,7 +39,14 @@ extension WindowController {
                 // A new window may still be moving into its restored frame; look once now and once later.
                 if notification == kAXFocusedWindowChangedNotification { self.adoptWindowOnQueue(element) }
                 self.queue.asyncAfter(deadline: .now() + .milliseconds(350)) { self.adoptWindowOnQueue(element) }
-                if notification == kAXFocusedWindowChangedNotification { self.notifyStackChanged() }
+                if notification == kAXFocusedWindowChangedNotification {
+                    // Focus moved to another window of an app Multisway watches: mark it in its stack.
+                    if let window = self.windows.values.first(where: { CFEqual($0.element, element) }),
+                       self.selectFocusedWindow(window) {
+                        self.pendingFocus = nil
+                    }
+                    self.notifyStackChanged()
+                }
                 return
             }
             guard let id = self.windows.first(where: { CFEqual($0.value.element, element) })?.key else { return }

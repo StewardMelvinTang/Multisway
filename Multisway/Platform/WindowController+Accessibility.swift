@@ -159,9 +159,11 @@ extension WindowController {
     /// For a window whose app refuses a zone's size (a minimum, maximum or fixed window size): keeps
     /// the size the app allows and lines the window up with the zone's top-left corner, shifted only
     /// as far as needed to stay on the display. Returns its frame, or nil if it could not be put there.
-    func settle(_ window: Window, inZone zone: CGRect, on display: WindowDisplay, interactive: Bool) -> CGRect? {
+    func settle(_ window: Window, inZone zone: CGRect, of zoneFrame: CGRect? = nil, on display: WindowDisplay,
+                interactive: Bool) -> CGRect? {
         guard let current = readFrame(of: window, timeout: interactive ? 0.065 : 0.25) else { return nil }
-        let anchored = display.reachableFrame(size: current.size, near: zone.origin)
+        // Below a tab bar the window keeps its top under the strip (`StackFrames.keptSizeFrame`).
+        let anchored = StackFrames.keptSizeFrame(size: current.size, target: zone, zone: zoneFrame ?? zone, on: display)
         if current.matchesWindowFrame(anchored) { return current }
         guard let moved = place(window, from: current, at: anchored, interactive: interactive, rollback: false),
               display.hasReachableTitleBar(moved) else { return nil }

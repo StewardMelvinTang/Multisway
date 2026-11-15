@@ -12,35 +12,6 @@ func mouseWindowNumber(_ event: CGEvent) -> CGWindowID? {
     return nil
 }
 
-enum PointerMoveChord: String, CaseIterable, Identifiable {
-    case optionCommand, controlOption, controlCommand, option
-
-    static let enabledKey = "pointerMoveEnabled"
-    static let chordKey = "pointerMoveChord"
-    static let defaultChord: Self = .optionCommand
-
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .optionCommand: "Option + Command (⌥⌘)"
-        case .controlOption: "Control + Option (⌃⌥)"
-        case .controlCommand: "Control + Command (⌃⌘)"
-        case .option: "Option (⌥)"
-        }
-    }
-
-    func matches(_ flags: CGEventFlags) -> Bool {
-        let modifiers = flags.intersection([.maskControl, .maskAlternate, .maskCommand])
-        switch self {
-        case .optionCommand: return modifiers == [.maskAlternate, .maskCommand]
-        case .controlOption: return modifiers == [.maskControl, .maskAlternate]
-        case .controlCommand: return modifiers == [.maskControl, .maskCommand]
-        case .option: return modifiers == .maskAlternate
-        }
-    }
-}
-
 @MainActor
 final class PointerMoveMonitor {
     private struct Gesture {
@@ -85,6 +56,7 @@ final class PointerMoveMonitor {
     private var sawDrag = false
     private var latestPoint: CGPoint?
     private var moveInFlight = false
+    private let touches = TouchReleaseWatcher()
 
     init(windows: WindowController, layout: @escaping () -> DisplayLayouts,
          preview: @escaping (SnapRegion?) -> Void, onGrab: @escaping () -> Void,
@@ -138,6 +110,7 @@ final class PointerMoveMonitor {
     private func clearGesture() {
         guard gesture != nil else { return }
         gesture = nil
+        touches.stop()
         latestPoint = nil
         preview(nil)
         onEnd()
@@ -174,7 +147,9 @@ final class PointerMoveMonitor {
     }
 
     private func consume(_ type: CGEventType, event: CGEvent) -> Bool {
-        if event.getIntegerValueField(.eventSourceUserData) == Self.replayTag { return false }
+        let tag = event.getIntegerValueField(.eventSourceUserData)
+        // Events Multisway posts itself go to the app untouched.
+        if tag == Self.replayTag || tag == TouchReleaseWatcher.releaseTag { return false }
         let point = event.location
         let flags = event.flags
         switch type {
@@ -323,6 +298,7 @@ final class PointerMoveMonitor {
                                                              displays: current.displays, moving: current.moved)
         gesture = current
         guard current.moved else { return }
+        if !touches.isWatching { touches.start { [weak self] in self?.releaseEarly() } }
         preview(current.highlightedRegion)
         if move {
             latestPoint = point
@@ -343,6 +319,19 @@ final class PointerMoveMonitor {
             }
             self.flush()
         }
+    }
+
+    /// The fingers left the trackpad during a three-finger (or tap-to-) drag: drop now rather than when
+    /// macOS sends its mouse-up. The button stays ours, so that later mouse-up is swallowed.
+    private func releaseEarly() {
+        guard let current = gesture, ownsButton, pendingGrab == nil,
+              CGEventSource.buttonState(.combinedSessionState, button: .left) else { return }
+        if forwardsMouseUp {
+            // The app saw the mouse-down (a trackpad drag claimed on its first sample); end its click too.
+            TouchReleaseWatcher.postMouseUp(at: current.pointer, flags: [])
+            forwardsMouseUp = false
+        }
+        finish(at: current.pointer, flags: CGEventSource.flagsState(.combinedSessionState))
     }
 
     @discardableResult

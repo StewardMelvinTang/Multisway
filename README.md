@@ -55,7 +55,9 @@ Hold **Shift** before grabbing a window's title bar or press it while already dr
 
 To span zones, keep **Shift** held, press **Command** over the first zone, and drag to another zone on the same display. The highlight shows the full rectangle the window will fill. Hold both keys through the drop, or release **Command** to return to a single zone. Windows dropped on the same span share their own stack.
 
-When two or more snapped windows share a zone, a pill appears near the top while a member is focused. Move the pointer near it to reveal window titles, then move farther away to collapse it. Click a tab to raise its window. Drag the pill within its zone or toward either side of the zone to dock it vertically. Pull it back inward to undock.
+With three-finger drag (or tap-to-drag) on a trackpad, macOS holds the button down for a while after you lift your fingers, in case you put them back to carry on, and only then lets go. Once you have used **Shift** in a drag, Multisway watches the trackpad and drops the window 0.15 s after your fingers leave it, so the snap no longer waits for macOS. Put a finger back within that moment to keep dragging. Drags with a mouse are unchanged.
+
+When two or more snapped windows share a zone, a pill appears near the top while a member is focused. Move the pointer near it to reveal window titles, then move farther away to collapse it. Click a tab to raise its window. The highlight moves to the tab you click straight away, and follows the window in front however it got there: **⌘-Tab**, the Dock, a click on the window, or Multisway's own switching. Drag the pill within its zone or toward either side of the zone to dock it vertically. Pull it back inward to undock.
 
 The expanded pill’s **×** hides it until you next snap a window into that zone. You can also turn **Show tabs when windows share a zone** off and back on in **Settings** to show it again. Use **Window Stacks** settings to adjust pill size and opacity or enable **Reduce Motion**. The pill catches the center of its zone as you drag along its current orientation. Choose **Follow System**, **Light**, or **Dark** under **Appearance**.
 
@@ -72,20 +74,22 @@ In **Tab bar** style, every zone holding two or more windows gets a strip of tab
 - When a zone goes from one window to two, the window already there moves down to make room. When it goes back to one (a window is pulled out, dragged out, moved away or closed), the strip goes and the window fills the zone again.
 - Switching style re-places every stacked window once: down below the strip, or back up to the full zone. A window that keeps its own size (an app's minimum size) is left where it is.
 - The strip shows for every stack that is on top in its zone, not only the focused one, and hides when another window covers the zone or lies on the strip. The tab bar is part of the layout, so **Show tabs when windows share a zone** applies to the pill only.
-- Docking to the zone's sides and the size slider apply to the pill only; opacity, appearance and Reduce Motion apply to both. A zone shorter than 120 pt keeps its windows at full height and shows the pill instead.
+- Docking to the zone's sides and the size slider apply to the pill only; appearance and Reduce Motion apply to both. The tab bar is 20 points more opaque than the **Opacity** setting (100% at most), since it sits over the top of the zone like a title bar. A zone shorter than 120 pt keeps its windows at full height and shows the pill instead.
+- A window that won't shrink by the strip's height (an app's minimum size) still starts below the strip and reaches past the bottom of the display instead. A slow app that is still resizing when you drop it into a stack is asked again and given time, rather than taken to refuse.
 - Windows that already sit below a strip rejoin their stack after Multisway relaunches, like windows that fill a zone.
 
-Tabs normally appear only over the stack you are working in. Turn on **Settings → Window Stacks → Also show tabs for stacks in the background** to show them over every stack that is on top in its zone; a stack covered by another window hides its tabs. The same pane sets the hover animation speed.
+Tabs normally appear only over the stack you are working in. Turn on **Settings → Window Stacks → Also show tabs for stacks in the background** to show them over every stack that is on top in its zone; a stack covered by another window hides its tabs. Multisway looks again shortly after you switch apps, as well as about once a second. The same pane sets the hover animation speed.
 
 ## Leave an app alone
 
-Add apps under **Settings → Snapping & Movement → Apps to Leave Alone**, from the running apps or with **Choose…**. Each app has one rule:
+**Settings → Snapping & Movement** has two separate lists. Add apps to either from the running apps or with **Choose…**; an app can be in one, the other, or both.
 
-- **Never snap or stack**: drags, shortcuts and menu commands ignore its windows, and Multisway says why in the menu when you try.
+**Snapping and Stacks: Apps to Leave Alone** gives each app one rule:
+
+- **Never snap or stack**: drags, shortcuts and menu commands ignore its windows, and Multisway says why in the menu when you try. It includes the next rule.
 - **Don’t add to stacks automatically**: you can still snap its windows yourself, but a window that already fills a zone does not join that zone's stack on its own.
-- **Don’t move or resize from anywhere**: holding the move keys and dragging inside the app's windows is left to the app (for apps that use those keys and clicks themselves). Snapping and stacks still work.
 
-**Never snap or stack** includes the other two rules.
+**Move and Resize from Anywhere: Apps to Leave Alone** lists apps whose windows are not moved or resized with the hold keys; holding the keys and dragging inside them is left to the app (for apps that use those keys and clicks themselves). Snapping and stacks still work for them. Apps that had **Don’t move or resize from anywhere** in the earlier single list move to this list.
 
 ## macOS window tiling
 
@@ -125,7 +129,7 @@ Profiles refer to the saved layouts in the **Layout** menu. Save a resized prese
 
 ## Move or resize a window from its content area
 
-In **Settings → Snapping & Movement**, turn on **Move windows by dragging inside them** and choose a chord under **Hold to move or resize**. The default is **⌥⌘**. Hold the chord before pressing the left mouse button inside a movable window, then drag. Once the move starts, you can release the chord before mouse-up. Press **Escape** to cancel and return the window to its starting position. To snap, hold **Shift** before or during the move and release over the highlighted zone.
+In **Settings → Snapping & Movement**, turn on **Move windows by dragging inside them** and choose the keys under **Hold to move or resize**: any combination of **⌃ ⌥ ⇧ ⌘**, such as **⌥⇧**. The default is **⌥⌘**. Combinations that would clash are refused with the reason, and the last good one stays in use: **⌘**, **⇧** or **⌃** alone (Command-drag, Shift-click and Control-click belong to apps and macOS), and **⇧** with **⌘** (Multisway's own keys for spanning zones). The pane also notes milder overlaps, such as Option-drag copying in Finder or **⌥⇧**-drag selecting a column in some editors. Because **Shift** shows the zones during a move, a combination with **⇧** shows them as soon as you start; release **⇧** while dragging to move freely. A combination without **⇧** still starts with **⇧** held too. Hold the chord before pressing the left mouse button inside a movable window, then drag. Once the move starts, you can release the chord before mouse-up. Press **Escape** to cancel and return the window to its starting position. To snap, hold **Shift** before or during the move and release over the highlighted zone.
 
 While a zone is highlighted, keep holding **Shift** and press **Return** to snap before mouse-up. This also works with Command spans.
 

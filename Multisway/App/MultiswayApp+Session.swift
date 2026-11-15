@@ -28,6 +28,12 @@ extension MultiswayApp {
                 }
             }
         }
+        if sessionActive && screensAwake, let pid = app?.processIdentifier,
+           pid != ProcessInfo.processInfo.processIdentifier {
+            // Mark the activated app's focused window in its stack at once (⌘-Tab, the Dock, a click).
+            windows.followFocus(pid: pid)
+            checkExposureSoon()
+        }
         refreshStackBar()
     }
 

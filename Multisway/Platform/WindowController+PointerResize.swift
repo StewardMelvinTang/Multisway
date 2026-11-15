@@ -35,7 +35,7 @@ extension WindowController {
             guard DispatchTime.now() < deadline, self.displaysAreReady,
                   self.displayState.withLock({ $0.revision == revision }), self.permissionAvailable(),
                   let (_, pid, frame) = self.windowServerHit(at: point, hint: windowNumber), frame.contains(point),
-                  !AppExclusions.excludes(pid: pid, .pointerGestures),
+                  !PointerExclusions.excludes(pid: pid),
                   let (window, original) = self.windowForDrag(server: (pid, frame), deadline: deadline),
                   DispatchTime.now() < deadline else { return }
             var resizable = DarwinBoolean(false)

@@ -37,6 +37,16 @@ enum StackFrames {
         CGRect(x: zone.minX, y: zone.minY, width: zone.width, height: min(tabBarHeight, zone.height))
     }
 
+    /// Where a window that keeps its own size goes when it should be at `target` (a stacked window's
+    /// frame in `zone`): lined up with the target's top-left corner and kept on the display. Below a tab
+    /// bar its top never rises above the target's top, so the strip never covers its title bar; a
+    /// window too tall for the space reaches past the bottom of the display instead.
+    static func keptSizeFrame(size: CGSize, target: CGRect, zone: CGRect, on display: WindowDisplay) -> CGRect {
+        var frame = display.reachableFrame(size: size, near: target.origin)
+        if target.minY > zone.minY + 0.5 { frame.origin.y = max(frame.minY, target.minY) }
+        return frame
+    }
+
     /// True when `frame` is where a window of this zone's stack would be, with or without the strip.
     /// Auto-join uses this: a window that fills the zone, or the space below the strip, belongs to it.
     static func matchesZone(_ frame: CGRect, zone: CGRect, style: StackStyle) -> Bool {

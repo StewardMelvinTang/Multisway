@@ -36,11 +36,18 @@ extension WindowController {
                                 interactive: interactive, rollback: false)
         guard displaysAreCurrent else { return }
         var keptOwnSize = false
+        if placedFrame == nil, interactive, let current = readFrame(of: focused, timeout: 0.25) {
+            // A drop checks the frame within a few milliseconds. A slow app (Electron apps, for one)
+            // may still be resizing then, which is not a refusal. Ask once more and wait properly
+            // before deciding that the window keeps its own size.
+            placedFrame = place(focused, from: current, at: target, rollback: false)
+            guard displaysAreCurrent else { return }
+        }
         if placedFrame == nil {
             // The app won't take the zone's size, usually because its minimum window size is larger.
             // Keep the window in the zone at the size the app allows. Sending it back where it came
             // from made it jump into the zone and out again, which read as a glitch.
-            placedFrame = settle(focused, inZone: target, on: display, interactive: interactive)
+            placedFrame = settle(focused, inZone: target, of: region.frame, on: display, interactive: interactive)
             keptOwnSize = placedFrame != nil
             guard displaysAreCurrent else { return }
         }
@@ -170,7 +177,8 @@ extension WindowController {
                         continue
                     }
                     // A window that keeps its own size is asked for that size, not for the zone's.
-                    let target = fittedFrame(for: member.id, zone: stackFrame(zone, zoneFrame: region.frame), on: display)
+                    let target = fittedFrame(for: member.id, zone: stackFrame(zone, zoneFrame: region.frame),
+                                             within: region.frame, on: display)
                     if original.matchesWindowFrame(target, tolerance: 0.5) { continue }
                     let change: Change = (zone, member.id, window, original, target, display.usableBounds)
                     if target.width < original.width - 0.5 || target.height < original.height - 0.5 {
@@ -325,7 +333,8 @@ extension WindowController {
                     || !observed.matchesWindowFrame(member.frame) else { continue }
             guard let zoneFrame = selected.region(source, in: destination.usableBounds)?.frame, !zoneFrame.isEmpty else { continue }
             // A window that keeps its own size is asked for that size, so it is not nudged on every reflow.
-            let target = fittedFrame(for: member.id, zone: stackFrame(source, zoneFrame: zoneFrame), on: destination)
+            let target = fittedFrame(for: member.id, zone: stackFrame(source, zoneFrame: zoneFrame),
+                                     within: zoneFrame, on: destination)
             let placed = place(window, from: observed, at: target, rollback: false)
             guard displaysAreCurrent else { return }
             if let placed {
@@ -342,7 +351,7 @@ extension WindowController {
                 continue
             }
             learnLimit(member.id, requested: target.size, actual: current.size)
-            let reachable = destination.reachableFrame(size: current.size, near: target.origin)
+            let reachable = StackFrames.keptSizeFrame(size: current.size, target: target, zone: zoneFrame, on: destination)
             let rescued = place(window, from: current, at: reachable)
                 ?? (destination.hasReachableTitleBar(current) ? current : nil)
             guard displaysAreCurrent else { return }

@@ -476,12 +476,11 @@ private struct MovementPane: View {
             Section("Move and Resize from Anywhere") {
                 Toggle("Move windows by dragging inside them", isOn: $pointerMoveEnabled)
                 Toggle("Resize windows by right-click dragging inside them", isOn: $pointerResizeEnabled)
-                Picker("Hold to move or resize", selection: $pointerMoveChord) {
-                    ForEach(PointerMoveChord.allCases) { chord in Text(chord.label).tag(chord) }
-                }
-                .disabled(!pointerMoveEnabled && !pointerResizeEnabled)
+                HoldKeysRow(chord: $pointerMoveChord)
+                    .disabled(!pointerMoveEnabled && !pointerResizeEnabled)
                 Footnote("Hold the keys before pressing the mouse button. Drag with the left button to move; while moving, hold ⇧ to snap, press Return to drop on the highlighted zone, or Escape to cancel. Drag with the right button to resize: the edge or corner nearest where you grab follows the pointer (the middle resizes from the bottom-right corner), and Escape puts the window back.")
             }
+            PointerExclusionsSection()
         }
         .formStyle(.grouped)
         .onChange(of: pointerMoveEnabled) { _, _ in actions.pointerMoveChanged() }
@@ -497,7 +496,59 @@ private struct MovementPane: View {
     }
 }
 
-/// Apps Multisway leaves alone: never snapped, or never added to stacks automatically.
+/// The keys to hold for moving and resizing from anywhere: any of ⌃ ⌥ ⇧ ⌘. A combination that would clash
+/// (`PointerMoveChord.problem`) is shown with the reason and not saved; the last good one stays in use.
+private struct HoldKeysRow: View {
+    @Binding var chord: PointerMoveChord
+    @State private var edited: PointerMoveChord.Keys?
+
+    private var shown: PointerMoveChord.Keys { edited ?? chord.keys }
+
+    var body: some View {
+        LabeledContent("Hold to move or resize") {
+            HStack(spacing: 4) {
+                ForEach(PointerMoveChord.Key.allCases) { key in
+                    Toggle(isOn: binding(for: key)) {
+                        Text(key.symbol).font(.system(size: 13, weight: .medium)).frame(minWidth: 22)
+                    }
+                    .toggleStyle(.button)
+                    .help(key.name)
+                    .accessibilityLabel(key.name)
+                }
+            }
+        }
+        let candidate = PointerMoveChord(shown)
+        if let problem = candidate.problem {
+            Label {
+                Text("\(problem) Still using \(chord.label).")
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+            .font(.footnote)
+            .fixedSize(horizontal: false, vertical: true)
+        } else if let caution = chord.caution {
+            Footnote(caution)
+        }
+    }
+
+    private func binding(for key: PointerMoveChord.Key) -> Binding<Bool> {
+        Binding {
+            shown.contains(key.keys)
+        } set: { on in
+            var keys = shown
+            if on { keys.insert(key.keys) } else { keys.remove(key.keys) }
+            let candidate = PointerMoveChord(keys)
+            if candidate.problem == nil {
+                chord = candidate
+                edited = nil
+            } else {
+                edited = keys
+            }
+        }
+    }
+}
+
+/// Apps snapping and stacks leave alone: never snapped, or never added to stacks automatically.
 private struct AppExclusionsSection: View {
     @State private var entries = AppExclusions.load()
 
@@ -507,55 +558,116 @@ private struct AppExclusionsSection: View {
                 Text("No apps yet.").foregroundStyle(.secondary)
             }
             ForEach($entries) { $entry in
-                HStack(spacing: 10) {
-                    Image(nsImage: icon(for: entry.bundleID))
-                        .resizable()
-                        .frame(width: 20, height: 20)
-                    Text(entry.name).lineLimit(1)
-                    Spacer()
+                AppRow(bundleID: entry.bundleID, name: entry.name, remove: {
+                    entries.removeAll { $0.bundleID == entry.bundleID }
+                }) {
                     Picker("Rule", selection: $entry.rule) {
                         ForEach(AppExclusions.Rule.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
                     .labelsHidden()
                     .fixedSize()
-                    Button {
-                        entries.removeAll { $0.bundleID == entry.bundleID }
-                    } label: {
-                        Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Stop leaving \(entry.name) alone")
-                    .accessibilityLabel("Remove \(entry.name)")
                 }
             }
-            HStack {
-                Spacer()
-                Menu("Add App") {
-                    let running = NSWorkspace.shared.runningApplications
-                        .filter { $0.activationPolicy == .regular && $0.bundleIdentifier != Bundle.main.bundleIdentifier }
-                        .filter { app in !entries.contains { $0.bundleID == app.bundleIdentifier } }
-                        .sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
-                    Section("Running Apps") {
-                        ForEach(running, id: \.processIdentifier) { app in
-                            Button(app.localizedName ?? app.bundleIdentifier ?? "App") { add(app.bundleIdentifier, app.localizedName) }
-                        }
-                    }
-                    Divider()
-                    Button("Choose…", action: choose)
-                }
-                .fixedSize()
+            AddAppMenu(listed: Set(entries.map(\.bundleID))) { bundleID, name in
+                entries.append(AppExclusions.Entry(bundleID: bundleID, name: name, rule: .snapping))
             }
         } header: {
-            Text("Apps to Leave Alone")
+            Text("Snapping and Stacks: Apps to Leave Alone")
         } footer: {
-            Footnote("Never snap or stack: the app’s windows are ignored by drags, shortcuts and menu commands, and are not moved or resized from anywhere. Don’t add to stacks automatically: you can still snap the app’s windows yourself. Don’t move or resize from anywhere: holding the move keys and dragging inside the app’s windows is left to the app; snapping still works.")
+            Footnote("Never snap or stack: the app’s windows are ignored by drags, shortcuts and menu commands. Don’t add to stacks automatically: you can still snap the app’s windows yourself. Moving and resizing from anywhere has its own list.")
         }
         .onChange(of: entries) { _, value in AppExclusions.save(value) }
     }
+}
 
-    private func add(_ bundleID: String?, _ name: String?) {
-        guard let bundleID, !entries.contains(where: { $0.bundleID == bundleID }) else { return }
-        entries.append(AppExclusions.Entry(bundleID: bundleID, name: name ?? bundleID, rule: .snapping))
+/// Apps whose windows are not moved or resized from anywhere. Separate from snapping and stacks.
+private struct PointerExclusionsSection: View {
+    @State private var entries = PointerExclusions.load()
+
+    var body: some View {
+        Section {
+            if entries.isEmpty {
+                Text("No apps yet.").foregroundStyle(.secondary)
+            }
+            ForEach(entries) { entry in
+                AppRow(bundleID: entry.bundleID, name: entry.name, remove: {
+                    entries.removeAll { $0.bundleID == entry.bundleID }
+                }) { EmptyView() }
+            }
+            AddAppMenu(listed: Set(entries.map(\.bundleID))) { bundleID, name in
+                entries.append(PointerExclusions.Entry(bundleID: bundleID, name: name))
+            }
+        } header: {
+            Text("Move and Resize from Anywhere: Apps to Leave Alone")
+        } footer: {
+            Footnote("Holding the keys and dragging inside these apps’ windows is left to the app, for apps that use those keys and clicks themselves. Snapping and stacks still work for them.")
+        }
+        .onChange(of: entries) { _, value in PointerExclusions.save(value) }
+    }
+}
+
+/// One app in a leave-alone list: icon, name, optional controls and a remove button.
+private struct AppRow<Controls: View>: View {
+    let bundleID: String
+    let name: String
+    let remove: () -> Void
+    @ViewBuilder let controls: () -> Controls
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(nsImage: Self.icon(for: bundleID))
+                .resizable()
+                .frame(width: 20, height: 20)
+            Text(name).lineLimit(1)
+            Spacer()
+            controls()
+            Button(action: remove) {
+                Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Stop leaving \(name) alone")
+            .accessibilityLabel("Remove \(name)")
+        }
+    }
+
+    static func icon(for bundleID: String) -> NSImage {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            return NSWorkspace.shared.icon(forFile: url.path)
+        }
+        return NSWorkspace.shared.icon(for: .application)
+    }
+}
+
+/// "Add App": a running app that isn't listed yet, or any app chosen from the Applications folder.
+private struct AddAppMenu: View {
+    let listed: Set<String>
+    let add: (_ bundleID: String, _ name: String) -> Void
+
+    var body: some View {
+        HStack {
+            Spacer()
+            Menu("Add App") {
+                let running = NSWorkspace.shared.runningApplications
+                    .filter { $0.activationPolicy == .regular && $0.bundleIdentifier != Bundle.main.bundleIdentifier }
+                    .filter { app in app.bundleIdentifier.map { !listed.contains($0) } ?? false }
+                    .sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
+                Section("Running Apps") {
+                    ForEach(running, id: \.processIdentifier) { app in
+                        Button(app.localizedName ?? app.bundleIdentifier ?? "App") {
+                            insert(app.bundleIdentifier, app.localizedName)
+                        }
+                    }
+                }
+                Divider()
+                Button("Choose…", action: choose)
+            }
+            .fixedSize()
+        }
+    }
+
+    private func insert(_ bundleID: String?, _ name: String?) {
+        guard let bundleID, !listed.contains(bundleID) else { return }
+        add(bundleID, name ?? bundleID)
     }
 
     private func choose() {
@@ -565,18 +677,12 @@ private struct AppExclusionsSection: View {
         panel.allowsMultipleSelection = true
         panel.prompt = "Leave Alone"
         guard panel.runModal() == .OK else { return }
+        var added = listed
         for url in panel.urls {
-            let bundle = Bundle(url: url)
-            let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
-            add(bundle?.bundleIdentifier, name)
+            guard let bundleID = Bundle(url: url)?.bundleIdentifier, !added.contains(bundleID) else { continue }
+            added.insert(bundleID)
+            add(bundleID, FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: ""))
         }
-    }
-
-    private func icon(for bundleID: String) -> NSImage {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            return NSWorkspace.shared.icon(forFile: url.path)
-        }
-        return NSWorkspace.shared.icon(for: .application)
     }
 }
 

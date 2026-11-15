@@ -44,6 +44,16 @@ final class StackBar {
         updateBadgeMonitoring()
     }
 
+    /// The selected window of each stack, as soon as it changes (no window titles read). Moves the
+    /// highlight at once; the full refresh that follows brings titles up to date.
+    func applySelections(_ selections: [ZoneID: WindowID]) {
+        for (zone, id) in selections {
+            guard let snapshot = visible[zone], snapshot.selected != id, snapshot.memberIDs.contains(id) else { continue }
+            visible[zone] = snapshot.selecting(id)
+            pills[zone]?.select(id)
+        }
+    }
+
     func hideIfUnrelated(to pid: pid_t?) {
         if !isShowingStack(for: pid) { hide() }
     }
@@ -177,13 +187,18 @@ private final class StackPill: NSObject {
     private var dockProgress: CGFloat = 0
     private var dockTarget: CGFloat { placement.dock.map { $0 == .left ? -1 : 1 } ?? 0 }
     private var bounds = CGRect.zero
+    /// Where the pill is drawn (AppKit coordinates). The panel is larger (`envelope`) and stays put
+    /// while the pill grows and shrinks inside it.
+    private var pillFrame = CGRect.zero
     private var fadeStarted: TimeInterval?
+    /// Room around the pill for its shadow.
+    private static let shadowMargin: CGFloat = 14
 
     var isVisible: Bool { panel?.isVisible == true }
     #if DEBUG
     var debugPanel: String? {
         guard let panel, panel.isVisible else { return nil }
-        let f = panel.frame
+        let f = model.tabBar ? panel.frame : pillFrame
         return String(format: "%@ frame=(%.0f,%.0f,%.0f,%.0f) tabs=%d", model.tabBar ? "tabBar" : "pill",
                       f.minX, f.minY, f.width, f.height, model.snapshot?.choices.count ?? 0)
     }
@@ -219,20 +234,8 @@ private final class StackPill: NSObject {
         }
         if let dock = placement.dock, !snapshot.dockEdges.contains(dock) { setDock(nil) }
         let previous = model.snapshot?.selected
-        model.snapshot = snapshot
-        if let index = snapshot.choices.firstIndex(where: { $0.id == snapshot.selected }) {
-            let target = CGFloat(index)
-            if previous != snapshot.selected, let current = model.selectionPosition,
-               current != target, !MotionPreference.reduce {
-                selectionSlide = (current, target, CACurrentMediaTime())
-            } else if selectionSlide?.to != target {
-                selectionSlide = nil
-                model.selectionPosition = target
-            }
-        } else {
-            selectionSlide = nil
-            model.selectionPosition = nil
-        }
+        if model.snapshot != snapshot { model.snapshot = snapshot }
+        applySelection(from: previous)
         if model.tabBar {
             // The panel reaches one corner radius below the strip, to fill the gaps beside the rounded
             // top corners of the window under it (see `TabStripShape`).
@@ -267,6 +270,34 @@ private final class StackPill: NSObject {
         updateProximity(at: NSEvent.mouseLocation)
     }
 
+    /// Moves the highlight to `id` straight away, before the app has confirmed the switch.
+    func select(_ id: WindowID) {
+        guard let snapshot = model.snapshot, snapshot.selected != id,
+              snapshot.choices.contains(where: { $0.id == id }) else { return }
+        let previous = snapshot.selected
+        model.snapshot = snapshot.selecting(id)
+        applySelection(from: previous)
+        startMotion()
+    }
+
+    /// Slides the highlight from where it is now to the selected tab.
+    private func applySelection(from previous: WindowID?) {
+        guard let snapshot = model.snapshot,
+              let index = snapshot.choices.firstIndex(where: { $0.id == snapshot.selected }) else {
+            selectionSlide = nil
+            model.selectionPosition = nil
+            return
+        }
+        let target = CGFloat(index)
+        if previous != snapshot.selected, let current = model.selectionPosition,
+           current != target, !MotionPreference.reduce {
+            selectionSlide = (current, target, CACurrentMediaTime())
+        } else if selectionSlide?.to != target {
+            selectionSlide = nil
+            model.selectionPosition = target
+        }
+    }
+
     func setBadges(_ badges: Set<pid_t>) {
         if model.badges != badges { model.badges = badges }
     }
@@ -299,15 +330,14 @@ private final class StackPill: NSObject {
         let defaults = UserDefaults.standard
         model.scale = CGFloat(StackAppearance.limit(defaults.object(forKey: StackAppearance.sizeKey) as? Double ?? 1,
                                                    to: StackAppearance.sizeRange))
+        let opacity = StackAppearance.limit(defaults.object(forKey: StackAppearance.opacityKey) as? Double
+                                            ?? StackAppearance.defaultOpacity, to: StackAppearance.opacityRange)
+        // The tab bar sits over the top of the zone like a title bar, so it is 20 points more opaque
+        // than the opacity setting (which is the pill's).
         model.opacity = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1
-            : StackAppearance.limit(defaults.object(forKey: StackAppearance.opacityKey) as? Double
-                                    ?? StackAppearance.defaultOpacity, to: StackAppearance.opacityRange)
+            : model.tabBar ? min(1, opacity + StackAppearance.tabBarExtraOpacity) : opacity
         panel?.appearance = AppAppearance.current.native
         hoverTimeScale = StackAppearance.hoverTimeScale
-        if let panel, panel.hasShadow != castsShadow {
-            panel.hasShadow = castsShadow
-            panel.invalidateShadow()
-        }
         model.reduceMotion = MotionPreference.reduce
         if model.reduceMotion {
             finishSelectionSlide()
@@ -321,10 +351,6 @@ private final class StackPill: NSObject {
         layoutPanel()
     }
 
-    /// macOS draws a window's shadow, and the dark rim that comes with it, at full strength however
-    /// transparent the content is. A see-through pill therefore drops the shadow, so that its outline
-    /// is only the drawn border, which fades with the opacity setting.
-    private var castsShadow: Bool { model.opacity >= 0.8 && !model.tabBar }
 
     // MARK: Stack picker
 
@@ -436,12 +462,15 @@ private final class StackPill: NSObject {
         window.isFloatingPanel = true
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.hasShadow = castsShadow
+        // The pill draws its own shadow (`StackBarContent`): the panel is larger than the pill, so a
+        // window shadow would outline the whole panel.
+        window.hasShadow = false
         window.hidesOnDeactivate = false
         window.collectionBehavior = [.moveToActiveSpace, .transient, .ignoresCycle]
         window.isReleasedWhenClosed = false
         let host = StackBarHost(rootView: StackBarContent(model: model, onSelect: { [weak self] id in
             guard let self, self.drag?.moving != true, !self.suppressClick else { return }
+            self.select(id)
             self.onSelect?(id)
         }, onDismiss: { [weak self] in
             self?.dismiss()
@@ -557,7 +586,15 @@ private final class StackPill: NSObject {
         layoutPanel()
     }
 
+    /// The panel is larger than the pill. Clicks outside the pill go to the window below.
+    private func updateMousePassThrough(at pointer: CGPoint = NSEvent.mouseLocation) {
+        guard let panel else { return }
+        let ignores = !tabBar && drag == nil && !picking && !pillFrame.contains(pointer)
+        if panel.ignoresMouseEvents != ignores { panel.ignoresMouseEvents = ignores }
+    }
+
     private func updateProximity(at pointer: CGPoint) {
+        updateMousePassThrough(at: pointer)
         guard let panel, panel.isVisible, drag == nil, !tabBar else { return }
         let expanded = expansionTarget == 1
         // Hold the expanded state through the entire motion, including while
@@ -616,8 +653,9 @@ private final class StackPill: NSObject {
             if t == 1 { self.expansionStart = nil }
         }
         if let slide = selectionSlide {
-            let t = min(max((time - slide.start) / 0.24, 0), 1)
-            model.selectionPosition = slide.from + (slide.to - slide.from) * (1 - pow(1 - t, 3))
+            // Quick to leave and soft to land: most of the way in the first 60 ms.
+            let t = min(max((time - slide.start) / 0.2, 0), 1)
+            model.selectionPosition = slide.from + (slide.to - slide.from) * (1 - pow(1 - t, 4))
             if t == 1 { finishSelectionSlide() }
         }
         dockProgress = StackPillPlacement.approach(dockProgress, target: dockTarget, response: 18, elapsed: elapsed)
@@ -678,7 +716,11 @@ private final class StackPill: NSObject {
             let aligned = CGRect(x: (bounds.minX * scale).rounded() / scale, y: (bounds.minY * scale).rounded() / scale,
                                  width: (bounds.width * scale).rounded() / scale, height: (bounds.height * scale).rounded() / scale)
             model.size = aligned.size
+            model.canvas = aligned.size
+            model.origin = .zero
+            pillFrame = aligned
             if aligned != panel.frame { panel.setFrame(aligned, display: false) }
+            updateMousePassThrough()
             return
         }
         guard bounds.height >= 44 else { return }
@@ -696,8 +738,29 @@ private final class StackPill: NSObject {
         let left = ((ideal.midX - width / 2) * scale).rounded() / scale
         let bottom = ((ideal.midY - height / 2) * scale).rounded() / scale
         let aligned = CGRect(x: left, y: bottom, width: width, height: height)
+        // The panel covers every frame the pill can take from here (collapsed and expanded, and docked
+        // while docking), plus room for the shadow. It moves only when the pill is dragged or docks,
+        // so hovering redraws the pill inside a still window. Resizing the window on every frame of
+        // the hover animation let the window and its content update out of step, which flickered.
+        var docks: [CGFloat] = [0]
+        if dockTarget != 0 { docks.append(dockTarget) }
+        if dockProgress != 0 { docks.append(dockProgress < 0 ? -1 : 1) }
+        var reach = CGRect.null
+        for docking in docks {
+            for expansion: CGFloat in [0, 1] { reach = reach.union(frame(expansion: expansion, docking: docking)) }
+        }
+        reach = reach.union(aligned).insetBy(dx: -Self.shadowMargin, dy: -Self.shadowMargin)
+        let envelope = CGRect(x: (reach.minX * scale).rounded(.down) / scale, y: (reach.minY * scale).rounded(.down) / scale,
+                              width: 0, height: 0)
+        let top = (reach.maxY * scale).rounded(.up) / scale
+        let right = (reach.maxX * scale).rounded(.up) / scale
+        let canvas = CGRect(x: envelope.minX, y: envelope.minY, width: right - envelope.minX, height: top - envelope.minY)
+        pillFrame = aligned
         model.size = aligned.size
-        if aligned != panel.frame { panel.setFrame(aligned, display: false) }
+        model.canvas = canvas.size
+        model.origin = CGPoint(x: aligned.minX - canvas.minX, y: canvas.maxY - aligned.maxY)
+        if canvas != panel.frame { panel.setFrame(canvas, display: false) }
+        updateMousePassThrough()
     }
 }
 
@@ -733,6 +796,9 @@ private final class StackBarModel {
     var filter = ""
     var badges: Set<pid_t> = []
     var size = CGSize.zero
+    /// The panel's size and where the pill sits in it (top-left). The tab bar fills its panel.
+    var canvas = CGSize.zero
+    var origin = CGPoint.zero
     var horizontal = CGSize.zero
     var vertical = CGSize.zero
     var icons: [pid_t: NSImage] = [:]
@@ -743,6 +809,8 @@ private final class StackBarModel {
     var tab: CGFloat { (30 + 100 * expansion) * scale }
     var close: CGFloat { 24 * scale * expansion }
     var titleOpacity: Double { Double(min(max((expansion - 0.25) / 0.55, 0), 1)) }
+    /// The pill's own shadow. A see-through pill gets a fainter one, so it never outlines a ghost.
+    var shadowOpacity: Double { 0.22 * min(1, max(0, (backgroundOpacity - 0.45) / 0.45)) }
 }
 
 private struct StackBarContent: View {
@@ -751,12 +819,15 @@ private struct StackBarContent: View {
     let onDismiss: () -> Void
     let onToggleStyle: () -> Void
     @State private var hovered: WindowID?
+    private static let shadowReach: CGFloat = 14
 
     var body: some View {
         if model.tabBar {
             TabBarContent(model: model, onSelect: onSelect, onToggleStyle: onToggleStyle)
         } else {
             pill
+                .offset(x: model.origin.x, y: model.origin.y)
+                .frame(width: model.canvas.width, height: model.canvas.height, alignment: .topLeading)
         }
     }
 
@@ -789,6 +860,17 @@ private struct StackBarContent: View {
                 .allowsHitTesting(false)
         }
         .clipShape(shape)
+        .background {
+            // Only the shadow: the shape itself is cut out, so the translucent pill shows what is behind it.
+            shape.fill(Color.black)
+                .shadow(color: .black.opacity(model.shadowOpacity), radius: 7, y: 2)
+                .mask {
+                    Rectangle().padding(-Self.shadowReach)
+                        .overlay { shape.blendMode(.destinationOut) }
+                        .compositingGroup()
+                }
+                .allowsHitTesting(false)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Window Stack")
     }
@@ -1010,6 +1092,7 @@ private struct TabBarContent: View {
                         tab(choice, index: index, width: tabWidth, barHeight: barHeight)
                     }
                 }
+                .background(alignment: .leading) { selectionHighlight(tabWidth: tabWidth, barHeight: barHeight) }
                 .padding(.leading, side)
                 Spacer(minLength: 0)
                 Button(action: onToggleStyle) {
@@ -1042,17 +1125,40 @@ private struct TabBarContent: View {
             .clipShape(TabStripShape(barHeight: barHeight, radius: radius))
             .allowsHitTesting(false)
         }
-        .animation(model.reduceMotion ? nil : .easeOut(duration: 0.18), value: model.snapshot?.selected)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Window Stack Tabs")
+    }
+
+    /// The selected tab's fill and accent mark: one shape that slides with `selectionPosition`, so
+    /// switching windows moves it across instead of turning one tab off and another on.
+    @ViewBuilder
+    private func selectionHighlight(tabWidth: CGFloat, barHeight: CGFloat) -> some View {
+        if let position = model.selectionPosition, tabWidth > 4 {
+            RoundedRectangle(cornerRadius: 7)
+                .fill(Color.primary.opacity(0.13))
+                .overlay(alignment: .bottom) {
+                    Capsule().fill(Color.accentColor).frame(width: 16, height: 2).padding(.bottom, 2)
+                }
+                .frame(width: tabWidth - 4, height: max(0, barHeight - 6))
+                .offset(x: 2 + position * tabWidth)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// 1 on the selected tab, 0 elsewhere, and in between while the highlight slides.
+    private func emphasis(_ index: Int, selected: Bool) -> CGFloat {
+        model.selectionPosition.map { max(0, 1 - abs($0 - CGFloat(index))) } ?? (selected ? 1 : 0)
     }
 
     private func tab(_ choice: StackChoice, index: Int, width: CGFloat, barHeight: CGFloat) -> some View {
         let selected = choice.id == model.snapshot?.selected
         let height = max(0, barHeight - 6)
         let shape = RoundedRectangle(cornerRadius: 7)
-        let next = (model.snapshot?.choices.indices.contains(index + 1) == true)
-            ? model.snapshot?.choices[index + 1].id : nil
+        let hasNext = model.snapshot?.choices.indices.contains(index + 1) == true
+        let weight = emphasis(index, selected: selected)
+        // A divider between neighbours fades out where the highlight is.
+        let dividerOpacity = hasNext ? 1 - max(weight, emphasis(index + 1, selected: false)) : 0
         return Button {
             onSelect(choice.id)
         } label: {
@@ -1075,20 +1181,15 @@ private struct TabBarContent: View {
                     }
                 }
                 Text(choice.title)
-                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? .primary : .secondary)
+                    .font(Font(NSFont.systemFont(ofSize: 12, weight: NSFont.Weight(0.3 * weight)) as CTFont))
+                    .foregroundStyle(Color.primary.opacity(0.6 + 0.4 * weight))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             .padding(.horizontal, 10)
             .frame(width: max(0, width - 4), height: height)
             .background {
-                if selected {
-                    shape.fill(Color.primary.opacity(0.13))
-                        .overlay(alignment: .bottom) {
-                            Capsule().fill(Color.accentColor).frame(width: 16, height: 2).padding(.bottom, 2)
-                        }
-                } else if hovered == choice.id {
+                if hovered == choice.id, weight < 0.5 {
                     shape.fill(Color.primary.opacity(0.06))
                 }
             }
@@ -1109,9 +1210,10 @@ private struct TabBarContent: View {
             }
             .overlay(alignment: .trailing) {
                 // A thin divider between two neighbouring tabs that are both unselected.
-                if !selected, let next, next != model.snapshot?.selected {
+                if dividerOpacity > 0 {
                     Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1, height: height * 0.5)
                         .offset(x: 2)
+                        .opacity(dividerOpacity)
                 }
             }
             .opacity(matchesFilter(choice) ? 1 : 0.35)
@@ -1216,6 +1318,7 @@ enum StackBarPreview {
             size = kind == .docked ? model.vertical : model.horizontal
         }
         model.size = size
+        model.canvas = size
         return (AnyView(StackBarContent(model: model, onSelect: { _ in }, onDismiss: {}, onToggleStyle: {})), size)
     }
 }

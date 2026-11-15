@@ -67,6 +67,14 @@ struct StackSnapshot: Equatable, Sendable {
     let selected: WindowID?
 }
 
+extension StackSnapshot {
+    /// The same stack with another window selected.
+    func selecting(_ id: WindowID?) -> StackSnapshot {
+        StackSnapshot(zone: zone, frame: frame, title: title, dockEdges: dockEdges, choices: choices,
+                      memberIDs: memberIDs, snapRevision: snapRevision, selected: id)
+    }
+}
+
 enum WindowCommand: Sendable {
     case snapSlot(Int)
     case cycle(StackDirection)
@@ -172,6 +180,12 @@ final class WindowController: @unchecked Sendable {
     var maximizeReturns: [(window: Window, frame: CGRect)] = []
     /// Lets the app list stacks in its menu without asking the worker queue. Set once at launch.
     var stacksSummary: (@MainActor @Sendable ([StackSummary]) -> Void)?
+    /// Each stack's selected window, sent as soon as it changes so the tabs' highlight moves at once,
+    /// before the slower refresh that reads window titles. Set once at launch.
+    var selectionsChanged: (@MainActor @Sendable ([ZoneID: WindowID]) -> Void)?
+    /// A switch in progress (stack window being focused). Until it settles, the window order on screen
+    /// still shows the previous window in front, so it must not move the selection back.
+    var pendingFocus: (zone: ZoneID, until: TimeInterval)?
     /// Pill or Tab bar. In Tab bar style a zone with two or more windows keeps a strip along its top
     /// and its windows sit below it (`StackFrames`). Changed only through `setStackStyle`.
     var stackStyle = StackStylePreference.current
@@ -208,10 +222,49 @@ final class WindowController: @unchecked Sendable {
         let seams = resizeSeams()
         let summaries = stackSummaries()
         let publish = stacksSummary
+        let selections = currentSelections()
+        let publishSelections = selectionsChanged
         DispatchQueue.main.async {
+            publishSelections?(selections)
             self.seamsChanged(seams)
             self.stackChanged()
             publish?(summaries)
+        }
+    }
+
+    func currentSelections() -> [ZoneID: WindowID] {
+        var selections: [ZoneID: WindowID] = [:]
+        for zone in stacks.occupiedZones {
+            if let id = stacks.selectedWindow(in: zone) { selections[zone] = id }
+        }
+        return selections
+    }
+
+    /// Sends the selections alone, without a full refresh.
+    func publishSelections() {
+        let selections = currentSelections()
+        guard let publish = selectionsChanged else { return }
+        DispatchQueue.main.async { publish(selections) }
+    }
+
+    /// Makes `window` its stack's selection, when it is a stacked window in its zone. Used when focus
+    /// moves by any route: ⌘-Tab, the Dock, a click, or Multisway's own switching.
+    @discardableResult
+    func selectFocusedWindow(_ window: Window) -> Bool {
+        guard let id = id(for: window), let zone = stacks.zone(of: id), stacks.member(id)?.isResized == false,
+              stacks.selectedWindow(in: zone) != id else { return false }
+        stacks.select(id, in: zone)
+        return true
+    }
+
+    /// After an app is activated (⌘-Tab, the Dock, a click), selects its focused window in its stack.
+    func followFocus(pid: pid_t?) {
+        queue.async {
+            guard let pid, self.displaysAreReady, self.windows.values.contains(where: { $0.pid == pid }),
+                  self.permissionAvailable(), let focused = self.focusedWindow(pid: pid),
+                  self.selectFocusedWindow(focused) else { return }
+            self.pendingFocus = nil
+            self.publishSelections()
         }
     }
 
@@ -332,6 +385,8 @@ final class WindowController: @unchecked Sendable {
         let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []).compactMap(Self.serverWindow).filter { $0.layer == 0 && $0.pid != own }
         var exposed: Set<ZoneID> = []
+        var selectionMoved = false
+        defer { if selectionMoved { publishSelections() } }
         for zone in stacks.occupiedZones {
             let members = stacks.members(in: zone).filter { !$0.isResized && !pendingRecovery.contains($0.id) }
             guard members.count >= 2, let display = displays.first(where: { $0.id == zone.display }),
@@ -340,15 +395,26 @@ final class WindowController: @unchecked Sendable {
             let points = [CGPoint(x: windowFrame.midX, y: windowFrame.midY),
                           CGPoint(x: windowFrame.midX, y: windowFrame.minY + 24)]
             var frontIndex = Int.max
+            var fronts: Set<WindowID> = []
             let onTop = points.allSatisfy { point in
                 guard let index = onScreen.firstIndex(where: { $0.frame.contains(point) }) else { return false }
                 let front = onScreen[index]
                 frontIndex = min(frontIndex, index)
-                return members.contains { member in
+                let matching = members.filter { member in
                     self.windows[member.id]?.pid == front.pid && member.frame.matchesWindowFrame(front.frame, tolerance: 4)
                 }
+                // Two windows of one app at the same frame can't be told apart here.
+                if matching.count == 1 { fronts.insert(matching[0].id) }
+                return !matching.isEmpty
             }
             guard onTop else { continue }
+            // The window in front is the one the tabs should mark, however it got there.
+            if fronts.count == 1, let front = fronts.first, stacks.selectedWindow(in: zone) != front,
+               pendingFocus.map({ $0.zone != zone || ProcessInfo.processInfo.systemUptime > $0.until }) ?? true,
+               dragTarget == nil, nativeDrag == nil {
+                stacks.select(front, in: zone)
+                selectionMoved = true
+            }
             if windowFrame.minY > frame.minY {
                 let strip = StackFrames.tabBarFrame(zone: frame)
                 let samples = [CGPoint(x: strip.minX + 12, y: strip.midY), CGPoint(x: strip.midX, y: strip.midY),

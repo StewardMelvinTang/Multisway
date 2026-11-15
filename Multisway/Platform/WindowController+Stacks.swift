@@ -122,6 +122,7 @@ extension WindowController {
            let actual = attribute(app, kAXFocusedWindowAttribute, as: AXUIElement.self),
            CFEqual(actual, window.element) {
             stacks.select(id, in: zone)
+            pendingFocus = nil
             if let started {
                 let milliseconds = Double(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
                 log.info("Cycle command to confirmed focus: \(milliseconds, privacy: .public) ms")
@@ -132,9 +133,21 @@ extension WindowController {
         }
         guard attempt < 3 else {
             report("The app didn’t focus the selected window.")
+            // Put the mark back on whichever window is focused.
+            pendingFocus = nil
+            if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+               let focused = focusedWindow(pid: pid), selectFocusedWindow(focused) {
+                publishSelections()
+            }
             return
         }
 
+        if attempt == 0, stacks.selectedWindow(in: zone) != id {
+            // Mark the new tab now; the app takes a moment to bring the window forward.
+            stacks.select(id, in: zone)
+            pendingFocus = (zone, ProcessInfo.processInfo.systemUptime + 0.6)
+            publishSelections()
+        }
         if frontPID != window.pid, attempt == 0 {
             // Set the intended main window before activation to avoid briefly raising a sibling.
             _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
@@ -260,7 +273,7 @@ extension WindowController {
                       member.frame.matchesWindowFrame(zoneFrame) || member.frame.matchesWindowFrame(belowStrip),
                       case .frame(let observed) = frame(of: window), observed.matchesWindowFrame(member.frame)
                 else { continue }
-                let goal = fittedFrame(for: member.id, zone: target, on: display)
+                let goal = fittedFrame(for: member.id, zone: target, within: zoneFrame, on: display)
                 if let placed = place(window, from: observed, at: goal, rollback: false) {
                     stacks.updateFrame(of: member.id, in: zone, to: placed)
                 } else if let current = readFrame(of: window) {
