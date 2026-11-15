@@ -103,6 +103,32 @@ enum AlwaysShowPillsPreference {
     static var enabled: Bool { UserDefaults.standard.bool(forKey: key) }
 }
 
+/// Pill (a floating pill near the top of the zone) or Tab bar (a strip of tabs along the top of the
+/// zone, with the stack's windows below it). Default Pill. Settings and the pill's own button flip it.
+enum StackStylePreference {
+    static let key = "stackStyle"
+
+    static var current: StackStyle {
+        get { UserDefaults.standard.string(forKey: key).flatMap(StackStyle.init(rawValue:)) ?? .pill }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
+    }
+}
+
+extension StackStyle {
+    var label: String { self == .pill ? "Pill" : "Tab bar" }
+    /// The symbol of the button that switches *to* this style.
+    var switchSymbol: String { self == .pill ? "capsule" : "menubar.rectangle" }
+    var switchHelp: String { self == .pill ? "Show window stacks as pills" : "Show window stacks as a tab bar" }
+}
+
+/// Resizes a window by holding the move-from-anywhere keys and dragging inside it with the right
+/// mouse button. Off by default; uses the same keys as `PointerMoveChord`.
+enum PointerResizePreference {
+    static let key = "pointerResizeEnabled"
+
+    static var enabled: Bool { UserDefaults.standard.bool(forKey: key) }
+}
+
 enum OnboardingPreference {
     static let key = "hasCompletedOnboarding"
 
@@ -169,11 +195,15 @@ enum AppExclusions {
         case snapping
         /// Can be snapped by hand, but never added to a stack automatically.
         case autoJoin
+        /// Not moved or resized by dragging inside its windows with the hold-to-move keys (for apps
+        /// that use those keys and clicks themselves). Snapping and stacks still work.
+        case pointerGestures
 
         var label: String {
             switch self {
             case .snapping: "Never snap or stack"
             case .autoJoin: "Don’t add to stacks automatically"
+            case .pointerGestures: "Don’t move or resize from anywhere"
             }
         }
     }
@@ -197,7 +227,8 @@ enum AppExclusions {
         if let data = try? JSONEncoder().encode(entries) { UserDefaults.standard.set(data, forKey: key) }
     }
 
-    /// True when the app is excluded from `rule`. An app that is never snapped is never auto-joined either.
+    /// True when the app is excluded from `rule`. An app that is never snapped is left alone entirely:
+    /// it is never auto-joined, nor moved or resized from anywhere.
     static func excludes(_ bundleID: String?, _ rule: Rule) -> Bool {
         guard let bundleID, let entry = load().first(where: { $0.bundleID == bundleID }) else { return false }
         return entry.rule == rule || entry.rule == .snapping

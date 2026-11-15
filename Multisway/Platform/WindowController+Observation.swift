@@ -79,13 +79,15 @@ extension WindowController {
             guard displaysAreReady else { return nil }
             let wasResized = stacks.member(id)?.isResized == true
             if dragTarget?.window.matches(window) == true || edgeResize?.id == id
+                || pointerResize?.window.matches(window) == true
                 || nativeDrag.map({ nativeDragMatches($0, id: id) }) == true { return wasResized ? nil : observed }
             if pendingRecovery.contains(id) {
                 guard ProcessInfo.processInfo.systemUptime >= sessionSettlingUntil,
                       let member = stacks.member(id), let layout = settledLayouts,
                       let zone = stacks.zone(of: id),
                       let display = settledDisplays.first(where: { $0.id == zone.display }) else { return nil }
-                let target = layout.layout(for: zone.display).region(zone, in: display.usableBounds)?.frame
+                let target = layout.layout(for: zone.display).region(zone, in: display.usableBounds)
+                    .map { stackFrame(zone, zoneFrame: $0.frame) }
                 if let target, observed.matchesWindowFrame(target) {
                     pendingRecovery.remove(id)
                     stacks.updateFrame(of: id, in: zone, to: observed)

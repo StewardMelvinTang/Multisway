@@ -149,3 +149,128 @@ extension WindowController {
         }
     }
 }
+
+// Stack style: where a stacked window sits in its zone, and re-placing windows when that changes.
+//
+// In Tab bar style a zone holding two or more windows keeps a strip along its top, and its windows
+// sit directly below it (`StackFrames.windowFrame`). When the zone goes from one window to two, the
+// windows already there move down to make room; when it goes back to one, the strip goes and the
+// window returns to the full zone. Switching style re-places every stacked window once.
+//
+// Re-placing is one bounded pass (`refitStacks`): each window is placed at most once, only when it is
+// still exactly where Multisway put it (the full zone or the space below the strip), and a window
+// that refuses the size keeps the size it has. Nothing here retries or polls.
+extension WindowController {
+    /// The frame a member of `zone` takes, for the current style and the zone's member count.
+    func stackFrame(_ zone: ZoneID, zoneFrame: CGRect, members: Int? = nil) -> CGRect {
+        StackFrames.windowFrame(zone: zoneFrame, style: stackStyle,
+                                members: members ?? stacks.members(in: zone).count)
+    }
+
+    /// Top inset of the windows in a single-zone stack with this key on `display`, for shared-edge resizing.
+    func stackInset(display: String, key: String, zoneFrame: CGRect) -> CGFloat {
+        StackFrames.topInset(zone: zoneFrame, style: stackStyle,
+                             members: stacks.members(in: ZoneID(display: display, key: key)).count)
+    }
+
+    func setStackStyle(_ style: StackStyle) {
+        queue.async {
+            guard style != self.stackStyle else { return }
+            self.stackStyle = style
+            self.log.info("Stack style is now \(style.rawValue, privacy: .public)")
+            self.scheduleRefit(Set(self.stacks.occupiedZones))
+            self.notifyStackChanged()
+        }
+    }
+
+    /// Called from `notifyStackChanged`: a zone whose member count changed may need its windows moved
+    /// (in Tab bar style, 1 → 2 windows makes room for the strip and 2 → 1 gives the room back).
+    func scheduleRefitForCountChanges() {
+        var counts: [ZoneID: Int] = [:]
+        for zone in stacks.occupiedZones { counts[zone] = stacks.members(in: zone).count }
+        let changed = counts.filter { stackCounts[$0.key] != $0.value }.map(\.key)
+        stackCounts = counts
+        guard stackStyle == .tabBar, !changed.isEmpty else { return }
+        scheduleRefit(Set(changed))
+    }
+
+    func scheduleRefit(_ zones: Set<ZoneID>, delay: Int = 40, waits: Int = 0) {
+        refitZones.formUnion(zones)
+        guard !refitScheduled, !refitZones.isEmpty else { return }
+        refitScheduled = true
+        let revision = displayState.withLock { $0.revision }
+        queue.asyncAfter(deadline: .now() + .milliseconds(delay)) {
+            self.refitScheduled = false
+            guard self.displayState.withLock({ $0.revision == revision }) else {
+                // Display recovery re-places every window for the new geometry anyway.
+                self.refitZones.removeAll()
+                return
+            }
+            // Leave windows alone while the user is dragging or resizing one; try again shortly after.
+            if self.dragTarget != nil || self.nativeDrag != nil || self.edgeResize != nil || self.pointerResize != nil {
+                if waits < 40 { self.scheduleRefit([], delay: 150, waits: waits + 1) } else { self.refitZones.removeAll() }
+                return
+            }
+            self.commandDisplayRevision = revision
+            self.refitStacks()
+        }
+    }
+
+    #if DEBUG
+    /// For the Debug command runner: every stacked window's stored and actual frame.
+    func debugFrames(completion: @escaping @MainActor @Sendable ([String]) -> Void) {
+        queue.async {
+            func text(_ rect: CGRect?) -> String {
+                rect.map { String(format: "(%.0f,%.0f,%.0f,%.0f)", $0.minX, $0.minY, $0.width, $0.height) } ?? "nil"
+            }
+            var lines: [String] = []
+            for zone in self.stacks.occupiedZones {
+                let members = self.stacks.members(in: zone)
+                let selected = self.stacks.selectedWindow(in: zone)
+                for member in members {
+                    let window = self.windows[member.id]
+                    let actual = window.flatMap { self.readFrame(of: $0) }
+                    lines.append("FRAME zone=\(zone.keys.joined(separator: "+")) n=\(members.count) pid=\(window?.pid ?? 0)"
+                                 + " style=\(self.stackStyle.rawValue) stored=\(text(member.frame)) actual=\(text(actual))"
+                                 + (selected == member.id ? " selected" : ""))
+                }
+            }
+            if lines.isEmpty { lines = ["FRAME none"] }
+            let result = lines
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+    #endif
+
+    func refitStacks() {
+        let zones = refitZones
+        refitZones.removeAll()
+        guard displaysAreReady, displaysAreCurrent, permissionAvailable(), let layout = settledLayouts else { return }
+        var changed = false
+        for zone in zones {
+            guard let display = settledDisplays.first(where: { $0.id == zone.display }),
+                  let zoneFrame = layout.layout(for: display.id).region(zone, in: display.usableBounds)?.frame else { continue }
+            let target = stackFrame(zone, zoneFrame: zoneFrame)
+            let belowStrip = StackFrames.windowFrame(zone: zoneFrame, style: .tabBar, members: 2)
+            for member in stacks.members(in: zone) {
+                guard displaysAreCurrent else { return }
+                guard !member.isResized, !pendingRecovery.contains(member.id), let window = windows[member.id],
+                      !member.frame.matchesWindowFrame(target),
+                      // Only windows still where Multisway put them. One that keeps its own size stays.
+                      member.frame.matchesWindowFrame(zoneFrame) || member.frame.matchesWindowFrame(belowStrip),
+                      case .frame(let observed) = frame(of: window), observed.matchesWindowFrame(member.frame)
+                else { continue }
+                let goal = fittedFrame(for: member.id, zone: target, on: display)
+                if let placed = place(window, from: observed, at: goal, rollback: false) {
+                    stacks.updateFrame(of: member.id, in: zone, to: placed)
+                } else if let current = readFrame(of: window) {
+                    // The app would not take that height. Keep what it allows, and do not ask again.
+                    learnLimit(member.id, requested: goal.size, actual: current.size)
+                    stacks.updateFrame(of: member.id, in: zone, to: current)
+                }
+                changed = true
+            }
+        }
+        if changed { notifyStackChanged() }
+    }
+}

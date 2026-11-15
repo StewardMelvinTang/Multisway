@@ -73,7 +73,8 @@ extension WindowController {
         let layout = previous.layout(for: display)
         var constrained: [(zone: ZoneID, limit: SizeLimit)] = []
         for zone in stacks.occupiedZones where zone.display == display {
-            guard let frame = layout.region(zone, in: screen.usableBounds)?.frame else { continue }
+            guard let zoneFrame = layout.region(zone, in: screen.usableBounds)?.frame else { continue }
+            let frame = stackFrame(zone, zoneFrame: zoneFrame)
             for member in stacks.members(in: zone) {
                 guard !member.isResized, !pendingRecovery.contains(member.id), member.frame.matchesWindowFrame(frame),
                       let limit = limit(for: member.id) else { continue }
@@ -86,7 +87,8 @@ extension WindowController {
             else { return true }
             let candidate = proposed.layout(for: display)
             return constrained.allSatisfy { item in
-                guard let size = candidate.region(item.zone, in: screen.usableBounds)?.frame.size else { return true }
+                guard let zoneFrame = candidate.region(item.zone, in: screen.usableBounds)?.frame else { return true }
+                let size = stackFrame(item.zone, zoneFrame: zoneFrame).size
                 return size.width >= item.limit.minimum.width - 1 && size.height >= item.limit.minimum.height - 1
                     && size.width <= item.limit.maximum.width + 1 && size.height <= item.limit.maximum.height + 1
             }

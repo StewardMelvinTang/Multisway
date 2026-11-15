@@ -28,7 +28,11 @@ extension WindowController {
             else { return }
             if let display = self.settledDisplays.first(where: { $0.usableBounds.contains(point) }),
                let layout = self.settledLayouts?.layout(for: display.id),
-               let edge = layout.sharedEdge(at: point, of: frame, in: display.usableBounds),
+               let edge = layout.sharedEdge(at: point, of: frame, in: display.usableBounds, topInset: { key in
+                   layout.frame(for: key, in: display.usableBounds).map {
+                       self.stackInset(display: display.id, key: key, zoneFrame: $0)
+                   } ?? 0
+               }),
                self.displaysAreReady, self.displayState.withLock({ $0.revision == revision }),
                self.permissionAvailable() {
                 if let id = self.edgeWindow(pid: pid, frame: frame),
@@ -121,6 +125,7 @@ extension WindowController {
             guard DispatchTime.now() < deadline, self.displaysAreReady,
                   self.displayState.withLock({ $0.revision == revision }), self.permissionAvailable(),
                   let (number, pid, frame) = self.windowServerHit(at: point, hint: windowNumber), frame.contains(point),
+                  !AppExclusions.excludes(pid: pid, .pointerGestures),
                   let (window, original) = self.windowForDrag(server: (pid, frame), deadline: deadline),
                   DispatchTime.now() < deadline else { return }
             var movable = DarwinBoolean(false)

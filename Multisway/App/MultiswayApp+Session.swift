@@ -6,7 +6,7 @@ extension MultiswayApp {
     @objc func activated(_ notification: Notification) {
         let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         rememberExternalApp(app)
-        if settingsWindow?.isKeyWindow != true, !AlwaysShowPillsPreference.enabled {
+        if settingsWindow?.isKeyWindow != true, !showsBackgroundStacks {
             stackBar.hideIfUnrelated(to: app?.processIdentifier)
         }
         if !dividers.isDragging { dividers.invalidateHover() }
@@ -42,6 +42,7 @@ extension MultiswayApp {
         stackBar.hide()
         drag.cancel()
         pointerMove.cancel()
+        pointerResize.cancel()
         preview.clear()
         refreshStackBar()
     }
@@ -102,6 +103,7 @@ extension MultiswayApp {
         layoutEditor?.close()
         let revision = windows.beginDisplayTransition()
         pointerMove.refresh(active: false)
+        pointerResize.refresh(active: false)
         dividers.hide()
         dividers.updateSeams([])
         displayRecoveryRequest = revision
@@ -144,7 +146,9 @@ extension MultiswayApp {
     }
 
     func refreshPointerMove() {
-        pointerMove.refresh(active: layoutEditor == nil && sessionActive && screensAwake)
+        let active = layoutEditor == nil && sessionActive && screensAwake
+        pointerMove.refresh(active: active)
+        pointerResize.refresh(active: active)
     }
 
     @objc func accessibilityDisplayOptionsChanged() {

@@ -141,6 +141,8 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
     struct SharedEdge {
         let divider: Divider
         let leading: Bool
+        /// How far the window's top edge sits below its zone's top edge (the tab bar strip).
+        var inset: CGFloat = 0
 
         func fraction(afterResizeFrom original: CGRect, to observed: CGRect) -> Double? {
             let columns = divider.axis == .columns
@@ -150,7 +152,9 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
                   abs((columns ? original.minY : original.minX) - (columns ? observed.minY : observed.minX)) <= 2,
                   abs((columns ? original.height : original.width) - (columns ? observed.height : observed.width)) <= 2
             else { return nil }
-            let coordinate = leading ? (columns ? observed.minX : observed.minY) : (columns ? observed.maxX : observed.maxY)
+            // Below a tab bar the window's top edge is `inset` below the divider.
+            let coordinate = leading ? (columns ? observed.minX : observed.minY - inset)
+                : (columns ? observed.maxX : observed.maxY)
             let origin = columns ? divider.bounds.minX : divider.bounds.minY
             let length = columns ? divider.bounds.width : divider.bounds.height
             // Split geometry rounds down to screen points.
@@ -308,26 +312,37 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
         }
     }
 
-    func sharedEdge(at point: CGPoint, of frame: CGRect, in bounds: CGRect) -> SharedEdge? {
+    /// - Parameter topInset: how far a window sits below the top of the zone with this key (the tab
+    ///   bar strip); the window's frame is matched, and its top edge grabbed, that far down.
+    func sharedEdge(at point: CGPoint, of frame: CGRect, in bounds: CGRect,
+                    topInset: (String) -> CGFloat = { _ in 0 }) -> SharedEdge? {
         let reach: CGFloat = 8
         let geometry = geometry(in: bounds)
-        guard let zone = geometry.zones.first(where: { $0.frame.matchesWindowFrame(frame) }) else { return nil }
+        guard let zone = geometry.zones.first(where: { zone in
+            let inset = topInset(zone.id)
+            return CGRect(x: zone.frame.minX, y: zone.frame.minY + inset, width: zone.frame.width,
+                          height: zone.frame.height - inset).matchesWindowFrame(frame)
+        }) else { return nil }
+        let inset = topInset(zone.id)
         return geometry.dividers.compactMap { divider -> SharedEdge? in
             let columns = divider.axis == .columns
             let along = columns ? point.y : point.x
             let across = columns ? point.x : point.y
-            let low = columns ? zone.frame.minY : zone.frame.minX
+            let low = columns ? zone.frame.minY + inset : zone.frame.minX
             let high = columns ? zone.frame.maxY : zone.frame.maxX
             let leading = columns ? zone.frame.minX : zone.frame.minY
             let trailing = columns ? zone.frame.maxX : zone.frame.maxY
             let span = columns ? divider.bounds.minY...divider.bounds.maxY : divider.bounds.minX...divider.bounds.maxX
+            // The window's own edge: the top one is `inset` below a row divider above the zone.
+            let edge = !columns && divider.coordinate == leading ? divider.coordinate + inset : divider.coordinate
             guard along > low + reach, along < high - reach, span.contains(along),
-                  abs(across - divider.coordinate) <= reach,
+                  abs(across - edge) <= reach,
                   divider.coordinate == leading || divider.coordinate == trailing else { return nil }
-            return SharedEdge(divider: divider, leading: divider.coordinate == leading)
+            let isLeading = divider.coordinate == leading
+            return SharedEdge(divider: divider, leading: isLeading, inset: isLeading && !columns ? inset : 0)
         }.min { first, second in
             func distance(_ edge: SharedEdge) -> CGFloat {
-                abs((edge.divider.axis == .columns ? point.x : point.y) - edge.divider.coordinate)
+                abs((edge.divider.axis == .columns ? point.x : point.y) - edge.divider.coordinate - edge.inset)
             }
             return distance(first) < distance(second)
         }

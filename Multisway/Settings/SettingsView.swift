@@ -75,6 +75,7 @@ struct SettingsActions {
     var chooseLayout: (String) -> Void = { _ in }
     var chooseDisplay: (String) -> Void = { _ in }
     var pillModeChanged: () -> Void = {}
+    var stackStyleChanged: () -> Void = {}
     var editLayouts: () -> Void = {}
     var showWelcome: () -> Void = {}
 }
@@ -390,20 +391,31 @@ private struct StacksPane: View {
     @AppStorage(StackAppearance.opacityKey) private var pillOpacity = StackAppearance.defaultOpacity
     @AppStorage(StackAppearance.hoverSpeedKey) private var hoverSpeed = 1.0
     @AppStorage(AlwaysShowPillsPreference.key) private var alwaysShow = false
+    @AppStorage(StackStylePreference.key) private var stackStyle = StackStyle.pill
 
     var body: some View {
         Form {
+            Section("Style") {
+                Picker("Stack style", selection: $stackStyle) {
+                    ForEach(StackStyle.allCases, id: \.self) { style in Text(style.label).tag(style) }
+                }
+                .pickerStyle(.segmented)
+                Footnote(stackStyle == .pill
+                    ? "A pill floats near the top of a zone that holds two or more windows. The windows fill the zone."
+                    : "A strip of tabs runs along the top of every zone that holds two or more windows, and the windows sit just below it, so it never covers a title bar. When only one window is left, the strip goes and the window fills the zone again. The strip shows for every stack that isn’t covered by another window.")
+            }
             Section("Stacks") {
                 Toggle("Add windows that already fill a zone to its stack", isOn: $autoJoinStacks)
                 Footnote("When an app opens or restores a window at exactly a zone’s position and size, Multisway adds it to that zone’s stack without moving it. This also rebuilds stacks after Multisway relaunches.")
             }
             Section("Tabs") {
                 Toggle("Show tabs when windows share a zone", isOn: $showAutomaticStackBar)
+                    .disabled(stackStyle == .tabBar)
                 Toggle("Also show tabs for stacks in the background", isOn: $alwaysShow)
-                    .disabled(!showAutomaticStackBar)
+                    .disabled(!showAutomaticStackBar || stackStyle == .tabBar)
                 Footnote("Normally tabs appear only over the stack you’re working in. With this on, every stack that is on top in its zone shows its tabs; a stack covered by another window hides them. Multisway then checks the window list about once a second.")
                 Toggle("Show unread badges on tabs", isOn: $showBadges)
-                    .disabled(!showAutomaticStackBar)
+                    .disabled(!showAutomaticStackBar && stackStyle != .tabBar)
                 Footnote("Badges mirror each app’s Dock badge. Multisway checks the Dock every few seconds while tabs are visible; turn this off for the least background activity.")
                 LabeledContent("Size") {
                     Slider(value: $pillSize, in: StackAppearance.sizeRange, step: 0.05) { Text("Size") }
@@ -435,6 +447,7 @@ private struct StacksPane: View {
         .onChange(of: pillOpacity) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: hoverSpeed) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: alwaysShow) { _, _ in actions.pillModeChanged() }
+        .onChange(of: stackStyle) { _, _ in actions.stackStyleChanged() }
     }
 }
 
@@ -445,6 +458,7 @@ private struct MovementPane: View {
     @AppStorage(PointerMoveChord.enabledKey) private var pointerMoveEnabled = false
     @AppStorage(PointerMoveChord.chordKey) private var pointerMoveChord = PointerMoveChord.defaultChord
     @AppStorage(RestoreSizePreference.key) private var restoreSize = true
+    @AppStorage(PointerResizePreference.key) private var pointerResizeEnabled = false
 
     var body: some View {
         Form {
@@ -459,18 +473,20 @@ private struct MovementPane: View {
                 Toggle("Restore a window’s size when you drag it out of its zone", isOn: $restoreSize)
                 Footnote("When you let go, the window returns to the size it had before it was snapped. Windows that joined a stack on their own keep the zone’s size, because their earlier size isn’t known.")
             }
-            Section("Move from Anywhere") {
+            Section("Move and Resize from Anywhere") {
                 Toggle("Move windows by dragging inside them", isOn: $pointerMoveEnabled)
-                Picker("Hold to move", selection: $pointerMoveChord) {
+                Toggle("Resize windows by right-click dragging inside them", isOn: $pointerResizeEnabled)
+                Picker("Hold to move or resize", selection: $pointerMoveChord) {
                     ForEach(PointerMoveChord.allCases) { chord in Text(chord.label).tag(chord) }
                 }
-                .disabled(!pointerMoveEnabled)
-                Footnote("Hold the keys before pressing the mouse button. While moving, hold ⇧ to snap; press Return to drop on the highlighted zone, or Escape to cancel.")
+                .disabled(!pointerMoveEnabled && !pointerResizeEnabled)
+                Footnote("Hold the keys before pressing the mouse button. Drag with the left button to move; while moving, hold ⇧ to snap, press Return to drop on the highlighted zone, or Escape to cancel. Drag with the right button to resize: the edge or corner nearest where you grab follows the pointer (the middle resizes from the bottom-right corner), and Escape puts the window back.")
             }
         }
         .formStyle(.grouped)
         .onChange(of: pointerMoveEnabled) { _, _ in actions.pointerMoveChanged() }
         .onChange(of: pointerMoveChord) { _, _ in actions.pointerMoveChanged() }
+        .onChange(of: pointerResizeEnabled) { _, _ in actions.pointerMoveChanged() }
     }
 
     private func gesture(_ keys: String, _ text: String) -> some View {
@@ -532,7 +548,7 @@ private struct AppExclusionsSection: View {
         } header: {
             Text("Apps to Leave Alone")
         } footer: {
-            Footnote("Never snap or stack: the app’s windows are ignored by drags, shortcuts and menu commands. Don’t add to stacks automatically: you can still snap the app’s windows yourself.")
+            Footnote("Never snap or stack: the app’s windows are ignored by drags, shortcuts and menu commands, and are not moved or resized from anywhere. Don’t add to stacks automatically: you can still snap the app’s windows yourself. Don’t move or resize from anywhere: holding the move keys and dragging inside the app’s windows is left to the app; snapping still works.")
         }
         .onChange(of: entries) { _, value in AppExclusions.save(value) }
     }

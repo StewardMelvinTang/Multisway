@@ -102,6 +102,32 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         self?.refreshStackBar()
     })
 
+    lazy var pointerResize = PointerResizeMonitor(windows: windows, onEnd: { [weak self] in
+        self?.refreshStackBar()
+    })
+
+    /// True when stacks in the background show their tabs too: always in Tab bar style, and in Pill
+    /// style when "Also show tabs for stacks in the background" is on. Uses the exposure check.
+    var showsBackgroundStacks: Bool {
+        stackBar.style == .tabBar || AlwaysShowPillsPreference.enabled
+    }
+
+    /// Applies `StackStylePreference` everywhere: the window controller re-places stacked windows once
+    /// for the new style, the overlay rebuilds its panels, and the exposure check starts or stops.
+    func applyStackStyle() {
+        let style = StackStylePreference.current
+        windows.setStackStyle(style)
+        guard stackBar.style != style else { return }
+        stackBar.style = style
+        applyPillVisibilityMode()
+    }
+
+    /// The pill's and the tab bar's style button. Same setting as Settings → Window Stacks → Stack style.
+    func toggleStackStyle() {
+        StackStylePreference.current = StackStylePreference.current == .pill ? .tabBar : .pill
+        applyStackStyle()
+    }
+
     func validateResizeSeam(_ seam: ZoneResizeSeam, first: [CGWindowID], second: [CGWindowID],
                             completion: @escaping @MainActor @Sendable ((CGWindowID, CGWindowID)?) -> Void) {
         windows.confirmResizeSeam(seam, first: first, second: second, completion: completion)
@@ -231,6 +257,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         drag.refreshPermission()
         windows.startDisplayObservation()
         displayChanged()
+        stackBar.onToggleStyle = { [weak self] in self?.toggleStackStyle() }
         applyPillVisibilityMode()
         if !OnboardingPreference.completed { showOnboarding() }
         #if DEBUG
@@ -246,6 +273,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         pointerMove.stop()
         dividers.setAutomaticEnabled(false)
         dividers.hide()
+        pointerResize.stop()
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -253,6 +281,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         refreshStackBar()
         drag.cancel()
         pointerMove.cancel()
+        pointerResize.cancel()
         let context = (token: UUID(), pid: externalPID)
         menuContext = context
         windows.captureMenuTarget(context.token, pid: context.pid)
@@ -346,8 +375,11 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         stackBarRequest = nil
         guard !dividers.isDragging else { return }
         let settings = settingsWindow.flatMap { $0.isKeyWindow ? $0 : nil }
+        // The tab bar is part of the layout (its windows sit below it), so the pill's on/off switch
+        // does not hide it.
         guard layoutEditor == nil, sessionActive, screensAwake, !menuIsOpen, !showingDragPreview, !pointerMove.isMoving,
-              settings != nil || UserDefaults.standard.object(forKey: "showAutomaticStackBar") as? Bool != false,
+              settings != nil || stackBar.style == .tabBar
+                || UserDefaults.standard.object(forKey: "showAutomaticStackBar") as? Bool != false,
               AccessibilityPermission.isGranted else {
             stackBar.hide()
             return
@@ -365,8 +397,8 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
                 }
                 return
             }
-            if AlwaysShowPillsPreference.enabled {
-                // Every stack that is on top in its zone gets a pill, focused or not.
+            if self.showsBackgroundStacks {
+                // Every stack that is on top in its zone gets a pill or a tab bar, focused or not.
                 self.windows.visibleStacks(layout: self.displayLayouts, displays: WindowDisplay.connected,
                                            exposedOnly: true) { [weak self] snapshots in
                     guard let self, self.stackBarRequest == request else { return }
@@ -407,19 +439,19 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         }
     }
 
-    /// With "show pills for stacks in the background" on, nothing tells Multisway when some other
-    /// window is moved over a stack, so it looks at the window list on a slow timer and refreshes the
-    /// pills only when the set of uncovered stacks has changed.
+    /// With "show pills for stacks in the background" on, or in Tab bar style, nothing tells Multisway
+    /// when some other window is moved over a stack, so it looks at the window list on a slow timer and
+    /// refreshes the tabs only when the set of uncovered stacks has changed.
     func applyPillVisibilityMode() {
         exposureTimer?.invalidate()
         exposureTimer = nil
         shownStackZones = []
-        guard AlwaysShowPillsPreference.enabled else { refreshStackBar(); return }
+        guard showsBackgroundStacks else { refreshStackBar(); return }
         let timer = Timer(timeInterval: 0.8, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.sessionActive, self.screensAwake, !self.dividers.isDragging else { return }
                 self.windows.exposedStacks { [weak self] zones in
-                    guard let self, AlwaysShowPillsPreference.enabled, zones != self.shownStackZones else { return }
+                    guard let self, self.showsBackgroundStacks, zones != self.shownStackZones else { return }
                     self.refreshStackBar()
                 }
             }

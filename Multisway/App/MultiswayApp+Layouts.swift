@@ -90,6 +90,7 @@ extension MultiswayApp {
         dividers.hide()
         drag.cancel()
         pointerMove.cancel()
+        pointerResize.cancel()
         let templates = layouts.layouts.map { $0.id == adjustedPresets[id]?.id ? selectedLayout : $0 }
         let usable = WindowDisplay.appKitFrame(display.usableBounds)
         let canvas = CGRect(x: usable.minX - screen.frame.minX, y: screen.frame.maxY - usable.maxY,

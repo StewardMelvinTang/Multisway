@@ -32,7 +32,7 @@ extension WindowController {
     func adoptWindowOnQueue(_ element: AXUIElement) {
         guard AutoStackPreference.enabled, let layout = settledLayouts, !settledDisplays.isEmpty,
               displaysAreReady, ProcessInfo.processInfo.systemUptime >= sessionSettlingUntil,
-              dragTarget == nil, nativeDrag == nil, edgeResize == nil else { return }
+              dragTarget == nil, nativeDrag == nil, edgeResize == nil, pointerResize == nil else { return }
         var pid: pid_t = 0
         guard AXUIElementGetPid(element, &pid) == .success, !AppExclusions.excludes(pid: pid, .autoJoin),
               !windows.values.contains(where: { CFEqual($0.element, element) }),
@@ -54,7 +54,7 @@ extension WindowController {
                                       scanAll: Bool) {
         let now = ProcessInfo.processInfo.systemUptime
         guard displaysAreReady, now >= sessionSettlingUntil,
-              dragTarget == nil, nativeDrag == nil, edgeResize == nil, permissionAvailable() else { return }
+              dragTarget == nil, nativeDrag == nil, edgeResize == nil, pointerResize == nil, permissionAvailable() else { return }
         // Coalesce bursts of activation and focus events for the same app.
         let pids = scanAll ? pids : pids.filter { now - (adoptionScans[$0] ?? -.infinity) >= 0.25 }
         guard !pids.isEmpty else { return }
@@ -112,15 +112,22 @@ extension WindowController {
         notifyStackChanged()
     }
 
+    /// The zone a window belongs to when it fills it exactly. In Tab bar style the space below the
+    /// strip counts too, so a window Multisway placed below a tab bar rejoins after a relaunch.
+    /// A newcomer at the full zone of a stack is moved below the strip by the refit that follows.
     private func matchingZone(for frame: CGRect, on display: WindowDisplay, layout: DisplayLayouts) -> ZoneID? {
         let selected = layout.layout(for: display.id)
-        if let zone = selected.geometry(in: display.usableBounds).zones.first(where: { frame.matchesWindowFrame($0.frame) }) {
+        if let zone = selected.geometry(in: display.usableBounds).zones.first(where: {
+            StackFrames.matchesZone(frame, zone: $0.frame, style: stackStyle)
+        }) {
             return ZoneID(display: display.id, key: zone.id)
         }
         // Multi-zone spans only exist once someone created one; join those too.
         return stacks.occupiedZones.first { zone in
             zone.display == display.id && zone.keys.count > 1
-                && selected.region(zone, in: display.usableBounds).map { frame.matchesWindowFrame($0.frame) } == true
+                && selected.region(zone, in: display.usableBounds).map {
+                    StackFrames.matchesZone(frame, zone: $0.frame, style: self.stackStyle)
+                } == true
         }
     }
 }

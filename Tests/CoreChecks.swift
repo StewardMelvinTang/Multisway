@@ -12,10 +12,12 @@ struct CoreChecks {
         checkZoneNavigation()
         checkStacks()
         checkStackPill()
+        checkStackFrames()
+        checkPointerResize()
         checkDrag()
         checkMultiZoneDrag()
         checkDisplayRecovery()
-        print("Multisway geometry, stack, drag and display recovery checks passed.")
+        print("Multisway geometry, stack, tab bar, drag, resize and display recovery checks passed.")
     }
 
     static func checkLayouts() {
@@ -319,6 +321,80 @@ struct CoreChecks {
         precondition(stacks.member(safari1)?.isResized == false)
         precondition(stacks.candidate(in: left, from: pdf, direction: .next, skipping: []) == safari1)
         precondition(stacks.members(in: left).map(\.id) == [pdf, safari1])
+    }
+
+    static func checkStackFrames() {
+        let zone = CGRect(x: 910, y: 39, width: 890, height: 1072)
+        let bar = StackFrames.tabBarHeight
+        // Pill style, or a single window: the window fills the zone.
+        precondition(StackFrames.windowFrame(zone: zone, style: .pill, members: 3) == zone)
+        precondition(StackFrames.windowFrame(zone: zone, style: .tabBar, members: 1) == zone)
+        precondition(StackFrames.windowFrame(zone: zone, style: .tabBar, members: 0) == zone)
+        // Tab bar with two or more: the window starts right below the strip, and the two never overlap.
+        let below = StackFrames.windowFrame(zone: zone, style: .tabBar, members: 2)
+        precondition(below == CGRect(x: 910, y: 39 + bar, width: 890, height: 1072 - bar))
+        precondition(StackFrames.windowFrame(zone: zone, style: .tabBar, members: 5) == below)
+        let strip = StackFrames.tabBarFrame(zone: zone)
+        precondition(strip == CGRect(x: 910, y: 39, width: 890, height: bar))
+        precondition(strip.maxY == below.minY && strip.union(below) == zone && !strip.intersects(below))
+        // A very short zone keeps its full height.
+        let short = CGRect(x: 0, y: 0, width: 400, height: StackFrames.minimumInsetZoneHeight - 1)
+        precondition(StackFrames.windowFrame(zone: short, style: .tabBar, members: 2) == short)
+        // Auto-join accepts the zone and, in tab bar style, the space below the strip, within 2 pt.
+        precondition(StackFrames.matchesZone(zone.insetBy(dx: 1, dy: 1), zone: zone, style: .pill))
+        precondition(StackFrames.matchesZone(below.offsetBy(dx: 0, dy: 1.5), zone: zone, style: .tabBar))
+        precondition(!StackFrames.matchesZone(below, zone: zone, style: .pill))
+        precondition(!StackFrames.matchesZone(below.offsetBy(dx: 0, dy: 6), zone: zone, style: .tabBar))
+        // A span is a zone too.
+        let layout = WindowLayout.thirds
+        let display = WindowDisplay(id: "d", bounds: CGRect(x: 0, y: 0, width: 1500, height: 900),
+                                    usableBounds: CGRect(x: 0, y: 25, width: 1500, height: 875))
+        let span = layout.region(ZoneID(display: "d", keys: ["left", "center"]), in: display.usableBounds)!.frame
+        precondition(StackFrames.windowFrame(zone: span, style: .tabBar, members: 2).minY == span.minY + bar)
+
+        // Linked resizing below a tab bar: the lower zone of Top and Bottom.
+        let rows = WindowLayout.rows
+        let bounds = CGRect(x: 0, y: 25, width: 1200, height: 800)
+        let lowerZone = rows.frame(for: "lower", in: bounds)!
+        let lowerWindow = StackFrames.windowFrame(zone: lowerZone, style: .tabBar, members: 2)
+        let inset: (String) -> CGFloat = { key in key == "lower" ? bar : 0 }
+        // The full zone frame no longer matches once the window sits below its strip.
+        precondition(rows.sharedEdge(at: CGPoint(x: lowerWindow.midX, y: lowerWindow.minY + 1), of: lowerZone,
+                                     in: bounds, topInset: inset) == nil)
+        let edge = rows.sharedEdge(at: CGPoint(x: lowerWindow.midX, y: lowerWindow.minY + 1), of: lowerWindow,
+                                   in: bounds, topInset: inset)!
+        precondition(edge.leading && edge.inset == bar)
+        // Dragging the window's top edge up 50 pt moves the divider up 50 pt.
+        let grown = CGRect(x: lowerWindow.minX, y: lowerWindow.minY - 50, width: lowerWindow.width, height: lowerWindow.height + 50)
+        let fraction = edge.fraction(afterResizeFrom: lowerWindow, to: grown)!
+        let moved = DisplayLayouts(fallback: rows).resizing(display: "d", divider: edge.divider.id, fraction: fraction)!.1
+        let movedZone = moved.frame(for: "lower", in: bounds)!
+        precondition(abs(movedZone.minY - (lowerZone.minY - 50)) <= 1)
+        // The pointer at the zone's own top edge (on the strip) is not the window's edge.
+        precondition(rows.sharedEdge(at: CGPoint(x: lowerWindow.midX, y: lowerZone.minY - 1), of: lowerWindow,
+                                     in: bounds, topInset: inset) == nil)
+    }
+
+    static func checkPointerResize() {
+        let frame = CGRect(x: 100, y: 100, width: 600, height: 300)
+        // Thirds decide the edges; the middle resizes from the bottom-right corner.
+        precondition(PointerResize(start: CGPoint(x: 110, y: 110), frame: frame).edges == [.left, .top])
+        precondition(PointerResize(start: CGPoint(x: 690, y: 390), frame: frame).edges == [.right, .bottom])
+        precondition(PointerResize(start: CGPoint(x: 400, y: 120), frame: frame).edges == [.top])
+        precondition(PointerResize(start: CGPoint(x: 680, y: 250), frame: frame).edges == [.right])
+        precondition(PointerResize(start: CGPoint(x: 400, y: 250), frame: frame).edges == [.right, .bottom])
+        // The opposite edges stay put.
+        let corner = PointerResize(start: CGPoint(x: 110, y: 110), frame: frame)
+        precondition(corner.resizedFrame(at: CGPoint(x: 60, y: 90)) == CGRect(x: 50, y: 80, width: 650, height: 320))
+        let right = PointerResize(start: CGPoint(x: 680, y: 250), frame: frame)
+        precondition(right.resizedFrame(at: CGPoint(x: 780, y: 400)) == CGRect(x: 100, y: 100, width: 700, height: 300))
+        // Never below the minimum size, and the fixed edge does not move.
+        let shrunk = corner.resizedFrame(at: CGPoint(x: 2000, y: 2000))
+        precondition(shrunk.size == PointerResize.minimumSize && shrunk.maxX == frame.maxX && shrunk.maxY == frame.maxY)
+        // Stops at the display's usable area.
+        let usable = CGRect(x: 0, y: 25, width: 900, height: 600)
+        let clamped = right.resizedFrame(at: CGPoint(x: 5000, y: 250), within: usable)
+        precondition(clamped.maxX == usable.maxX && clamped.minX == frame.minX)
     }
 
     static func checkStackPill() {

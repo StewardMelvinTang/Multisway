@@ -29,7 +29,10 @@ extension WindowController {
         guard allowsSnapping(focused.pid) else { return }
         let existingID = id(for: focused)
         let slide = display.hasReachableTitleBar(original) ? motionRevision : nil
-        var placedFrame = place(focused, from: original, at: region.frame, motionRevision: slide,
+        // The zone's member count once this window is in it decides whether it sits below a tab bar.
+        let others = stacks.members(in: region.id).filter { $0.id != existingID }.count
+        let target = stackFrame(region.id, zoneFrame: region.frame, members: others + 1)
+        var placedFrame = place(focused, from: original, at: target, motionRevision: slide,
                                 interactive: interactive, rollback: false)
         guard displaysAreCurrent else { return }
         var keptOwnSize = false
@@ -37,7 +40,7 @@ extension WindowController {
             // The app won't take the zone's size, usually because its minimum window size is larger.
             // Keep the window in the zone at the size the app allows. Sending it back where it came
             // from made it jump into the zone and out again, which read as a glitch.
-            placedFrame = settle(focused, inZone: region.frame, on: display, interactive: interactive)
+            placedFrame = settle(focused, inZone: target, on: display, interactive: interactive)
             keptOwnSize = placedFrame != nil
             guard displaysAreCurrent else { return }
         }
@@ -60,7 +63,7 @@ extension WindowController {
         }
         stacks.place(id, in: region.id, frame: actual, restoreSize: restoreSize)
         pendingRecovery.remove(id)
-        if keptOwnSize { learnLimit(id, requested: region.frame.size, actual: actual.size) }
+        if keptOwnSize { learnLimit(id, requested: target.size, actual: actual.size) }
         notifyStackChanged()
         if keptOwnSize {
             report("This window can’t match the zone’s size, so it kept its own size.")
@@ -138,7 +141,7 @@ extension WindowController {
                     guard displaysAreCurrent else { return .failed }
                     guard let window = windows[member.id] else { continue }
                     if member.id == nativeSource {
-                        nativeFrame = (zone, member.id, region.frame)
+                        nativeFrame = (zone, member.id, stackFrame(zone, zoneFrame: region.frame))
                         continue
                     }
                     if member.isResized || pendingRecovery.contains(member.id) {
@@ -167,7 +170,7 @@ extension WindowController {
                         continue
                     }
                     // A window that keeps its own size is asked for that size, not for the zone's.
-                    let target = fittedFrame(for: member.id, zone: region.frame, on: display)
+                    let target = fittedFrame(for: member.id, zone: stackFrame(zone, zoneFrame: region.frame), on: display)
                     if original.matchesWindowFrame(target, tolerance: 0.5) { continue }
                     let change: Change = (zone, member.id, window, original, target, display.usableBounds)
                     if target.width < original.width - 0.5 || target.height < original.height - 0.5 {
@@ -322,7 +325,7 @@ extension WindowController {
                     || !observed.matchesWindowFrame(member.frame) else { continue }
             guard let zoneFrame = selected.region(source, in: destination.usableBounds)?.frame, !zoneFrame.isEmpty else { continue }
             // A window that keeps its own size is asked for that size, so it is not nudged on every reflow.
-            let target = fittedFrame(for: member.id, zone: zoneFrame, on: destination)
+            let target = fittedFrame(for: member.id, zone: stackFrame(source, zoneFrame: zoneFrame), on: destination)
             let placed = place(window, from: observed, at: target, rollback: false)
             guard displaysAreCurrent else { return }
             if let placed {
@@ -338,8 +341,8 @@ extension WindowController {
                 pendingRecovery.insert(member.id)
                 continue
             }
-            learnLimit(member.id, requested: zoneFrame.size, actual: current.size)
-            let reachable = destination.reachableFrame(size: current.size, near: zoneFrame.origin)
+            learnLimit(member.id, requested: target.size, actual: current.size)
+            let reachable = destination.reachableFrame(size: current.size, near: target.origin)
             let rescued = place(window, from: current, at: reachable)
                 ?? (destination.hasReachableTitleBar(current) ? current : nil)
             guard displaysAreCurrent else { return }

@@ -14,6 +14,12 @@ final class StackBar {
     private var pickingZone: ZoneID?
 
     var isPicking: Bool { pickingZone != nil }
+    /// Pill or Tab bar. Set by the app from `StackStylePreference`; changing it rebuilds every panel.
+    var style = StackStylePreference.current {
+        didSet { if style != oldValue { resetPanel() } }
+    }
+    /// The pill's and the strip's style button: flips the global setting.
+    var onToggleStyle: () -> Void = {}
 
     init(readBadges: @escaping (Set<pid_t>, @escaping @MainActor @Sendable (Set<pid_t>) -> Void) -> Void) {
         self.readBadges = readBadges
@@ -29,7 +35,9 @@ final class StackBar {
         for snapshot in snapshots where snapshot.zone != pickingZone {
             let pill = pills[snapshot.zone] ?? StackPill()
             pills[snapshot.zone] = pill
-            pill.update(snapshot, below: settings) { id in onSelect(snapshot.zone, id) }
+            pill.update(snapshot, below: settings, style: style, onToggleStyle: onToggleStyle) { id in
+                onSelect(snapshot.zone, id)
+            }
             pill.setBadges(badges)
             if pill.isVisible { visible[snapshot.zone] = snapshot }
         }
@@ -59,7 +67,7 @@ final class StackBar {
         let pill = pills[snapshot.zone] ?? StackPill()
         pills[snapshot.zone] = pill
         pill.restoreDismissed()
-        pill.update(snapshot, below: nil) { id in onSelect(snapshot.zone, id) }
+        pill.update(snapshot, below: nil, style: style, onToggleStyle: onToggleStyle) { id in onSelect(snapshot.zone, id) }
         pill.setBadges(badges)
         guard pill.isVisible else { NSSound.beep(); return }
         visible[snapshot.zone] = snapshot
@@ -80,6 +88,15 @@ final class StackBar {
     func restoreDismissed() {
         for pill in pills.values { pill.restoreDismissed() }
     }
+
+    #if DEBUG
+    /// For the Debug command runner: each visible panel's kind and frame (AppKit coordinates).
+    var debugPanels: [String] {
+        pills.compactMap { zone, pill in
+            pill.debugPanel.map { "PANEL zone=\(zone.keys.joined(separator: "+")) \($0)" }
+        }
+    }
+    #endif
 
     func applyPreferences() {
         for zone in visible.keys { pills[zone]?.applyPreferences() }
@@ -163,9 +180,25 @@ private final class StackPill: NSObject {
     private var fadeStarted: TimeInterval?
 
     var isVisible: Bool { panel?.isVisible == true }
+    #if DEBUG
+    var debugPanel: String? {
+        guard let panel, panel.isVisible else { return nil }
+        let f = panel.frame
+        return String(format: "%@ frame=(%.0f,%.0f,%.0f,%.0f) tabs=%d", model.tabBar ? "tabBar" : "pill",
+                      f.minX, f.minY, f.width, f.height, model.snapshot?.choices.count ?? 0)
+    }
+    #endif
+    private var onToggleStyle: (() -> Void)?
+    /// Drawn as a tab bar: a fixed strip along the top of the zone, no hover, no dragging, no docking.
+    private var tabBar: Bool { model.tabBar }
 
-    func update(_ snapshot: StackSnapshot, below settings: NSWindow?, onSelect: @escaping (WindowID) -> Void) {
-        if let dismissed, settings == nil {
+    func update(_ snapshot: StackSnapshot, below settings: NSWindow?, style: StackStyle = .pill,
+                onToggleStyle: (() -> Void)? = nil, onSelect: @escaping (WindowID) -> Void) {
+        // A zone too short for the strip keeps its windows at full height, so it keeps the pill.
+        model.tabBar = style == .tabBar
+            && StackFrames.topInset(zone: snapshot.frame, style: .tabBar, members: snapshot.memberIDs.count) > 0
+        self.onToggleStyle = onToggleStyle
+        if let dismissed, settings == nil, !model.tabBar {
             if snapshot.snapRevision == dismissed.snapRevision,
                snapshot.memberIDs.isSubset(of: dismissed.members) {
                 hide()
@@ -200,8 +233,17 @@ private final class StackPill: NSObject {
             selectionSlide = nil
             model.selectionPosition = nil
         }
-        bounds = WindowDisplay.appKitFrame(snapshot.frame).insetBy(dx: 6, dy: 6)
-        guard bounds.width >= 44, bounds.height >= 44 else { hide(); return }
+        if model.tabBar {
+            // The panel reaches one corner radius below the strip, to fill the gaps beside the rounded
+            // top corners of the window under it (see `TabStripShape`).
+            let strip = WindowDisplay.appKitFrame(StackFrames.tabBarFrame(zone: snapshot.frame))
+            let fillet = TabStripShape.windowCornerRadius
+            bounds = CGRect(x: strip.minX, y: strip.minY - fillet, width: strip.width, height: strip.height + fillet)
+            guard bounds.width >= 44 else { hide(); return }
+        } else {
+            bounds = WindowDisplay.appKitFrame(snapshot.frame).insetBy(dx: 6, dy: 6)
+            guard bounds.width >= 44, bounds.height >= 44 else { hide(); return }
+        }
 
         let window = panel ?? makePanel()
         applyPreferences()
@@ -214,7 +256,8 @@ private final class StackPill: NSObject {
                 fadeStarted = CACurrentMediaTime()
                 window.alphaValue = 0.70
             }
-            startMonitoring()
+            // The strip has no hover or drag, so it needs no mouse monitors.
+            if !tabBar { startMonitoring() }
         }
         if showing || levelChanged {
             if let settings { window.order(.below, relativeTo: settings.windowNumber) }
@@ -281,7 +324,7 @@ private final class StackPill: NSObject {
     /// macOS draws a window's shadow, and the dark rim that comes with it, at full strength however
     /// transparent the content is. A see-through pill therefore drops the shadow, so that its outline
     /// is only the drawn border, which fades with the opacity setting.
-    private var castsShadow: Bool { model.opacity >= 0.8 }
+    private var castsShadow: Bool { model.opacity >= 0.8 && !model.tabBar }
 
     // MARK: Stack picker
 
@@ -402,6 +445,9 @@ private final class StackPill: NSObject {
             self.onSelect?(id)
         }, onDismiss: { [weak self] in
             self?.dismiss()
+        }, onToggleStyle: { [weak self] in
+            guard let self, self.drag?.moving != true, !self.suppressClick else { return }
+            self.onToggleStyle?()
         }))
         // The panel owns geometry. Don't let SwiftUI's changing ideal size also resize it.
         host.sizingOptions = []
@@ -442,7 +488,7 @@ private final class StackPill: NSObject {
     }
 
     private func track(_ event: NSEvent) {
-        guard let panel, panel.isVisible else { return }
+        guard let panel, panel.isVisible, !tabBar else { return }
         let pointer = NSEvent.mouseLocation
         switch event.type {
         case .leftMouseDown where event.window === panel:
@@ -512,7 +558,7 @@ private final class StackPill: NSObject {
     }
 
     private func updateProximity(at pointer: CGPoint) {
-        guard let panel, panel.isVisible, drag == nil else { return }
+        guard let panel, panel.isVisible, drag == nil, !tabBar else { return }
         let expanded = expansionTarget == 1
         // Hold the expanded state through the entire motion, including while
         // the pill grows inward from a screen edge.
@@ -605,10 +651,11 @@ private final class StackPill: NSObject {
         let count = CGFloat(model.snapshot?.choices.count ?? 0)
         let row = (30 + 4 * expansion) * model.scale
         let tab = (30 + 100 * expansion) * model.scale
-        let close = 24 * model.scale * expansion
+        // The × and the style button.
+        let controls = 2 * 24 * model.scale * expansion
         let inset = 8 * model.scale
-        return (CGSize(width: min(bounds.width, count * tab + close + inset), height: row),
-                CGSize(width: min(bounds.width, tab + inset), height: min(bounds.height, count * row + close + inset)))
+        return (CGSize(width: min(bounds.width, count * tab + controls + inset), height: row),
+                CGSize(width: min(bounds.width, tab + inset), height: min(bounds.height, count * row + controls + inset)))
     }
 
     private func frame(expansion: CGFloat, docking: CGFloat) -> CGRect {
@@ -625,7 +672,16 @@ private final class StackPill: NSObject {
     }
 
     private func layoutPanel() {
-        guard let panel, model.snapshot != nil, bounds.width >= 44, bounds.height >= 44 else { return }
+        guard let panel, model.snapshot != nil, bounds.width >= 44 else { return }
+        if tabBar {
+            let scale = panel.backingScaleFactor
+            let aligned = CGRect(x: (bounds.minX * scale).rounded() / scale, y: (bounds.minY * scale).rounded() / scale,
+                                 width: (bounds.width * scale).rounded() / scale, height: (bounds.height * scale).rounded() / scale)
+            model.size = aligned.size
+            if aligned != panel.frame { panel.setFrame(aligned, display: false) }
+            return
+        }
+        guard bounds.height >= 44 else { return }
         let sizes = sizes(expansion: model.expansion)
         model.horizontal = sizes.horizontal
         model.vertical = sizes.vertical
@@ -680,6 +736,8 @@ private final class StackBarModel {
     var horizontal = CGSize.zero
     var vertical = CGSize.zero
     var icons: [pid_t: NSImage] = [:]
+    /// Drawn as a tab bar strip instead of a pill.
+    var tabBar = false
 
     var row: CGFloat { (30 + 4 * expansion) * scale }
     var tab: CGFloat { (30 + 100 * expansion) * scale }
@@ -691,11 +749,20 @@ private struct StackBarContent: View {
     let model: StackBarModel
     let onSelect: (WindowID) -> Void
     let onDismiss: () -> Void
+    let onToggleStyle: () -> Void
     @State private var hovered: WindowID?
 
     var body: some View {
+        if model.tabBar {
+            TabBarContent(model: model, onSelect: onSelect, onToggleStyle: onToggleStyle)
+        } else {
+            pill
+        }
+    }
+
+    private var pill: some View {
         let shape = RoundedRectangle(cornerRadius: 9 * model.scale)
-        ZStack {
+        return ZStack {
             if model.docking < 1 {
                 strip(vertical: false)
                     .opacity(1 - model.docking)
@@ -752,23 +819,52 @@ private struct StackBarContent: View {
                 }
             }
             if model.expansion > 0 {
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10 * model.scale, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: vertical ? size.width : model.close,
-                               height: vertical ? model.close : size.height)
-                        .contentShape(Rectangle())
+                let width = vertical ? size.width : model.close
+                let height = vertical ? model.close : size.height
+                // Horizontal: [style][×] at the end. Docked vertically: × first, the style button below it.
+                if vertical {
+                    closeButton(width: width, height: height)
+                    styleButton(width: width, height: height)
+                } else {
+                    styleButton(width: width, height: height)
+                    closeButton(width: width, height: height)
                 }
-                .buttonStyle(.plain)
-                .opacity(model.titleOpacity)
-                .allowsHitTesting(model.expansion >= 0.75)
-                .accessibilityHidden(model.expansion < 0.75)
-                .accessibilityLabel("Hide Window Stack")
-                .help("Hide this stack pill")
             }
         }
         .frame(width: size.width, height: size.height)
+    }
+
+    private func closeButton(width: CGFloat, height: CGFloat) -> some View {
+        Button(action: onDismiss) {
+            Image(systemName: "xmark")
+                .font(.system(size: 10 * model.scale, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: width, height: height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(model.titleOpacity)
+        .allowsHitTesting(model.expansion >= 0.75)
+        .accessibilityHidden(model.expansion < 0.75)
+        .accessibilityLabel("Hide Window Stack")
+        .help("Hide this stack pill")
+    }
+
+    /// Switches every stack to the tab bar (the same setting as Settings → Window Stacks → Stack style).
+    private func styleButton(width: CGFloat, height: CGFloat) -> some View {
+        Button(action: onToggleStyle) {
+            Image(systemName: StackStyle.tabBar.switchSymbol)
+                .font(.system(size: 10 * model.scale, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: width, height: height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(model.titleOpacity)
+        .allowsHitTesting(model.expansion >= 0.75)
+        .accessibilityHidden(model.expansion < 0.75)
+        .accessibilityLabel("Use Tab Bar for Window Stacks")
+        .help(StackStyle.tabBar.switchHelp)
     }
 
     /// The tinted background of the selected tab. One shape that slides with `selectionPosition`, so
@@ -886,3 +982,241 @@ private struct StackBarContent: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
+
+/// The tab bar style: a strip of tabs along the top of the zone, with the stack's windows directly below
+/// it. The strip blurs what is behind it like a title bar, has rounded top corners, and fills the small
+/// gaps beside the rounded top corners of the window under it, so strip and window read as one shape.
+/// Tabs share the width evenly (as in Safari); the selected one is filled and marked. A small button at
+/// the end switches back to pills.
+private struct TabBarContent: View {
+    let model: StackBarModel
+    let onSelect: (WindowID) -> Void
+    let onToggleStyle: () -> Void
+    @State private var hovered: WindowID?
+
+    private static let controlWidth: CGFloat = 30
+
+    var body: some View {
+        let choices = model.snapshot?.choices ?? []
+        let radius = TabStripShape.windowCornerRadius
+        let barHeight = max(0, model.size.height - radius)
+        let side = max(6, radius * 0.6)
+        let available = max(0, model.size.width - Self.controlWidth - side - 4)
+        let tabWidth = choices.isEmpty ? 0 : available / CGFloat(choices.count)
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    ForEach(Array(choices.enumerated()), id: \.element.id) { index, choice in
+                        tab(choice, index: index, width: tabWidth, barHeight: barHeight)
+                    }
+                }
+                .padding(.leading, side)
+                Spacer(minLength: 0)
+                Button(action: onToggleStyle) {
+                    Image(systemName: StackStyle.pill.switchSymbol)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: Self.controlWidth, height: barHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 4)
+                .accessibilityLabel("Use Pills for Window Stacks")
+                .help(StackStyle.pill.switchHelp)
+            }
+            .frame(height: barHeight)
+            .opacity(model.foregroundOpacity)
+            // The fillet area stays empty and lets clicks through to the window's corners.
+            Color.clear.frame(height: radius).allowsHitTesting(false)
+        }
+        .frame(width: model.size.width, height: model.size.height)
+        .background {
+            Group {
+                if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+                    Color(nsColor: .windowBackgroundColor)
+                } else {
+                    BehindWindowBlur()
+                }
+            }
+            .opacity(model.backgroundOpacity)
+            .clipShape(TabStripShape(barHeight: barHeight, radius: radius))
+            .allowsHitTesting(false)
+        }
+        .animation(model.reduceMotion ? nil : .easeOut(duration: 0.18), value: model.snapshot?.selected)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Window Stack Tabs")
+    }
+
+    private func tab(_ choice: StackChoice, index: Int, width: CGFloat, barHeight: CGFloat) -> some View {
+        let selected = choice.id == model.snapshot?.selected
+        let height = max(0, barHeight - 6)
+        let shape = RoundedRectangle(cornerRadius: 7)
+        let next = (model.snapshot?.choices.indices.contains(index + 1) == true)
+            ? model.snapshot?.choices[index + 1].id : nil
+        return Button {
+            onSelect(choice.id)
+        } label: {
+            HStack(spacing: 6) {
+                Group {
+                    if let icon = model.icons[choice.pid] {
+                        Image(nsImage: icon).resizable()
+                    } else {
+                        Image(systemName: "macwindow")
+                    }
+                }
+                .frame(width: 16, height: 16)
+                .overlay(alignment: .topTrailing) {
+                    if model.badges.contains(choice.pid) {
+                        Circle()
+                            .fill(Color(nsColor: .systemRed))
+                            .overlay { Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1) }
+                            .frame(width: 7, height: 7)
+                            .offset(x: 2, y: -2)
+                    }
+                }
+                Text(choice.title)
+                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? .primary : .secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(.horizontal, 10)
+            .frame(width: max(0, width - 4), height: height)
+            .background {
+                if selected {
+                    shape.fill(Color.primary.opacity(0.13))
+                        .overlay(alignment: .bottom) {
+                            Capsule().fill(Color.accentColor).frame(width: 16, height: 2).padding(.bottom, 2)
+                        }
+                } else if hovered == choice.id {
+                    shape.fill(Color.primary.opacity(0.06))
+                }
+            }
+            .overlay {
+                // The stack picker's keyboard highlight.
+                if model.pickerIndex == index {
+                    shape.strokeBorder(Color.accentColor, lineWidth: 2)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if model.pickerIndex != nil, index < 9, model.filter.isEmpty {
+                    Text("\(index + 1)")
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .padding(.trailing, 6)
+                        .padding(.top, 2)
+                }
+            }
+            .overlay(alignment: .trailing) {
+                // A thin divider between two neighbouring tabs that are both unselected.
+                if !selected, let next, next != model.snapshot?.selected {
+                    Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1, height: height * 0.5)
+                        .offset(x: 2)
+                }
+            }
+            .opacity(matchesFilter(choice) ? 1 : 0.35)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(width: width, height: barHeight)
+        .onHover { inside in
+            if inside { hovered = choice.id } else if hovered == choice.id { hovered = nil }
+        }
+        .help(choice.title)
+        .accessibilityLabel("\(choice.title), \(choice.appName)")
+        .accessibilityValue(model.badges.contains(choice.pid) ? "Dock badge" : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func matchesFilter(_ choice: StackChoice) -> Bool {
+        let filter = model.filter.trimmingCharacters(in: .whitespaces)
+        return filter.isEmpty || choice.title.localizedCaseInsensitiveContains(filter)
+            || choice.appName.localizedCaseInsensitiveContains(filter)
+    }
+}
+
+/// The outline of the tab strip: a bar with rounded top corners, plus, below it, the two small corner
+/// pieces that lie outside the rounded top corners of the window underneath. Filling those makes the
+/// strip and the window one continuous shape instead of a bar floating above a rounded window.
+struct TabStripShape: Shape {
+    /// macOS does not publish other apps' window corner radii. These match standard title-bar windows:
+    /// larger from macOS 26. Windows with a different radius show a sliver of desktop (smaller radius
+    /// than the window's) or a sliver of the strip over their corner (larger).
+    static var windowCornerRadius: CGFloat {
+        ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 ? 16 : 10
+    }
+
+    let barHeight: CGFloat
+    let radius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let bar = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: min(barHeight, rect.height))
+        var path = UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius).path(in: bar)
+        let r = min(radius, rect.height - bar.height, rect.width / 2)
+        guard r > 0 else { return path }
+        // Left fillet: the square below the bar's left end, minus the window's rounded corner.
+        let top = bar.maxY
+        path.move(to: CGPoint(x: rect.minX, y: top))
+        path.addLine(to: CGPoint(x: rect.minX + r, y: top))
+        path.addArc(center: CGPoint(x: rect.minX + r, y: top + r), radius: r,
+                    startAngle: .degrees(-90), endAngle: .degrees(180), clockwise: true)
+        path.closeSubpath()
+        // Right fillet, mirrored.
+        path.move(to: CGPoint(x: rect.maxX, y: top))
+        path.addLine(to: CGPoint(x: rect.maxX, y: top + r))
+        path.addArc(center: CGPoint(x: rect.maxX - r, y: top + r), radius: r,
+                    startAngle: .degrees(0), endAngle: .degrees(-90), clockwise: true)
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// A title-bar-like blur of whatever is behind the panel.
+private struct BehindWindowBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .titlebar
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+#if DEBUG
+/// For the renderer (`-MultiswaySnapshotDir`): the stack overlay with sample tabs, without a real stack.
+@MainActor
+enum StackBarPreview {
+    enum Kind: String, CaseIterable { case tabBar = "tab-bar", pill = "pill-expanded", docked = "pill-docked" }
+
+    static func view(_ kind: Kind, width: CGFloat = 900) -> (view: AnyView, size: CGSize) {
+        let model = StackBarModel()
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let choices = ["Project Plan — Notes", "Inbox (3) — Mail", "multisway — README.md"].map {
+            StackChoice(id: WindowID(), title: $0, appName: "App", pid: pid)
+        }
+        model.snapshot = StackSnapshot(zone: ZoneID(display: "a", key: "right"),
+                                       frame: CGRect(x: 0, y: 0, width: width, height: 600), title: "Right",
+                                       dockEdges: Set(ZoneSide.allCases), choices: choices,
+                                       memberIDs: Set(choices.map(\.id)), snapRevision: nil, selected: choices[1].id)
+        model.selectionPosition = 1
+        model.badges = [pid]
+        model.icons = [pid: NSApplication.shared.applicationIconImage]
+        let size: CGSize
+        switch kind {
+        case .tabBar:
+            model.tabBar = true
+            size = CGSize(width: width, height: StackFrames.tabBarHeight + TabStripShape.windowCornerRadius)
+        case .pill, .docked:
+            model.expansion = 1
+            model.docking = kind == .docked ? 1 : 0
+            model.horizontal = CGSize(width: 3 * model.tab + 2 * model.close + 8, height: model.row)
+            model.vertical = CGSize(width: model.tab + 8, height: 3 * model.row + 2 * model.close + 8)
+            size = kind == .docked ? model.vertical : model.horizontal
+        }
+        model.size = size
+        return (AnyView(StackBarContent(model: model, onSelect: { _ in }, onDismiss: {}, onToggleStyle: {})), size)
+    }
+}
+#endif

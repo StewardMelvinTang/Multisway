@@ -63,6 +63,18 @@ Press **⌃⌥W** (**Choose Window in Stack…**) to open the focused stack's ta
 
 Stacks are not saved, but they rebuild themselves: when a window already fills a zone exactly, because an app reopened it there or Multisway relaunched, it joins that zone's stack without moving. This happens at launch, after display changes and wake, when an app launches or activates, and when an app that already has a stacked window opens or focuses another one. Turn it off with **Settings → Window Stacks → Add windows that already fill a zone to its stack**. The same pane can turn off the unread badges on tabs, which stops Multisway from checking the Dock every few seconds.
 
+## Pill or tab bar
+
+Choose how stacks look in **Settings → Window Stacks → Stack style**: **Pill** (the default, described above) or **Tab bar**. The button next to the expanded pill's **×** (below it when the pill is docked to a side) switches to the tab bar, and the button at the right end of a tab bar switches back. Both flip the same setting.
+
+In **Tab bar** style, every zone holding two or more windows gets a strip of tabs along its top edge: app icon and title, the selected tab filled and marked, Dock-badge dots as on the pill. The stack's windows sit directly below the strip (30 pt), so it never covers a title bar. The strip blurs what is behind it, has rounded top corners, and fills the small gaps beside the rounded top corners of the window below it, so the two read as one shape. Clicking a tab, **⌃⌥Q**/**⌃⌥E**, the **⌃⌥W** picker, **Pull Out of Stack** and **Send to Stack** work as with the pill.
+
+- When a zone goes from one window to two, the window already there moves down to make room. When it goes back to one (a window is pulled out, dragged out, moved away or closed), the strip goes and the window fills the zone again.
+- Switching style re-places every stacked window once: down below the strip, or back up to the full zone. A window that keeps its own size (an app's minimum size) is left where it is.
+- The strip shows for every stack that is on top in its zone, not only the focused one, and hides when another window covers the zone or lies on the strip. The tab bar is part of the layout, so **Show tabs when windows share a zone** applies to the pill only.
+- Docking to the zone's sides and the size slider apply to the pill only; opacity, appearance and Reduce Motion apply to both. A zone shorter than 120 pt keeps its windows at full height and shows the pill instead.
+- Windows that already sit below a strip rejoin their stack after Multisway relaunches, like windows that fill a zone.
+
 Tabs normally appear only over the stack you are working in. Turn on **Settings → Window Stacks → Also show tabs for stacks in the background** to show them over every stack that is on top in its zone; a stack covered by another window hides its tabs. The same pane sets the hover animation speed.
 
 ## Leave an app alone
@@ -71,6 +83,9 @@ Add apps under **Settings → Snapping & Movement → Apps to Leave Alone**, fro
 
 - **Never snap or stack**: drags, shortcuts and menu commands ignore its windows, and Multisway says why in the menu when you try.
 - **Don’t add to stacks automatically**: you can still snap its windows yourself, but a window that already fills a zone does not join that zone's stack on its own.
+- **Don’t move or resize from anywhere**: holding the move keys and dragging inside the app's windows is left to the app (for apps that use those keys and clicks themselves). Snapping and stacks still work.
+
+**Never snap or stack** includes the other two rules.
 
 ## macOS window tiling
 
@@ -108,11 +123,13 @@ Choose **Workspaces → Save Current Workspace…** to name the current layout a
 
 Profiles refer to the saved layouts in the **Layout** menu. Save a resized preset as a named layout if you want to keep its adjusted proportions in a workspace. Profiles retain assignments for disconnected displays and use the fallback layout on displays that have no assignment. If a layout has fewer zones, Multisway keeps stacks whose zone IDs still exist and merges a removed zone into the zone containing its former center. The merged stack stays together if you switch back. Profiles save layout assignments only.
 
-## Move a window from its content area
+## Move or resize a window from its content area
 
-In **Settings → Snapping & Movement**, turn on **Move windows by dragging inside them** and choose a chord under **Hold to Move**. The default is **⌥⌘**. Hold the chord before pressing the left mouse button inside a movable window, then drag. Once the move starts, you can release the chord before mouse-up. Press **Escape** to cancel and return the window to its starting position. To snap, hold **Shift** before or during the move and release over the highlighted zone.
+In **Settings → Snapping & Movement**, turn on **Move windows by dragging inside them** and choose a chord under **Hold to move or resize**. The default is **⌥⌘**. Hold the chord before pressing the left mouse button inside a movable window, then drag. Once the move starts, you can release the chord before mouse-up. Press **Escape** to cancel and return the window to its starting position. To snap, hold **Shift** before or during the move and release over the highlighted zone.
 
 While a zone is highlighted, keep holding **Shift** and press **Return** to snap before mouse-up. This also works with Command spans.
+
+Turn on **Resize windows by right-click dragging inside them** to resize with the same chord and the right mouse button. The window is divided into thirds each way: grab near a corner to move that corner, near the middle of an edge to move that edge, or in the middle to resize from the bottom-right corner. The opposite edges stay put, edges stop at the display's usable area, and the window keeps at least 120×80 pt. Press **Escape** to put the window back. A snapped window resized this way leaves stack switching until it fills its zone again, as after any resize. If nothing can be resized under the pointer (an app you told Multisway to leave alone, a fixed-size window), the right-click goes to the app as usual. Both gestures are off by default.
 
 ## Display and sleep recovery
 
@@ -147,7 +164,7 @@ Debug builds can also snap one app's focused window to a zone through the normal
 Multisway.app/Contents/MacOS/Multisway -MultiswayDebugSnapZone 2 -MultiswayDebugPID <pid of the app> -MultiswayDebugDelay 2
 ```
 
-Debug builds can run a sequence of window commands against one app's focused window, 0.9 s apart, through the same code path as the shortcuts. Steps are `snapN`, `left`, `right`, `up`, `down`, `max`, `restore` and `picker`, plus `key:N`, `key:right`, `key:left`, `key:return` and `key:esc` for the stack picker; a step ending in `@2` targets `-MultiswayDebugPID2`. Add `-MultiswayDebugLayout <layout id>` to choose the layout first and `-MultiswayDebugNoPersist YES` to leave saved settings untouched:
+Debug builds can run a sequence of window commands against one app's focused window, 0.9 s apart, through the same code path as the shortcuts. Steps are `snapN`, `left`, `right`, `up`, `down`, `max`, `restore`, `next`, `prev` and `picker`, `tab` and `pill` to switch stack style without saving it, `frames` to print every stacked window's stored and actual frame and every visible stack panel, plus `key:N`, `key:right`, `key:left`, `key:return` and `key:esc` for the stack picker; a step ending in `@2` targets `-MultiswayDebugPID2`. Add `-MultiswayDebugLayout <layout id>` to choose the layout first and `-MultiswayDebugNoPersist YES` to leave saved settings untouched:
 
 ```sh
 Multisway.app/Contents/MacOS/Multisway -MultiswayDebugPID <pid> -MultiswayDebugNoPersist YES \

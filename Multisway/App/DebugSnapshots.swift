@@ -55,8 +55,26 @@ enum DebugSnapshots {
                         print("PICKING \(app.stackBar.isPicking)"); fflush(stdout)
                         continue
                     }
+                    if step == "tab" || step == "pill" {
+                        // Switch style without saving it, like the pill's button but leaving settings untouched.
+                        let style: StackStyle = step == "tab" ? .tabBar : .pill
+                        print(String(format: "CMD %.4f style %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        app.windows.setStackStyle(style)
+                        app.stackBar.style = style
+                        app.applyPillVisibilityMode()
+                        continue
+                    }
+                    if step == "frames" {
+                        app.windows.debugFrames { lines in
+                            for line in lines + app.stackBar.debugPanels { print(line) }
+                            fflush(stdout)
+                        }
+                        continue
+                    }
                     let command: WindowCommand?
                     switch step {
+                    case "next": command = .cycle(.next)
+                    case "prev": command = .cycle(.previous)
                     case "left", "right", "up", "down": command = .move(MoveDirection(rawValue: step)!)
                     case "max": command = .maximize
                     case "restore": command = .restore
@@ -156,6 +174,11 @@ enum DebugSnapshots {
                                to: folder.appendingPathComponent("editor-\(layout.id).png"))
             }
             report.append("after layout editor closed: \(footprint())")
+            for kind in StackBarPreview.Kind.allCases {
+                let preview = StackBarPreview.view(kind)
+                await snapshot(preview.view, size: preview.size, titled: false, report: &report,
+                               to: folder.appendingPathComponent("stack-\(kind.rawValue).png"))
+            }
             try? await Task.sleep(for: .seconds(1))
             report.append("idle again: \(footprint())")
             let problems = report.filter { $0.hasPrefix("CONTENT OVERFLOW") || $0.hasPrefix("SIZE MISMATCH") }

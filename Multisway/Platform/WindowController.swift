@@ -172,6 +172,16 @@ final class WindowController: @unchecked Sendable {
     var maximizeReturns: [(window: Window, frame: CGRect)] = []
     /// Lets the app list stacks in its menu without asking the worker queue. Set once at launch.
     var stacksSummary: (@MainActor @Sendable ([StackSummary]) -> Void)?
+    /// Pill or Tab bar. In Tab bar style a zone with two or more windows keeps a strip along its top
+    /// and its windows sit below it (`StackFrames`). Changed only through `setStackStyle`.
+    var stackStyle = StackStylePreference.current
+    /// Member count per zone at the last `notifyStackChanged`, to notice a zone going 1 ↔ 2 windows.
+    var stackCounts: [ZoneID: Int] = [:]
+    /// Zones whose windows should be re-placed for the current style and member count.
+    var refitZones: Set<ZoneID> = []
+    var refitScheduled = false
+    /// A resize from anywhere in progress (hold keys + right-button drag).
+    var pointerResize: PointerResizeTarget?
     /// Frames written and read back by the last step of a drag, so the next step need not read them again.
     var verifiedFrames: [WindowID: (frame: CGRect, time: TimeInterval)] = [:]
     let status: @MainActor @Sendable (String?) -> Void
@@ -194,6 +204,7 @@ final class WindowController: @unchecked Sendable {
     }
 
     func notifyStackChanged() {
+        scheduleRefitForCountChanges()
         let seams = resizeSeams()
         let summaries = stackSummaries()
         let publish = stacksSummary
@@ -224,8 +235,9 @@ final class WindowController: @unchecked Sendable {
             let layout = settledLayouts.layout(for: display.id)
             let occupied = Set(layout.geometry(in: display.usableBounds).zones.compactMap { zone -> String? in
                 let key = ZoneID(display: display.id, key: zone.id)
+                let expected = stackFrame(key, zoneFrame: zone.frame)
                 return stacks.members(in: key).contains {
-                    !$0.isResized && !pendingRecovery.contains($0.id) && $0.frame.matchesWindowFrame(zone.frame)
+                    !$0.isResized && !pendingRecovery.contains($0.id) && $0.frame.matchesWindowFrame(expected)
                 } ? zone.id : nil
             })
             return layout.resizeSeams(on: display, occupied: occupied)
@@ -240,8 +252,9 @@ final class WindowController: @unchecked Sendable {
                            completion: @escaping @MainActor @Sendable ((CGWindowID, CGWindowID)?) -> Void) {
         queue.async {
             func matches(_ number: CGWindowID, zone: WindowLayout.Zone) -> Bool {
-                guard let info = self.windowServerInfo(number), info.frame.matchesWindowFrame(zone.frame) else { return false }
                 let key = ZoneID(display: seam.display, key: zone.id)
+                guard let info = self.windowServerInfo(number),
+                      info.frame.matchesWindowFrame(self.stackFrame(key, zoneFrame: zone.frame)) else { return false }
                 return self.stacks.members(in: key).contains {
                     !$0.isResized && !self.pendingRecovery.contains($0.id)
                         && self.windows[$0.id]?.pid == info.pid && $0.frame.matchesWindowFrame(info.frame)
@@ -312,6 +325,8 @@ final class WindowController: @unchecked Sendable {
     /// A stack counts as on top when the front-most ordinary window at the middle of its zone, and at
     /// the top-middle where the pill sits, is one of the stack's own windows. Anything else there (a
     /// loose window, another app) means the stack is covered and its pill would float over the wrong window.
+    /// In Tab bar style the windows start below the strip, so the top-middle point is taken there, and
+    /// the strip itself counts as covered when any window in front of the stack's front window lies on it.
     func exposedStackZones(layout: DisplayLayouts, displays: [WindowDisplay]) -> Set<ZoneID> {
         let own = ProcessInfo.processInfo.processIdentifier
         let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
@@ -321,14 +336,29 @@ final class WindowController: @unchecked Sendable {
             let members = stacks.members(in: zone).filter { !$0.isResized && !pendingRecovery.contains($0.id) }
             guard members.count >= 2, let display = displays.first(where: { $0.id == zone.display }),
                   let frame = layout.layout(for: display.id).region(zone, in: display.usableBounds)?.frame else { continue }
-            let points = [CGPoint(x: frame.midX, y: frame.midY), CGPoint(x: frame.midX, y: frame.minY + 24)]
+            let windowFrame = stackFrame(zone, zoneFrame: frame)
+            let points = [CGPoint(x: windowFrame.midX, y: windowFrame.midY),
+                          CGPoint(x: windowFrame.midX, y: windowFrame.minY + 24)]
+            var frontIndex = Int.max
             let onTop = points.allSatisfy { point in
-                guard let front = onScreen.first(where: { $0.frame.contains(point) }) else { return false }
+                guard let index = onScreen.firstIndex(where: { $0.frame.contains(point) }) else { return false }
+                let front = onScreen[index]
+                frontIndex = min(frontIndex, index)
                 return members.contains { member in
                     self.windows[member.id]?.pid == front.pid && member.frame.matchesWindowFrame(front.frame, tolerance: 4)
                 }
             }
-            if onTop { exposed.insert(zone) }
+            guard onTop else { continue }
+            if windowFrame.minY > frame.minY {
+                let strip = StackFrames.tabBarFrame(zone: frame)
+                let samples = [CGPoint(x: strip.minX + 12, y: strip.midY), CGPoint(x: strip.midX, y: strip.midY),
+                               CGPoint(x: strip.maxX - 12, y: strip.midY)]
+                let covered = samples.contains { point in
+                    onScreen.firstIndex(where: { $0.frame.contains(point) }).map { $0 < frontIndex } == true
+                }
+                if covered { continue }
+            }
+            exposed.insert(zone)
         }
         return exposed
     }
