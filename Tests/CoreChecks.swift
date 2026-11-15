@@ -14,12 +14,15 @@ struct CoreChecks {
         checkStackPill()
         checkStackFrames()
         checkKeptSizeFrames()
+        checkTabsCovered()
+        checkTabStrip()
         checkPointerResize()
         checkHoldKeys()
+        checkStackMemory()
         checkDrag()
         checkMultiZoneDrag()
         checkDisplayRecovery()
-        print("Multisway geometry, stack, tab bar, drag, resize, hold key and display recovery checks passed.")
+        print("Multisway geometry, stack, tab bar, drag, resize, hold key, stack memory and display recovery checks passed.")
     }
 
     static func checkLayouts() {
@@ -67,6 +70,40 @@ struct CoreChecks {
         precondition(rowLayout.1.frame(for: "right", in: bounds)?.maxY == shrunk.minY)
         precondition(layout.sharedEdge(at: CGPoint(x: right.maxX - 1, y: right.midY), of: right, in: bounds) == nil)
         precondition(layout.sharedEdge(at: CGPoint(x: right.minX + 1, y: right.maxY - 1), of: right, in: bounds) == nil)
+
+        // A window spanning the two right-hand zones (upper and lower right) next to one in the left zone.
+        let span = right.union(lower)
+        let spanKeys = ["right", "lower-right"]
+        let spanSeams = layout.resizeSeams(on: display, groups: [["left"], spanKeys])
+        // The divider beside it offers both stretches (left|upper, left|lower); the one inside it, none.
+        precondition(spanSeams.count == 2 && spanSeams.allSatisfy { $0.vertical && $0.first.id == "left" })
+        precondition(Set(spanSeams.map(\.second.id)) == ["right", "lower-right"])
+        precondition(layout.resizeSeams(on: display, groups: [spanKeys]).isEmpty)
+        // A window in the upper zone plus the span: still no seam between upper and lower.
+        precondition(!layout.resizeSeams(on: display, groups: [["right"], spanKeys, ["left"]]).contains { !$0.vertical })
+        // The single-key form is unchanged.
+        precondition(layout.resizeSeams(on: display, groups: [["left"], ["right"], ["lower-right"]]).count == 3)
+
+        // The span window's own left edge moves the divider, and the whole span follows.
+        let spanEdge = layout.sharedEdge(at: CGPoint(x: span.minX + 1, y: span.midY), of: span, in: bounds,
+                                         spans: [spanKeys], topInset: { _ in 0 })!
+        precondition(spanEdge.divider.axis == .columns && spanEdge.leading)
+        let narrower = CGRect(x: span.minX + 60, y: span.minY, width: span.width - 60, height: span.height)
+        let spanFraction = spanEdge.fraction(afterResizeFrom: span, to: narrower)!
+        let spanLayout = DisplayLayouts(fallback: layout).resizing(display: "one", divider: spanEdge.divider.id,
+                                                                  fraction: spanFraction)!.1
+        precondition(spanLayout.region(ZoneID(display: "one", keys: spanKeys), in: bounds)?.frame == narrower)
+        precondition(spanLayout.frame(for: "left", in: bounds)?.maxX == narrower.minX)
+        // Its bottom edge lies on no divider, and the divider inside it isn't an edge of the window.
+        precondition(layout.sharedEdge(at: CGPoint(x: span.midX, y: right.maxY), of: span, in: bounds,
+                                       spans: [spanKeys], topInset: { _ in 0 }) == nil)
+        // Without the span listed, a window of that size isn't recognised.
+        precondition(layout.sharedEdge(at: CGPoint(x: span.minX + 1, y: span.midY), of: span, in: bounds) == nil)
+        // Below a tab bar: the window starts 30 pt down and is still found.
+        let insetSpan = CGRect(x: span.minX, y: span.minY + 30, width: span.width, height: span.height - 30)
+        let insetEdge = layout.sharedEdge(at: CGPoint(x: insetSpan.minX + 1, y: insetSpan.midY), of: insetSpan, in: bounds,
+                                          spans: [spanKeys], topInset: { $0.count > 1 ? 30 : 0 })
+        precondition(insetEdge?.divider.axis == .columns && insetEdge?.leading == true)
     }
 
     static func checkCustomLayout() {
@@ -377,6 +414,42 @@ struct CoreChecks {
                                      in: bounds, topInset: inset) == nil)
     }
 
+    static func checkTabStrip() {
+        // Three tabs of 100 pt starting at 10.
+        precondition(TabStrip.index(at: 9.9, start: 10, step: 100, count: 3) == nil)
+        precondition(TabStrip.index(at: 10, start: 10, step: 100, count: 3) == 0)
+        precondition(TabStrip.index(at: 109.9, start: 10, step: 100, count: 3) == 0)
+        precondition(TabStrip.index(at: 110, start: 10, step: 100, count: 3) == 1)
+        precondition(TabStrip.index(at: 309.9, start: 10, step: 100, count: 3) == 2)
+        precondition(TabStrip.index(at: 310, start: 10, step: 100, count: 3) == nil)
+        precondition(TabStrip.index(at: 50, start: 10, step: 0, count: 3) == nil)
+        precondition(TabStrip.index(at: 50, start: 10, step: 100, count: 0) == nil)
+        // Spring-loading delay: the system value within bounds, else half a second.
+        precondition(TabStrip.springDelay(nil) == 0.5 && TabStrip.springDelay(0) == 0.5 && TabStrip.springDelay(.nan) == 0.5)
+        precondition(TabStrip.springDelay(0.668) == 0.668)
+        precondition(TabStrip.springDelay(0.05) == 0.2 && TabStrip.springDelay(9) == 1.5)
+    }
+
+    static func checkTabsCovered() {
+        let zone = CGRect(x: 0, y: 30, width: 1368, height: 1604)
+        let strip = StackFrames.tabBarFrame(zone: zone)
+        let front = (pid: Int32(1), frame: StackFrames.windowFrame(zone: zone, style: .tabBar, members: 2))
+        // Nothing in front, or a window over the middle of the zone only: the tabs stay.
+        precondition(!StackFrames.tabsCovered(strip, front: front, inFront: []))
+        precondition(!StackFrames.tabsCovered(strip, front: front, inFront: [(2, CGRect(x: 600, y: 300, width: 640, height: 452))]))
+        // A window lying on the strip hides them.
+        precondition(StackFrames.tabsCovered(strip, front: front, inFront: [(2, CGRect(x: 200, y: 35, width: 640, height: 452))]))
+        // A window that only grazes the strip (under 6 pt) doesn't.
+        precondition(!StackFrames.tabsCovered(strip, front: front, inFront: [(2, CGRect(x: 200, y: 56, width: 640, height: 452))]))
+        // The front app's own popup inside its window doesn't, even near the top; another app's does.
+        let popup = CGRect(x: 300, y: 62, width: 600, height: 400)
+        precondition(!StackFrames.tabsCovered(strip, front: front, inFront: [(1, popup)]))
+        precondition(!StackFrames.tabsCovered(CGRect(x: 600, y: 70, width: 120, height: 30), front: front, inFront: [(1, popup)]))
+        precondition(StackFrames.tabsCovered(CGRect(x: 600, y: 70, width: 120, height: 30), front: front, inFront: [(3, popup)]))
+        // A window of the same app that reaches outside the front window (another browser window) does.
+        precondition(StackFrames.tabsCovered(strip, front: front, inFront: [(1, CGRect(x: 100, y: 20, width: 500, height: 400))]))
+    }
+
     static func checkKeptSizeFrames() {
         // Right half of a 3008 × 1634 display below a 30 pt menu bar, holding two windows in Tab bar style.
         let usable = CGRect(x: 0, y: 30, width: 3008, height: 1604)
@@ -433,6 +506,65 @@ struct CoreChecks {
         precondition(!optionShift.matches([.maskAlternate, .maskShift, .maskCommand]))
         // Caps Lock and other non-modifier flags don't matter.
         precondition(optionShift.matches([.maskAlternate, .maskShift, .maskAlphaShift, .maskNonCoalesced]))
+    }
+
+    static func checkStackMemory() {
+        let zone = CGRect(x: 1504, y: 60, width: 1504, height: 1574)
+        func saved(_ bundle: String?, pid: Int32, number: UInt32?, title: String?, frame: CGRect = zone) -> SavedStackWindow {
+            SavedStackWindow(bundleID: bundle, pid: pid, windowNumber: number, title: title, frame: frame,
+                             restoreSize: CGSize(width: 800, height: 600))
+        }
+        func open(_ bundle: String?, pid: Int32, number: UInt32?, title: String?, frame: CGRect = zone) -> OpenWindow {
+            OpenWindow(bundleID: bundle, pid: pid, windowNumber: number, title: title, frame: frame)
+        }
+        let elsewhere = CGRect(x: 100, y: 100, width: 700, height: 500)
+        // Same process and window number: certain, even with a new title and frame.
+        precondition(StackMemory.score(saved("a", pid: 10, number: 5, title: "Old"),
+                                       open("a", pid: 10, number: 5, title: "New", frame: elsewhere)) == 1_000)
+        // Same process, different number: a different window, however alike.
+        precondition(StackMemory.score(saved("a", pid: 10, number: 5, title: "T"), open("a", pid: 10, number: 6, title: "T")) == nil)
+        // App relaunched (new process): same app and title or frame.
+        precondition(StackMemory.score(saved("a", pid: 10, number: 5, title: "T"), open("a", pid: 11, number: 9, title: "T")) == 70)
+        precondition(StackMemory.score(saved("a", pid: 10, number: 5, title: "T"),
+                                       open("a", pid: 11, number: 9, title: "Other", frame: elsewhere)) == nil)
+        precondition(StackMemory.score(saved("a", pid: 10, number: 5, title: "T"), open("b", pid: 11, number: 9, title: "T")) == nil)
+        // An empty title says nothing.
+        precondition(StackMemory.score(saved("a", pid: 10, number: nil, title: ""),
+                                       open("a", pid: 11, number: nil, title: "", frame: elsewhere)) == nil)
+        // No bundle: the process has to be the same.
+        precondition(StackMemory.score(saved(nil, pid: 10, number: nil, title: "T"), open(nil, pid: 10, number: nil, title: "T")) == 80)
+        precondition(StackMemory.score(saved(nil, pid: 10, number: nil, title: "T"), open(nil, pid: 12, number: nil, title: "T")) == nil)
+
+        // One to one, surest first: two windows of one app at the zone frame are told apart by title,
+        // and the window number wins over a title that moved to another window.
+        let savedWindows = [saved("mail", pid: 3, number: nil, title: "Inbox"),
+                            saved("mail", pid: 3, number: nil, title: "Drafts"),
+                            saved("notes", pid: 4, number: 40, title: "List")]
+        let openWindows = [open("mail", pid: 7, number: 70, title: "Drafts"),
+                           open("notes", pid: 4, number: 41, title: "List"),
+                           open("notes", pid: 4, number: 40, title: "Renamed"),
+                           open("mail", pid: 7, number: 71, title: "Inbox")]
+        precondition(StackMemory.match(savedWindows, to: openWindows) == [0: 3, 1: 0, 2: 2])
+        // A saved window with no counterpart stays unmatched; an open window is never used twice.
+        let twins = [saved("a", pid: 1, number: nil, title: "Same"), saved("a", pid: 1, number: nil, title: "Same")]
+        precondition(StackMemory.match(twins, to: [open("a", pid: 2, number: nil, title: "Same")]) == [0: 0])
+
+        // Saved stacks round-trip through JSON.
+        let stacks = SavedStacks(stacks: [SavedStack(display: "d", keys: ["left", "right"], windows: savedWindows, selected: 1)])
+        let data = try! JSONEncoder().encode(stacks)
+        precondition(try! JSONDecoder().decode(SavedStacks.self, from: data) == stacks)
+        precondition(stacks.stacks[0].zone == ZoneID(display: "d", keys: ["left", "right"]))
+
+        // Rebuilding order and selection.
+        var memory = WindowStacks()
+        let key = ZoneID(display: "d", key: "right")
+        let a = WindowID(), b = WindowID(), c = WindowID(), late = WindowID()
+        for id in [c, late, a, b] { memory.place(id, in: key, frame: zone) }
+        memory.arrange(key, order: [a, b, c], selected: b)
+        precondition(memory.members(in: key).map(\.id) == [a, b, c, late])
+        precondition(memory.selectedWindow(in: key) == b)
+        memory.arrange(key, order: [c], selected: WindowID())
+        precondition(memory.members(in: key).map(\.id) == [c, a, b, late] && memory.selectedWindow(in: key) == b)
     }
 
     static func checkPointerResize() {

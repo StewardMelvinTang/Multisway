@@ -100,6 +100,16 @@ final class StackBar {
     }
 
     #if DEBUG
+    /// For the Debug command runner: the centre of tab `index` of the stack in `zone`, in AppKit coordinates.
+    func debugTabCenter(_ zone: ZoneID, index: Int) -> CGPoint? {
+        pills[zone]?.debugTabCenter(index)
+    }
+
+    /// For the Debug command runner: the first tab that isn't selected.
+    func debugUnselectedTab(_ zone: ZoneID) -> Int? {
+        visible[zone].flatMap { snapshot in snapshot.choices.firstIndex { $0.id != snapshot.selected } }
+    }
+
     /// For the Debug command runner: each visible panel's kind and frame (AppKit coordinates).
     var debugPanels: [String] {
         pills.compactMap { zone, pill in
@@ -196,6 +206,17 @@ private final class StackPill: NSObject {
 
     var isVisible: Bool { panel?.isVisible == true }
     #if DEBUG
+    func debugTabCenter(_ index: Int) -> CGPoint? {
+        guard let panel, panel.isVisible else { return nil }
+        if model.tabBar {
+            let tabs = model.tabBarTabs()
+            return CGPoint(x: panel.frame.minX + tabs.start + tabs.step * (CGFloat(index) + 0.5),
+                           y: panel.frame.maxY - tabs.height / 2)
+        }
+        let tabs = model.pillTabs(vertical: false)
+        return CGPoint(x: pillFrame.minX + tabs.start + tabs.step * (CGFloat(index) + 0.5), y: pillFrame.midY)
+    }
+
     var debugPanel: String? {
         guard let panel, panel.isVisible else { return nil }
         let f = model.tabBar ? panel.frame : pillFrame
@@ -304,6 +325,10 @@ private final class StackPill: NSObject {
 
     func hide() {
         if picking { endPicking() }
+        springWork?.cancel()
+        springWork = nil
+        dropSession = nil
+        model.dropTarget = nil
         panel?.orderOut(nil)
         finishFade()
         if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
@@ -351,6 +376,122 @@ private final class StackPill: NSObject {
         layoutPanel()
     }
 
+
+    // MARK: Files dragged onto the tabs
+
+    /// One drag of files over this pill or tab bar.
+    private struct DropSession {
+        let sequence: Int
+        let urls: [URL]
+        /// Whether each app (by process) can open every dragged file, worked out once per drag.
+        var opens: [pid_t: Bool] = [:]
+        var tab: Int?
+        /// The tab whose window this drag already raised.
+        var sprung: Int?
+    }
+
+    private var dropSession: DropSession?
+    private var springWork: DispatchWorkItem?
+
+    /// The same path as clicking the tab: the highlight moves at once, then the window is raised.
+    private func activate(_ id: WindowID) {
+        select(id)
+        onSelect?(id)
+    }
+
+    /// The tab at `point` (panel coordinates, top-left origin), or nil.
+    private func tabIndex(at point: CGPoint) -> Int? {
+        guard let count = model.snapshot?.choices.count, count > 0 else { return nil }
+        if tabBar {
+            let tabs = model.tabBarTabs()
+            guard point.y >= 0, point.y <= tabs.height else { return nil }
+            return TabStrip.index(at: point.x, start: tabs.start, step: tabs.step, count: count)
+        }
+        let local = CGPoint(x: point.x - model.origin.x, y: point.y - model.origin.y)
+        guard CGRect(origin: .zero, size: model.size).contains(local) else { return nil }
+        let vertical = model.docking >= 0.5
+        let tabs = model.pillTabs(vertical: vertical)
+        guard (vertical ? local.x : local.y) <= tabs.across + 8 * model.scale else { return nil }
+        return TabStrip.index(at: vertical ? local.y : local.x, start: tabs.start, step: tabs.step, count: count)
+    }
+
+    /// True when the app of the tab's window can open every dragged file.
+    private func opens(_ index: Int) -> Bool {
+        guard var session = dropSession, let choice = model.snapshot?.choices[safe: index] else { return false }
+        if let known = session.opens[choice.pid] { return known }
+        var result = false
+        if let app = NSRunningApplication(processIdentifier: choice.pid)?.bundleURL?.resolvingSymlinksInPath().path {
+            result = session.urls.allSatisfy { url in
+                NSWorkspace.shared.urlsForApplications(toOpen: url).contains { $0.resolvingSymlinksInPath().path == app }
+            }
+        }
+        session.opens[choice.pid] = result
+        dropSession = session
+        return result
+    }
+
+    func dragMoved(_ info: NSDraggingInfo, at point: CGPoint) -> NSDragOperation {
+        guard let panel, panel.isVisible, picking == false, drag == nil else { return [] }
+        if dropSession?.sequence != info.draggingSequenceNumber {
+            let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+                                                           options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+            guard !urls.isEmpty else { dragEnded(); return [] }
+            springWork?.cancel()
+            dropSession = DropSession(sequence: info.draggingSequenceNumber, urls: urls)
+            if !tabBar { setExpanded(true) }
+        }
+        let index = tabIndex(at: point)
+        if index != dropSession?.tab {
+            dropSession?.tab = index
+            springWork?.cancel()
+            springWork = nil
+            let springs = UserDefaults.standard.object(forKey: "com.apple.springing.enabled") as? Bool != false
+            if springs, let index, index != dropSession?.sprung, let id = model.snapshot?.choices[safe: index]?.id {
+                // Resting on a tab raises its window, as the Dock and Finder spring-load. The drag goes on,
+                // so the files can be dropped into the window itself.
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self, self.dropSession?.tab == index else { return }
+                    self.dropSession?.sprung = index
+                    self.activate(id)
+                }
+                springWork = work
+                let delay = TabStrip.springDelay(UserDefaults.standard.object(forKey: "com.apple.springing.delay") as? Double)
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            }
+        }
+        let accepts = index.map(opens) ?? false
+        let target = index.map { StackBarModel.DropTarget(index: $0, accepts: accepts) }
+        if model.dropTarget != target { model.dropTarget = target }
+        return accepts ? .copy : []
+    }
+
+    func canDrop(_ info: NSDraggingInfo, at point: CGPoint) -> Bool {
+        guard dropSession?.sequence == info.draggingSequenceNumber, let index = tabIndex(at: point) else { return false }
+        return opens(index)
+    }
+
+    /// Opens the files with the tab's app, as dropping them on its Dock icon would. The app decides
+    /// which of its windows gets them; its window in this stack is raised first.
+    func drop(_ info: NSDraggingInfo, at point: CGPoint) -> Bool {
+        guard canDrop(info, at: point), let session = dropSession, let index = tabIndex(at: point),
+              let choice = model.snapshot?.choices[safe: index],
+              let app = NSRunningApplication(processIdentifier: choice.pid)?.bundleURL else { return false }
+        if session.sprung != index { activate(choice.id) }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.open(session.urls, withApplicationAt: app, configuration: configuration)
+        dragEnded()
+        return true
+    }
+
+    func dragEnded() {
+        springWork?.cancel()
+        springWork = nil
+        guard dropSession != nil || model.dropTarget != nil else { return }
+        dropSession = nil
+        model.dropTarget = nil
+        updateProximity(at: NSEvent.mouseLocation)
+    }
 
     // MARK: Stack picker
 
@@ -470,8 +611,7 @@ private final class StackPill: NSObject {
         window.isReleasedWhenClosed = false
         let host = StackBarHost(rootView: StackBarContent(model: model, onSelect: { [weak self] id in
             guard let self, self.drag?.moving != true, !self.suppressClick else { return }
-            self.select(id)
-            self.onSelect?(id)
+            self.activate(id)
         }, onDismiss: { [weak self] in
             self?.dismiss()
         }, onToggleStyle: { [weak self] in
@@ -480,6 +620,9 @@ private final class StackPill: NSObject {
         }))
         // The panel owns geometry. Don't let SwiftUI's changing ideal size also resize it.
         host.sizingOptions = []
+        // Files dragged from Finder or any app: spring-loading and drops on a tab.
+        host.drops = self
+        host.registerForDraggedTypes([.fileURL])
         window.contentView = host
         panel = window
         return window
@@ -601,7 +744,8 @@ private final class StackPill: NSObject {
         // the pill grows inward from a screen edge.
         let collapsed = frame(expansion: 0, docking: dockTarget)
         let hitFrame = expanded ? collapsed.union(frame(expansion: 1, docking: dockTarget)) : collapsed
-        setExpanded(picking || StackPillPlacement.hoverBounds(hitFrame, expanded: expanded).contains(pointer))
+        setExpanded(picking || dropSession != nil
+                    || StackPillPlacement.hoverBounds(hitFrame, expanded: expanded).contains(pointer))
     }
 
     private func setExpanded(_ expanded: Bool) {
@@ -756,6 +900,7 @@ private final class StackPill: NSObject {
         let right = (reach.maxX * scale).rounded(.up) / scale
         let canvas = CGRect(x: envelope.minX, y: envelope.minY, width: right - envelope.minX, height: top - envelope.minY)
         pillFrame = aligned
+        if let zone = model.snapshot?.zone { StackOverlayRegions.set(WindowDisplay.appKitFrame(aligned), for: zone) }
         model.size = aligned.size
         model.canvas = canvas.size
         model.origin = CGPoint(x: aligned.minX - canvas.minX, y: canvas.maxY - aligned.maxY)
@@ -771,7 +916,43 @@ private final class StackPanel: NSPanel {
 }
 
 private final class StackBarHost<Content: View>: NSHostingView<Content> {
+    /// Files dragged over the tabs (`StackPill`'s drop handling).
+    weak var drops: StackPill?
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// The drag's position in the panel, top-left origin.
+    private func location(_ sender: NSDraggingInfo) -> CGPoint {
+        var point = convert(sender.draggingLocation, from: nil)
+        if !isFlipped { point.y = bounds.height - point.y }
+        return point
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        drops?.dragMoved(sender, at: location(sender)) ?? []
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        drops?.dragMoved(sender, at: location(sender)) ?? []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        drops?.dragEnded()
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        drops?.dragEnded()
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        drops?.canDrop(sender, at: location(sender)) ?? false
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        drops?.drop(sender, at: location(sender)) ?? false
+    }
+
+    override func wantsPeriodicDraggingUpdates() -> Bool { true }
 }
 
 @MainActor
@@ -804,6 +985,37 @@ private final class StackBarModel {
     var icons: [pid_t: NSImage] = [:]
     /// Drawn as a tab bar strip instead of a pill.
     var tabBar = false
+    /// The tab under files being dragged over the stack, and whether a drop there would open them.
+    var dropTarget: DropTarget?
+
+    struct DropTarget: Equatable {
+        let index: Int
+        let accepts: Bool
+    }
+
+    static let tabBarControlWidth: CGFloat = 30
+
+    /// The pill's tabs, in the pill's own coordinates (top-left): where the first starts along the
+    /// strip, the step from one to the next, and their size across. Tabs shrink to fit rather than scroll.
+    func pillTabs(vertical: Bool) -> (start: CGFloat, step: CGFloat, across: CGFloat) {
+        let size = vertical ? self.vertical : horizontal
+        let count = CGFloat(max(1, snapshot?.choices.count ?? 1))
+        let inset = 4 * scale
+        let controls = expansion > 0 ? 2 * close : 0
+        let along = max(0, (vertical ? size.height : size.width) - controls - 2 * inset)
+        let step = min(vertical ? row : tab, along / count)
+        return (inset, step, vertical ? size.width - 8 * scale : row)
+    }
+
+    /// The tab bar's tabs: where the first starts, each one's width, and the bar's height (the panel
+    /// reaches one window-corner radius below it).
+    func tabBarTabs() -> (start: CGFloat, step: CGFloat, height: CGFloat) {
+        let radius = TabStripShape.windowCornerRadius
+        let side = max(6, radius * 0.6)
+        let count = CGFloat(max(1, snapshot?.choices.count ?? 1))
+        let available = max(0, size.width - Self.tabBarControlWidth - side - 4)
+        return (side, available / count, max(0, size.height - radius))
+    }
 
     var row: CGFloat { (30 + 4 * expansion) * scale }
     var tab: CGFloat { (30 + 100 * expansion) * scale }
@@ -876,30 +1088,26 @@ private struct StackBarContent: View {
     }
 
     private func strip(vertical: Bool) -> some View {
-        let axis: Axis.Set = vertical ? .vertical : .horizontal
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         let size = vertical ? model.vertical : model.horizontal
+        // Tabs shrink to fit rather than scroll: a scroll view here started scrolling (and flashed its
+        // scroller) whenever the animated size made the tabs a fraction larger than the pill, which
+        // showed as a flicker on every hover. `pillTabs` is shared with the drop hit test.
+        let (inset, step, across) = model.pillTabs(vertical: vertical)
+        let count = CGFloat(max(1, model.snapshot?.choices.count ?? 1))
+        let along = step * count
         return layout {
-            ScrollViewReader { scroll in
-                ScrollView(axis) {
-                    layout {
-                        ForEach(model.snapshot?.choices ?? []) { choice in
-                            tab(choice, width: vertical ? size.width - 8 * model.scale : model.tab).id(choice.id)
-                        }
-                    }
-                    .background(alignment: .topLeading) { selectionHighlight(vertical: vertical, size: size) }
-                    .overlay(alignment: .topLeading) { selectionIndicator(vertical: vertical, size: size) }
-                    .padding(vertical ? .vertical : .horizontal, 4 * model.scale)
-                }
-                .scrollIndicators(.hidden)
-                .onChange(of: model.snapshot?.selected, initial: true) { previous, id in
-                    if let id {
-                        withAnimation(previous == nil || model.reduceMotion ? nil : .easeInOut(duration: 0.16)) {
-                            scroll.scrollTo(id)
-                        }
-                    }
+            layout {
+                ForEach(model.snapshot?.choices ?? []) { choice in
+                    tab(choice, width: vertical ? across : step, height: vertical ? step : model.row)
                 }
             }
+            .background(alignment: .topLeading) { selectionHighlight(vertical: vertical, step: step, across: across) }
+            .overlay(alignment: .topLeading) { selectionIndicator(vertical: vertical, step: step, across: across) }
+            .padding(vertical ? .vertical : .horizontal, inset)
+            .frame(width: vertical ? size.width : along + 2 * inset, height: vertical ? along + 2 * inset : size.height,
+                   alignment: .topLeading)
+            .clipped()
             if model.expansion > 0 {
                 let width = vertical ? size.width : model.close
                 let height = vertical ? model.close : size.height
@@ -952,14 +1160,14 @@ private struct StackBarContent: View {
     /// The tinted background of the selected tab. One shape that slides with `selectionPosition`, so
     /// switching windows moves it across instead of turning one tab off and another on.
     @ViewBuilder
-    private func selectionHighlight(vertical: Bool, size: CGSize) -> some View {
+    private func selectionHighlight(vertical: Bool, step: CGFloat, across: CGFloat) -> some View {
         if let selectionPosition = model.selectionPosition {
             let scale = model.scale
-            let step = vertical ? model.row : model.tab
-            let width = vertical ? size.width - 8 * scale : model.tab
+            let width = vertical ? across : step
+            let height = vertical ? step : model.row
             RoundedRectangle(cornerRadius: 6 * scale)
                 .fill(Color.accentColor.opacity(0.24))
-                .frame(width: max(0, width - 4 * scale), height: max(0, model.row - 6 * scale))
+                .frame(width: max(0, width - 4 * scale), height: max(0, height - 6 * scale))
                 .offset(x: 2 * scale + (vertical ? 0 : selectionPosition * step),
                         y: 3 * scale + (vertical ? selectionPosition * step : 0))
                 .allowsHitTesting(false)
@@ -968,16 +1176,16 @@ private struct StackBarContent: View {
     }
 
     @ViewBuilder
-    private func selectionIndicator(vertical: Bool, size: CGSize) -> some View {
+    private func selectionIndicator(vertical: Bool, step: CGFloat, across: CGFloat) -> some View {
         if let selectionPosition = model.selectionPosition {
             let scale = model.scale
-            let step = vertical ? model.row : model.tab
-            let width = vertical ? size.width - 8 * scale : model.tab
+            let width = vertical ? across : step
+            let height = vertical ? step : model.row
             Capsule()
                 .fill(Color.accentColor)
                 .frame(width: 12 * scale, height: 2)
                 .offset(x: (width - 12 * scale) / 2 + (vertical ? 0 : selectionPosition * step),
-                        y: model.row - 7 + (vertical ? selectionPosition * step : 0))
+                        y: height - 7 + (vertical ? selectionPosition * step : 0))
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -989,7 +1197,7 @@ private struct StackBarContent: View {
             || choice.appName.localizedCaseInsensitiveContains(filter)
     }
 
-    private func tab(_ choice: StackChoice, width: CGFloat) -> some View {
+    private func tab(_ choice: StackChoice, width: CGFloat, height rowHeight: CGFloat) -> some View {
         let selected = choice.id == model.snapshot?.selected
         let scale = model.scale
         // 1 on the selected tab, 0 elsewhere, and in between while the selection slides. It drives the
@@ -1000,9 +1208,7 @@ private struct StackBarContent: View {
             onSelect(choice.id)
         } label: {
             ZStack(alignment: .leading) {
-                Text(choice.title)
-                    .font(Font(NSFont.systemFont(ofSize: 12 * scale, weight: NSFont.Weight(0.3 * emphasis)) as CTFont))
-                    .lineLimit(1)
+                TabTitle(text: choice.title, size: 12 * scale, emphasis: emphasis)
                     .padding(.leading, 28 * scale)
                     .padding(.trailing, 6 * scale)
                     .opacity(model.titleOpacity)
@@ -1026,16 +1232,16 @@ private struct StackBarContent: View {
                 }
                 .padding(.leading, (5 + 2 * model.expansion) * scale)
             }
-            .frame(width: max(0, width - 4 * scale), height: model.row - 6 * scale, alignment: .leading)
+            .frame(width: max(0, width - 4 * scale), height: max(0, rowHeight - 6 * scale), alignment: .leading)
             .clipped()
             .background {
-                if hovered == choice.id, !selected {
+                if (hovered == choice.id || model.dropTarget?.index == Int(index)), !selected {
                     RoundedRectangle(cornerRadius: 6 * scale).fill(Color.primary.opacity(0.1))
                 }
             }
             .overlay {
-                // The stack picker's keyboard highlight.
-                if model.pickerIndex == Int(index) {
+                // The stack picker's keyboard highlight, or a file drop that this tab's app would open.
+                if model.pickerIndex == Int(index) || model.dropTarget == .init(index: Int(index), accepts: true) {
                     RoundedRectangle(cornerRadius: 6 * scale).strokeBorder(Color.accentColor, lineWidth: 2)
                 }
             }
@@ -1053,7 +1259,7 @@ private struct StackBarContent: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .frame(width: width, height: model.row)
+        .frame(width: width, height: rowHeight)
         .onHover { inside in
             if inside { hovered = choice.id }
             else if hovered == choice.id { hovered = nil }
@@ -1076,15 +1282,12 @@ private struct TabBarContent: View {
     let onToggleStyle: () -> Void
     @State private var hovered: WindowID?
 
-    private static let controlWidth: CGFloat = 30
+    private static let controlWidth = StackBarModel.tabBarControlWidth
 
     var body: some View {
         let choices = model.snapshot?.choices ?? []
         let radius = TabStripShape.windowCornerRadius
-        let barHeight = max(0, model.size.height - radius)
-        let side = max(6, radius * 0.6)
-        let available = max(0, model.size.width - Self.controlWidth - side - 4)
-        let tabWidth = choices.isEmpty ? 0 : available / CGFloat(choices.count)
+        let (side, tabWidth, barHeight) = model.tabBarTabs()
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 HStack(spacing: 0) {
@@ -1180,22 +1383,19 @@ private struct TabBarContent: View {
                             .offset(x: 2, y: -2)
                     }
                 }
-                Text(choice.title)
-                    .font(Font(NSFont.systemFont(ofSize: 12, weight: NSFont.Weight(0.3 * weight)) as CTFont))
+                TabTitle(text: choice.title, size: 12, emphasis: weight)
                     .foregroundStyle(Color.primary.opacity(0.6 + 0.4 * weight))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
             }
             .padding(.horizontal, 10)
             .frame(width: max(0, width - 4), height: height)
             .background {
-                if hovered == choice.id, weight < 0.5 {
-                    shape.fill(Color.primary.opacity(0.06))
+                if hovered == choice.id || model.dropTarget?.index == index, weight < 0.5 {
+                    shape.fill(Color.primary.opacity(model.dropTarget?.index == index ? 0.1 : 0.06))
                 }
             }
             .overlay {
-                // The stack picker's keyboard highlight.
-                if model.pickerIndex == index {
+                // The stack picker's keyboard highlight, or a file drop that this tab's app would open.
+                if model.pickerIndex == index || model.dropTarget == .init(index: index, accepts: true) {
                     shape.strokeBorder(Color.accentColor, lineWidth: 2)
                 }
             }
@@ -1234,6 +1434,27 @@ private struct TabBarContent: View {
         let filter = model.filter.trimmingCharacters(in: .whitespaces)
         return filter.isEmpty || choice.title.localizedCaseInsensitiveContains(filter)
             || choice.appName.localizedCaseInsensitiveContains(filter)
+    }
+}
+
+/// A tab's title, regular when unselected and semibold when selected, cross-faded while the highlight
+/// slides. Each weight is laid out on its own and shortened with "…" to the room it has. A font whose
+/// weight changed continuously was measured at one weight and drawn at another, so the bolder title
+/// ran past its tab and was cut off at the right instead of being shortened.
+private struct TabTitle: View {
+    let text: String
+    let size: CGFloat
+    let emphasis: CGFloat
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Text(text).font(.system(size: size, weight: .regular)).opacity(Double(1 - emphasis))
+            Text(text).font(.system(size: size, weight: .semibold)).opacity(Double(emphasis))
+        }
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
     }
 }
 
@@ -1323,3 +1544,7 @@ enum StackBarPreview {
     }
 }
 #endif
+
+private extension Array {
+    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+}

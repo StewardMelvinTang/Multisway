@@ -176,6 +176,21 @@ struct WindowStacks {
         if lastUsedZone == source { lastUsedZone = target }
     }
 
+    /// Puts the zone's members in `order` (members not listed keep their relative order, after those
+    /// that are) and selects `selected` when it is a member. Used to rebuild a stack after a relaunch.
+    mutating func arrange(_ zone: ZoneID, order: [WindowID], selected: WindowID?) {
+        guard var stack = zones[zone] else { return }
+        let rank = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
+        let indexed = stack.members.enumerated().map { ($0, $1) }
+        stack.members = indexed.sorted { lhs, rhs in
+            let left = rank[lhs.1.id] ?? order.count + lhs.0
+            let right = rank[rhs.1.id] ?? order.count + rhs.0
+            return left < right
+        }.map(\.1)
+        if let selected, stack.members.contains(where: { $0.id == selected }) { stack.cursor = .window(selected) }
+        zones[zone] = stack
+    }
+
     mutating func updateFrame(of id: WindowID, in zone: ZoneID, to frame: CGRect) {
         guard let index = zones[zone]?.members.firstIndex(where: { $0.id == id }) else { return }
         guard let member = zones[zone]?.members[index] else { return }

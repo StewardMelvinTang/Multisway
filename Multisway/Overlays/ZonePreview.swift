@@ -36,7 +36,8 @@ final class ZonePreview {
         } else {
             window = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                              backing: .buffered, defer: true)
-            window.level = .floating
+            // One level above the stack pills and tab bars (`.floating`), which stay visible underneath.
+            window.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
             window.isOpaque = false
             window.backgroundColor = .clear
             window.hasShadow = false

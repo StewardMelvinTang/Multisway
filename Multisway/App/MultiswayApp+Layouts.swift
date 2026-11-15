@@ -36,6 +36,16 @@ extension MultiswayApp {
         if AccessibilityPermission.isGranted { perform(.layout) }
     }
 
+    /// After a divider drag (a desktop grip or a window's own edge): save the layouts, and re-place the
+    /// windows of other displays that use the dragged layout.
+    func finishLayoutDrag() {
+        if layoutSavePending { persistLayouts() }
+        if layoutReflowPending {
+            layoutReflowPending = false
+            if AccessibilityPermission.isGranted { perform(.layout) }
+        }
+    }
+
     func persistLayouts() {
         #if DEBUG
         if DebugSnapshots.persistenceDisabled { layoutSavePending = false; return }
@@ -150,12 +160,16 @@ extension MultiswayApp {
     func acceptLinkedLayout(previous: DisplayLayouts, proposed: DisplayLayouts, display: String,
                                     changed: WindowLayout) {
         guard displayLayouts == previous else { return }
-        if WindowLayout.presets.contains(where: { $0.id == changed.id }) {
-            adjustedPresets[display] = changed
-            layoutSavePending = true
-        } else {
-            layouts.update(changed, select: false)
-            layoutSavePending = true
+        // A divider dragged on the desktop changes the layout itself, as the zone editor would: a
+        // built-in layout becomes customized (Reset to Default in the editor brings the original back).
+        // It is saved when the drag ends (`finishLayoutDrag`) and survives a relaunch.
+        layouts.update(changed, select: false)
+        adjustedPresets[display] = nil
+        layoutSavePending = true
+        // Another display using the same layout has new zones too; its windows follow when the drag ends.
+        let current = displayLayouts
+        if WindowDisplay.connected.contains(where: { $0.id != display && current.layout(for: $0.id).id == changed.id }) {
+            layoutReflowPending = true
         }
         refreshStackBar()
         if dividers.isVisible { dividers.show(proposed, displays: WindowDisplay.connected) }

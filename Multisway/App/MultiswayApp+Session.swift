@@ -22,6 +22,8 @@ extension MultiswayApp {
             } else if let pid = app?.processIdentifier {
                 windows.retryRecovery(for: pid, layout: displayLayouts, displays: displays)
                 if pid != ProcessInfo.processInfo.processIdentifier {
+                    // Saved stack windows of this app that weren't found at launch.
+                    windows.restorePendingStacks(pids: [pid], layout: displayLayouts, displays: displays)
                     // The activated app may publish or restore its window a moment later.
                     windows.adoptMatchingWindows(pids: [pid], layout: displayLayouts, displays: displays)
                     windows.adoptMatchingWindows(pids: [pid], layout: displayLayouts, displays: displays, after: 450)
@@ -59,6 +61,8 @@ extension MultiswayApp {
               app.activationPolicy == .regular else { return }
         // Apps restore their windows over the first second or two after launch.
         for delay in [600, 1_500, 3_000] {
+            windows.restorePendingStacks(pids: [app.processIdentifier], layout: displayLayouts,
+                                         displays: WindowDisplay.connected, after: delay)
             windows.adoptMatchingWindows(pids: [app.processIdentifier], layout: displayLayouts,
                                          displays: WindowDisplay.connected, after: delay)
         }
@@ -142,6 +146,12 @@ extension MultiswayApp {
             let sessionIsSettling = ProcessInfo.processInfo.systemUptime < self.sessionRecoveryDeadline
             self.windows.recoverDisplays(displays, layout: self.displayLayouts, revision: revision,
                                          resumedSession: sessionIsSettling)
+            // Once, at launch: rebuild the stacks saved when Multisway last quit, before auto-join
+            // picks up windows on its own (both run in order on the window queue).
+            if !self.stacksRestoreRequested {
+                self.stacksRestoreRequested = true
+                self.windows.restoreSavedStacks(self.savedStacks(), layout: self.displayLayouts, displays: displays)
+            }
             // Rebuild stacks from windows that already sit in a zone (launch, wake, display change).
             // A resumed session is still settling, so look again once windows have stopped moving.
             self.windows.adoptMatchingWindows(layout: self.displayLayouts, displays: displays)

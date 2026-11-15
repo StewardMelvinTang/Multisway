@@ -190,6 +190,15 @@ enum Brand {
     static let mist = Color(red: 0xF4 / 255, green: 0xF7 / 255, blue: 0xFB / 255)
 }
 
+/// Rebuild stacks after Multisway relaunches from the saved stacks (`SavedStacks`). On by default.
+enum RestoreStacksPreference {
+    static let key = "restoreStacks"
+
+    static var enabled: Bool {
+        UserDefaults.standard.object(forKey: key) as? Bool ?? true
+    }
+}
+
 /// Apps Multisway's snapping and stacks leave alone, by bundle identifier. Stored as JSON in UserDefaults.
 /// Moving and resizing from anywhere has its own list (`PointerExclusions`).
 enum AppExclusions {

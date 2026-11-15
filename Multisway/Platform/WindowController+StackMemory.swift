@@ -1,0 +1,210 @@
+import AppKit
+@preconcurrency import ApplicationServices
+import os
+
+// Stacks across a relaunch of Multisway: which windows were in which zone, in which order, and which
+// was selected. Saved a moment after stacks change and when Multisway quits; rebuilt once at launch,
+// before auto-join, by matching the open windows (`StackMemory.match`).
+//
+// Windows of apps that aren't open yet stay pending for `pendingLifetime`, and are looked for again
+// when such an app launches or activates. Nothing polls. Apps that were quit are not reopened.
+extension WindowController {
+    /// How long saved windows that weren't found at launch are still looked for.
+    static let pendingLifetime: TimeInterval = 180
+
+    // MARK: Saving
+
+    /// Called from `notifyStackChanged`: saves the stacks once things have been quiet for a moment.
+    func scheduleStackSave() {
+        guard stackMemoryReady, saveStackData != nil, !stackSaveScheduled else { return }
+        stackSaveScheduled = true
+        queue.asyncAfter(deadline: .now() + 1.5) {
+            self.stackSaveScheduled = false
+            self.saveStacks()
+        }
+    }
+
+    /// Saves at once (when Multisway quits). Waits for the window queue, so call it only at the end.
+    func saveStacksNow() {
+        queue.sync { self.saveStacks() }
+    }
+
+    private func saveStacks() {
+        guard stackMemoryReady, let save = saveStackData, permissionAvailable() else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now > pendingSavedUntil { pendingSaved.removeAll() }
+        var saved = SavedStacks(stacks: currentSavedStacks())
+        // Windows still waiting for their app are kept, so a save shortly after launch doesn't forget them.
+        saved.stacks += pendingSaved
+        guard let data = try? JSONEncoder().encode(saved) else { return }
+        save(data)
+    }
+
+    private func currentSavedStacks() -> [SavedStack] {
+        let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []).compactMap { info -> (pid: pid_t, frame: CGRect, number: UInt32)? in
+                guard let window = Self.serverWindow(info), window.layer == 0,
+                      let number = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value else { return nil }
+                return (window.pid, window.frame, number)
+            }
+        return stacks.occupiedZones.compactMap { zone in
+            let members = stacks.members(in: zone)
+            let selected = stacks.selectedWindow(in: zone)
+            var saved: [SavedStackWindow] = []
+            var selectedIndex: Int?
+            for member in members {
+                guard let window = self.windows[member.id] else { continue }
+                _ = AXUIElementSetMessagingTimeout(window.element, 0.05)
+                let frame = readFrame(of: window, timeout: 0.05) ?? member.frame
+                let numbers = onScreen.filter { $0.pid == window.pid && $0.frame.matchesWindowFrame(frame) }
+                if member.id == selected { selectedIndex = saved.count }
+                saved.append(SavedStackWindow(
+                    bundleID: NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier,
+                    pid: window.pid,
+                    windowNumber: numbers.count == 1 ? numbers[0].number : nil,
+                    title: attribute(window.element, kAXTitleAttribute, as: String.self),
+                    frame: member.frame,
+                    restoreSize: member.restoreSize))
+            }
+            guard !saved.isEmpty else { return nil }
+            return SavedStack(display: zone.display, keys: zone.keys, windows: saved, selected: selectedIndex)
+        }
+    }
+
+    // MARK: Restoring
+
+    /// Once, at launch: rebuilds the saved stacks from the windows that are open. Saving starts after
+    /// this, so an empty start never overwrites what was saved.
+    func restoreSavedStacks(_ saved: SavedStacks?, layout: DisplayLayouts, displays: [WindowDisplay]) {
+        queue.async {
+            defer { self.stackMemoryReady = true }
+            guard !self.stackMemoryReady, let saved, !saved.stacks.isEmpty, RestoreStacksPreference.enabled else { return }
+            self.pendingSaved = saved.stacks
+            self.pendingSavedUntil = ProcessInfo.processInfo.systemUptime + Self.pendingLifetime
+            if self.settledLayouts == nil {
+                self.settledLayouts = layout
+                self.settledDisplays = displays
+            }
+            self.restorePending(pids: nil, layout: layout, displays: displays)
+        }
+    }
+
+    /// Looks for saved windows that weren't found yet, in the apps with these processes (an app that
+    /// launched or became active), or in every app when nil.
+    func restorePendingStacks(pids: [pid_t], layout: DisplayLayouts, displays: [WindowDisplay], after delay: Int = 0) {
+        queue.asyncAfter(deadline: .now() + .milliseconds(delay)) {
+            self.restorePending(pids: pids, layout: layout, displays: displays)
+        }
+    }
+
+    private func restorePending(pids: [pid_t]?, layout: DisplayLayouts, displays: [WindowDisplay]) {
+        guard !pendingSaved.isEmpty else { return }
+        guard ProcessInfo.processInfo.systemUptime < pendingSavedUntil else {
+            pendingSaved.removeAll()
+            return
+        }
+        guard displaysAreReady, permissionAvailable(), dragTarget == nil, nativeDrag == nil,
+              edgeResize == nil, pointerResize == nil else { return }
+
+        // Only apps that have saved windows (by bundle, or the same process for an app without one),
+        // and only those not left alone.
+        let wanted = Set(pendingSaved.flatMap { $0.windows.compactMap(\.bundleID) })
+        let wantedPIDs = Set(pendingSaved.flatMap { $0.windows.map(\.pid) })
+        let own = ProcessInfo.processInfo.processIdentifier
+        let apps = NSWorkspace.shared.runningApplications.filter { app in
+            app.activationPolicy == .regular && app.processIdentifier != own
+                && (pids?.contains(app.processIdentifier) ?? true)
+                && (app.bundleIdentifier.map(wanted.contains) == true || wantedPIDs.contains(app.processIdentifier))
+                && !AppExclusions.excludes(pid: app.processIdentifier, .snapping)
+        }
+        guard !apps.isEmpty else { return }
+
+        let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []).compactMap { info -> (pid: pid_t, frame: CGRect, number: UInt32)? in
+                guard let window = Self.serverWindow(info), window.layer == 0,
+                      let number = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value else { return nil }
+                return (window.pid, window.frame, number)
+            }
+        var candidates: [(window: Window, open: OpenWindow)] = []
+        let deadline = DispatchTime.now() + .milliseconds(pids == nil ? 700 : 250)
+        for app in apps {
+            guard DispatchTime.now() < deadline else { break }
+            let pid = app.processIdentifier
+            let element = application(pid)
+            _ = AXUIElementSetMessagingTimeout(element, 0.1)
+            guard let elements = attribute(element, kAXWindowsAttribute, as: [AXUIElement].self) else { continue }
+            for element in elements.prefix(24) {
+                guard DispatchTime.now() < deadline else { break }
+                guard let window = standardWindow(element, pid: pid), let frame = readFrame(of: window) else { continue }
+                let numbers = onScreen.filter { $0.pid == pid && $0.frame.matchesWindowFrame(frame) }
+                candidates.append((window, OpenWindow(bundleID: app.bundleIdentifier, pid: pid,
+                                                      windowNumber: numbers.count == 1 ? numbers[0].number : nil,
+                                                      title: attribute(window.element, kAXTitleAttribute, as: String.self),
+                                                      frame: frame)))
+            }
+        }
+        guard !candidates.isEmpty else { return }
+
+        // Match every pending window at once, so two stacks never claim the same open window.
+        var flat: [(stack: Int, index: Int)] = []
+        for (s, stack) in pendingSaved.enumerated() {
+            for index in stack.windows.indices { flat.append((s, index)) }
+        }
+        let matches = StackMemory.match(flat.map { pendingSaved[$0.stack].windows[$0.index] },
+                                        to: candidates.map(\.open))
+        guard !matches.isEmpty else { return }
+
+        var restored: Set<Int> = []   // indexes into `flat`
+        var changed = false
+        for (s, stack) in pendingSaved.enumerated() {
+            guard let zone = stack.zone, let display = displays.first(where: { $0.id == zone.display }),
+                  let region = layout.layout(for: display.id).region(zone, in: display.usableBounds),
+                  !region.frame.isEmpty else { continue }
+            let found = flat.indices.filter { flat[$0].stack == s && matches[$0] != nil }
+            guard !found.isEmpty else { continue }
+            let others = stacks.members(in: zone).filter { member in
+                !found.contains { windows[member.id]?.matches(candidates[matches[$0]!].window) == true }
+            }.count
+            let target = StackFrames.windowFrame(zone: region.frame, style: stackStyle, members: others + found.count)
+            var order: [WindowID] = []
+            var selected: WindowID?
+            for f in found {
+                guard displaysAreCurrent else { return }
+                let savedWindow = stack.windows[flat[f].index]
+                let (window, open) = candidates[matches[f]!]
+                let id = self.id(for: window) ?? WindowID()
+                // A window that already fills the zone (or the space below its tab bar) stays put;
+                // anything else is moved in once, and left out if it can't be.
+                var frame = open.frame
+                if !StackFrames.matchesZone(open.frame, zone: region.frame, style: stackStyle) {
+                    guard let placed = place(window, from: open.frame, at: target, rollback: false) else { continue }
+                    frame = placed
+                }
+                if windows[id] == nil {
+                    windows[id] = window
+                    observe(window)
+                }
+                stacks.place(id, in: zone, frame: frame, restoreSize: savedWindow.restoreSize)
+                pendingRecovery.remove(id)
+                order.append(id)
+                if stack.selected == flat[f].index { selected = id }
+                restored.insert(f)
+            }
+            guard !order.isEmpty else { continue }
+            stacks.arrange(zone, order: order, selected: selected ?? order.last)
+            changed = true
+            log.info("Restored \(order.count, privacy: .public) window(s) into \(zone.keys.joined(separator: "+"), privacy: .public)")
+        }
+
+        // Keep only what is still missing.
+        var remaining = pendingSaved
+        for (s, _) in remaining.enumerated() {
+            let gone = Set(flat.indices.filter { flat[$0].stack == s && restored.contains($0) }.map { flat[$0].index })
+            let kept = remaining[s].windows.indices.filter { !gone.contains($0) }
+            remaining[s].selected = remaining[s].selected.flatMap { kept.firstIndex(of: $0) }
+            remaining[s].windows = kept.map { remaining[s].windows[$0] }
+        }
+        pendingSaved = remaining.filter { !$0.windows.isEmpty }
+        if changed { notifyStackChanged() }
+    }
+}

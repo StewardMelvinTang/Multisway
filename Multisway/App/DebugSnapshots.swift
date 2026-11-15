@@ -18,6 +18,8 @@ enum DebugSnapshots {
     static func scheduleCommands(app: MultiswayApp) {
         let defaults = UserDefaults.standard
         persistenceDisabled = defaults.bool(forKey: "MultiswayDebugNoPersist")
+        // Apply the test layout before the launch's display recovery (and stack restore) runs.
+        if let layout = defaults.string(forKey: "MultiswayDebugLayout") { app.chooseLayout(layout) }
         scheduleSweep(app: app)
         if let script = defaults.string(forKey: "MultiswayDebugCommands"), case let target = defaults.integer(forKey: "MultiswayDebugPID"), target > 0 {
             // Runs window commands against one app, e.g. "snap1,right,right,max,max,restore,left", 0.9 s apart.
@@ -27,9 +29,11 @@ enum DebugSnapshots {
                 let second = defaults.integer(forKey: "MultiswayDebugPID2")
                 for raw in script.split(separator: ",").map(String.init) {
                     try? await Task.sleep(for: .seconds(0.9))
-                    // "step@2" sends the step to the second app.
-                    let step = raw.hasSuffix("@2") ? String(raw.dropLast(2)) : raw
-                    let pid = raw.hasSuffix("@2") && second > 0 ? pid_t(second) : pid_t(target)
+                    // "step@2" and "step@3" send the step to the second or third app.
+                    let third = defaults.integer(forKey: "MultiswayDebugPID3")
+                    let step = raw.hasSuffix("@2") || raw.hasSuffix("@3") ? String(raw.dropLast(2)) : raw
+                    let pid = raw.hasSuffix("@2") && second > 0 ? pid_t(second)
+                        : raw.hasSuffix("@3") && third > 0 ? pid_t(third) : pid_t(target)
                     if step == "picker" {
                         print(String(format: "CMD %.4f picker", ProcessInfo.processInfo.systemUptime)); fflush(stdout)
                         app.showStackPicker(fromMenu: false)
@@ -62,6 +66,126 @@ enum DebugSnapshots {
                         app.windows.setStackStyle(style)
                         app.stackBar.style = style
                         app.applyPillVisibilityMode()
+                        continue
+                    }
+                    if step.hasPrefix("send:"), let display = app.layoutDisplay {
+                        // "send:right+lower-right" sends the window into that zone or span, like Send to Stack.
+                        let keys = step.dropFirst(5).split(separator: "+").map(String.init)
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        app.windows.perform(.sendTo(ZoneID(display: display, keys: keys)), pid: pid, menuToken: nil,
+                                            layout: app.displayLayouts, displays: WindowDisplay.connected)
+                        continue
+                    }
+                    if step.hasPrefix("dragfile:"), let display = app.layoutDisplay {
+                        // "dragfile:right:0/900|1/300|drop": press in the third app's window (a drag source),
+                        // drag onto tab 0 of the stack in zone "right", rest 900 ms, move to tab 1, rest
+                        // 300 ms, then drop there ("away" releases back over the source instead). Real
+                        // mouse events, so the window server runs a real drag session.
+                        let parts = step.split(separator: ":").map(String.init)
+                        let zone = ZoneID(display: display, key: parts[1])
+                        let top = NSScreen.screens.first?.frame.maxY ?? 0
+                        let sourcePID = pid_t(defaults.integer(forKey: "MultiswayDebugPID3"))
+                        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+                        guard let info = windows.first(where: { ($0[kCGWindowOwnerPID as String] as? pid_t) == sourcePID }),
+                              let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                              let sourceFrame = CGRect(dictionaryRepresentation: bounds) else {
+                            print("DRAG no source window"); fflush(stdout); continue
+                        }
+                        let start = CGPoint(x: sourceFrame.midX, y: sourceFrame.midY)
+                        // Bring the source forward, and press only if its window is the one under the point,
+                        // so a click never lands in another app.
+                        _ = NSRunningApplication(processIdentifier: sourcePID)?.activate(options: [])
+                        try? await Task.sleep(for: .milliseconds(500))
+                        let front = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                            as? [[String: Any]] ?? []).first { info in
+                                (info[kCGWindowLayer as String] as? Int) == 0
+                                    && (info[kCGWindowBounds as String] as? NSDictionary)
+                                        .flatMap { CGRect(dictionaryRepresentation: $0) }?.contains(start) == true
+                            }
+                        guard (front?[kCGWindowOwnerPID as String] as? pid_t) == sourcePID else {
+                            print("DRAG aborted: the source window isn't in front at its centre"); fflush(stdout); continue
+                        }
+                        let source = CGEventSource(stateID: .hidSystemState)
+                        func post(_ type: CGEventType, _ point: CGPoint) {
+                            CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?
+                                .post(tap: .cghidEventTap)
+                        }
+                        var point = start
+                        func glide(to target: CGPoint) async {
+                            let from = point
+                            for i in 1...20 {
+                                let t = CGFloat(i) / 20
+                                point = CGPoint(x: from.x + (target.x - from.x) * t, y: from.y + (target.y - from.y) * t)
+                                post(.leftMouseDragged, point)
+                                try? await Task.sleep(for: .milliseconds(15))
+                            }
+                        }
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        post(.mouseMoved, start)
+                        try? await Task.sleep(for: .milliseconds(150))
+                        post(.leftMouseDown, start)
+                        try? await Task.sleep(for: .milliseconds(120))
+                        for token in parts[2].split(separator: "|").map(String.init) {
+                            if token == "drop" || token == "away" {
+                                if token == "away" { await glide(to: start) }
+                                post(.leftMouseUp, point)
+                                print(String(format: "DRAG %@ at (%.0f,%.0f)", token, point.x, point.y)); fflush(stdout)
+                                break
+                            }
+                            // "u" is the first tab that isn't selected.
+                            let pieces = token.split(separator: "/").compactMap { $0 == "u" ? app.stackBar.debugUnselectedTab(zone) : Int($0) }
+                            guard pieces.count == 2, let center = app.stackBar.debugTabCenter(zone, index: pieces[0]) else {
+                                print("DRAG no tab \(token)"); fflush(stdout); continue
+                            }
+                            await glide(to: CGPoint(x: center.x, y: top - center.y))
+                            // A pill grows as the drag arrives; aim again at the tab's new place.
+                            for _ in 0..<8 {
+                                post(.leftMouseDragged, point)
+                                try? await Task.sleep(for: .milliseconds(50))
+                            }
+                            if let moved = app.stackBar.debugTabCenter(zone, index: pieces[0]),
+                               abs(moved.x - center.x) > 2 || abs(moved.y - center.y) > 2 {
+                                await glide(to: CGPoint(x: moved.x, y: top - moved.y))
+                            }
+                            print(String(format: "DRAG over tab %d at (%.0f,%.0f)", pieces[0], point.x, point.y)); fflush(stdout)
+                            // Keep the session updating while resting, as a hand on the mouse does.
+                            for _ in 0..<(pieces[1] / 50) {
+                                post(.leftMouseDragged, point)
+                                try? await Task.sleep(for: .milliseconds(50))
+                            }
+                        }
+                        try? await Task.sleep(for: .milliseconds(400))
+                        continue
+                    }
+                    if step == "seams" {
+                        app.windows.debugSeams { lines in
+                            for line in lines { print(line) }
+                            fflush(stdout)
+                        }
+                        continue
+                    }
+                    if step.hasPrefix("divider:"), let display = app.layoutDisplay,
+                       let bounds = WindowDisplay.connected.first(where: { $0.id == display })?.usableBounds {
+                        // "divider:main:0.55" drags that divider to the fraction in small steps, as the grip does.
+                        let parts = step.split(separator: ":").map(String.init)
+                        guard parts.count == 3, let target = Double(parts[2]),
+                              var fraction = app.selectedLayout.geometry(in: bounds).dividers.first(where: { $0.id == parts[1] })?.fraction
+                        else { continue }
+                        print(String(format: "CMD %.4f %@ from %.4f", ProcessInfo.processInfo.systemUptime, step, fraction)); fflush(stdout)
+                        while abs(target - fraction) > 0.0005 {
+                            fraction += max(-0.004, min(0.004, target - fraction))
+                            let requested = fraction
+                            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                                app.resizeLayout(display: display, divider: parts[1], to: requested) { _ in done.resume() }
+                            }
+                            try? await Task.sleep(for: .milliseconds(12))
+                        }
+                        continue
+                    }
+                    if step == "quit" {
+                        // A normal quit, so the stacks are saved the way they are when the user quits.
+                        print(String(format: "CMD %.4f quit", ProcessInfo.processInfo.systemUptime)); fflush(stdout)
+                        NSApp.terminate(nil)
                         continue
                     }
                     if step == "frames" {
@@ -308,6 +432,10 @@ enum DebugSnapshots {
                 try? await Task.sleep(for: .seconds(0.4))
             }
             print(String(format: "SWEEP end %.4f", ProcessInfo.processInfo.systemUptime))
+            let id = app.selectedLayout.id
+            let stored = app.layouts.layouts.first { $0.id == id }?.geometry(in: bounds).dividers.first?.fraction ?? -1
+            print(String(format: "LAYOUT %@ customized=%@ library-fraction=%.4f per-display-adjustments=%d", id,
+                         app.layouts.isCustomized(id) ? "yes" : "no", stored, app.adjustedPresets.count))
             fflush(stdout)
         }
     }

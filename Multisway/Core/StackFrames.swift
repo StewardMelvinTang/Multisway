@@ -47,6 +47,19 @@ enum StackFrames {
         return frame
     }
 
+    /// True when a window in front of the stack's front window really lies on its tabs (`tabs`: the
+    /// strip, or the pill). Each window is the owning process and its frame, front to back. A window of
+    /// the front window's own app that lies inside that window (a popup, menu or sheet, such as an
+    /// address bar's suggestions) doesn't count, nor does an overlap thinner than 6 pt.
+    static func tabsCovered(_ tabs: CGRect, front: (pid: Int32, frame: CGRect),
+                            inFront: [(pid: Int32, frame: CGRect)]) -> Bool {
+        inFront.contains { window in
+            if window.pid == front.pid, front.frame.insetBy(dx: -2, dy: -2).contains(window.frame) { return false }
+            let overlap = window.frame.intersection(tabs)
+            return !overlap.isNull && overlap.width >= 6 && overlap.height >= 6
+        }
+    }
+
     /// True when `frame` is where a window of this zone's stack would be, with or without the strip.
     /// Auto-join uses this: a window that fills the zone, or the space below the strip, belongs to it.
     static func matchesZone(_ frame: CGRect, zone: CGRect, style: StackStyle) -> Bool {
@@ -108,5 +121,25 @@ struct PointerResize: Equatable, Sendable {
             if let bounds { maxY = min(maxY, max(bounds.maxY, frame.maxY)) }
         }
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+}
+
+/// Hit testing along a strip of equally sized tabs (the pill, the tab bar), and the spring-loading delay
+/// for files dragged over them.
+enum TabStrip {
+    /// Which of `count` tabs, each `step` long and the first starting at `start`, lies at `position`
+    /// along the strip; nil before the first or after the last.
+    static func index(at position: CGFloat, start: CGFloat, step: CGFloat, count: Int) -> Int? {
+        guard count > 0, step > 0, position >= start else { return nil }
+        let index = Int(((position - start) / step).rounded(.down))
+        return index < count ? index : nil
+    }
+
+    /// How long a drag rests on a tab before its window is raised: the system's spring-loading delay
+    /// (`com.apple.springing.delay`, set in System Settings → Accessibility → Pointer Control) when it
+    /// is set, else half a second, kept between 0.2 and 1.5 s.
+    static func springDelay(_ stored: Double?) -> Double {
+        guard let stored, stored > 0, stored.isFinite else { return 0.5 }
+        return min(max(stored, 0.2), 1.5)
     }
 }

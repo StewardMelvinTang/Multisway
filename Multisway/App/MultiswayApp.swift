@@ -27,6 +27,10 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     var layoutDisplayID: String?
     let workspaceMenu = NSMenu(title: "Workspaces")
     var layoutSavePending = false
+    /// The saved stacks are restored once, at the first display recovery after launch.
+    var stacksRestoreRequested = false
+    /// A live divider drag changed a layout that another display also uses.
+    var layoutReflowPending = false
     var layoutEditor: NSWindow?
     var snapItems: [NSMenuItem] = []
     let permissionMessage = "Enable Accessibility in Settings to control windows."
@@ -75,7 +79,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         self?.drag.cancel()
     }, onSettled: { [weak self] in
         guard let self else { return }
-        if self.layoutSavePending { self.persistLayouts() }
+        self.finishLayoutDrag()
         self.refreshStackBar()
     }, validate: { [weak self] seam, first, second, done in
         guard let self else { done(nil); return }
@@ -87,7 +91,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         self?.updatePreview(region)
     }, edgeFinished: { [weak self] in
         guard let self else { return }
-        if self.layoutSavePending { self.persistLayouts() }
+        self.finishLayoutDrag()
         self.refreshStackBar()
     }, edgeFeedback: { [weak self] start, current in
         self?.showNativeResizeFeedback(start: start, current: current)
@@ -97,9 +101,8 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     }, preview: { [weak self] region in
         self?.updatePreview(region)
     }, onGrab: { [weak self] in
-        guard let self else { return }
-        self.drag.cancel()
-        self.refreshStackBar()
+        self?.drag.cancel()
+        self?.refreshAutomaticDividers()
     }, onEnd: { [weak self] in
         self?.refreshStackBar()
     })
@@ -151,10 +154,12 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     }
 
     func updatePreview(_ region: SnapRegion?) {
+        // The pills and tab bars stay visible while a zone is chosen; the preview is drawn above them.
         let showing = region != nil
         if showing != showingDragPreview {
             showingDragPreview = showing
-            refreshStackBar()
+            // The divider grips still step aside while a zone is being chosen.
+            refreshAutomaticDividers()
         }
         preview.update(region)
     }
@@ -238,6 +243,10 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         moveItem.image = Self.menuSymbol("arrow.up.and.down.and.arrow.left.and.right")
         windows.stacksSummary = { [weak self] summaries in self?.stackSummaries = summaries }
         windows.selectionsChanged = { [weak self] selections in self?.stackBar.applySelections(selections) }
+        if Self.persistsStacks {
+            let key = Self.stackKey
+            windows.saveStackData = { data in UserDefaults.standard.set(data, forKey: key) }
+        }
 
         menu.addItem(.separator())
         let layoutItem = addMenuItem("Layout", nil)
@@ -270,6 +279,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
 
     func applicationWillTerminate(_ notification: Notification) {
         if layoutSavePending { persistLayouts() }
+        windows.saveStacksNow()
         windows.stopDisplayObservation()
         shortcuts.stop()
         drag.stop()
@@ -380,7 +390,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         let settings = settingsWindow.flatMap { $0.isKeyWindow ? $0 : nil }
         // The tab bar is part of the layout (its windows sit below it), so the pill's on/off switch
         // does not hide it.
-        guard layoutEditor == nil, sessionActive, screensAwake, !menuIsOpen, !showingDragPreview, !pointerMove.isMoving,
+        guard layoutEditor == nil, sessionActive, screensAwake, !menuIsOpen,
               settings != nil || stackBar.style == .tabBar
                 || UserDefaults.standard.object(forKey: "showAutomaticStackBar") as? Bool != false,
               AccessibilityPermission.isGranted else {
@@ -482,6 +492,31 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
                 }
             }
         }
+    }
+
+    /// The stacks saved when Multisway last quit, or nil.
+    func savedStacks() -> SavedStacks? {
+        guard Self.persistsStacks, let data = UserDefaults.standard.data(forKey: Self.stackKey) else { return nil }
+        return try? JSONDecoder().decode(SavedStacks.self, from: data)
+    }
+
+    /// Where the stacks are saved. The Debug runner can use another key (`-MultiswayDebugStackKey`), so
+    /// a scripted relaunch test never touches the real saved stacks.
+    static var stackKey: String {
+        #if DEBUG
+        if let key = UserDefaults.standard.string(forKey: "MultiswayDebugStackKey") { return key }
+        #endif
+        return SavedStacks.key
+    }
+
+    /// False for the Debug runner when it is told not to save anything (unless it has its own key).
+    static var persistsStacks: Bool {
+        #if DEBUG
+        let defaults = UserDefaults.standard
+        return defaults.string(forKey: "MultiswayDebugStackKey") != nil || !defaults.bool(forKey: "MultiswayDebugNoPersist")
+        #else
+        return true
+        #endif
     }
 
     /// Connected displays in menu order, named as in the Layout menu.

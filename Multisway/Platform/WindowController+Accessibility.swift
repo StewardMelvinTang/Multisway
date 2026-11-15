@@ -20,6 +20,12 @@ extension WindowController {
         return standardWindow(element, pid: pid)
     }
 
+    func mainWindow(pid: pid_t) -> Window? {
+        guard pid != ProcessInfo.processInfo.processIdentifier,
+              let element = attribute(application(pid), kAXMainWindowAttribute, as: AXUIElement.self) else { return nil }
+        return standardWindow(element, pid: pid)
+    }
+
     func standardWindow(_ element: AXUIElement, pid: pid_t) -> Window? {
         guard pid != ProcessInfo.processInfo.processIdentifier,
               attribute(element, kAXRoleAttribute, as: String.self) == kAXWindowRole,

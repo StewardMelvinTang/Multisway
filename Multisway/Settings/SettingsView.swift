@@ -386,6 +386,7 @@ private struct StacksPane: View {
     let actions: SettingsActions
     @AppStorage("showAutomaticStackBar") private var showAutomaticStackBar = true
     @AppStorage(AutoStackPreference.key) private var autoJoinStacks = true
+    @AppStorage(RestoreStacksPreference.key) private var restoreStacks = true
     @AppStorage(BadgePreference.key) private var showBadges = true
     @AppStorage(StackAppearance.sizeKey) private var pillSize = 1.0
     @AppStorage(StackAppearance.opacityKey) private var pillOpacity = StackAppearance.defaultOpacity
@@ -405,8 +406,10 @@ private struct StacksPane: View {
                     : "A strip of tabs runs along the top of every zone that holds two or more windows, and the windows sit just below it, so it never covers a title bar. When only one window is left, the strip goes and the window fills the zone again. The strip shows for every stack that isn’t covered by another window.")
             }
             Section("Stacks") {
+                Toggle("Restore stacks when Multisway opens", isOn: $restoreStacks)
+                Footnote("Multisway remembers which windows are in each stack, in which order and which one is selected. When it opens again it finds the same windows and rebuilds the stacks; windows of apps that open within a few minutes join as their app starts. Apps that were quit are not reopened.")
                 Toggle("Add windows that already fill a zone to its stack", isOn: $autoJoinStacks)
-                Footnote("When an app opens or restores a window at exactly a zone’s position and size, Multisway adds it to that zone’s stack without moving it. This also rebuilds stacks after Multisway relaunches.")
+                Footnote("When an app opens or restores a window at exactly a zone’s position and size, Multisway adds it to that zone’s stack without moving it.")
             }
             Section("Tabs") {
                 Toggle("Show tabs when windows share a zone", isOn: $showAutomaticStackBar)

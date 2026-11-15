@@ -180,12 +180,6 @@ extension WindowController {
                                 members: members ?? stacks.members(in: zone).count)
     }
 
-    /// Top inset of the windows in a single-zone stack with this key on `display`, for shared-edge resizing.
-    func stackInset(display: String, key: String, zoneFrame: CGRect) -> CGFloat {
-        StackFrames.topInset(zone: zoneFrame, style: stackStyle,
-                             members: stacks.members(in: ZoneID(display: display, key: key)).count)
-    }
-
     func setStackStyle(_ style: StackStyle) {
         queue.async {
             guard style != self.stackStyle else { return }
@@ -230,6 +224,19 @@ extension WindowController {
     }
 
     #if DEBUG
+    /// For the Debug command runner: every boundary a snapped window can be resized along.
+    func debugSeams(completion: @escaping @MainActor @Sendable ([String]) -> Void) {
+        queue.async {
+            var lines = self.resizeSeams().map { seam in
+                String(format: "SEAM %@ %@|%@ at %.0f span %.0f…%.0f", seam.divider.id, seam.first.id, seam.second.id,
+                       seam.divider.coordinate, seam.span.lowerBound, seam.span.upperBound)
+            }
+            if lines.isEmpty { lines = ["SEAM none"] }
+            let result = lines
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
     /// For the Debug command runner: every stacked window's stored and actual frame.
     func debugFrames(completion: @escaping @MainActor @Sendable ([String]) -> Void) {
         queue.async {

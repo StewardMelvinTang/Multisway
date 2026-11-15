@@ -290,12 +290,29 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
     }
 
     func resizeSeams(on display: WindowDisplay, occupied: Set<String>) -> [ZoneResizeSeam] {
+        resizeSeams(on: display, groups: occupied.map { [$0] })
+    }
+
+    /// The boundaries a snapped window can be resized along. `groups` are the occupied areas: one zone,
+    /// or the zones a window spans. A zone takes part on a divider when some group containing it ends
+    /// on that divider, so a window across two zones moves with the divider beside it, but the divider
+    /// running through the middle of that window offers nothing.
+    func resizeSeams(on display: WindowDisplay, groups: [[String]]) -> [ZoneResizeSeam] {
         let geometry = geometry(in: display.usableBounds)
-        let zones = geometry.zones.filter { occupied.contains($0.id) }
+        let frames = groups.compactMap { keys -> (keys: [String], frame: CGRect)? in
+            region(ZoneID(display: display.id, keys: keys), in: display.usableBounds).map { (keys, $0.frame) }
+        }
         return geometry.dividers.flatMap { divider -> [ZoneResizeSeam] in
             let columns = divider.axis == .columns
-            let leading = zones.filter { (columns ? $0.frame.maxX : $0.frame.maxY) == divider.coordinate }
-            let trailing = zones.filter { (columns ? $0.frame.minX : $0.frame.minY) == divider.coordinate }
+            func ends(_ zone: Zone, leadingSide: Bool) -> Bool {
+                let edge: (CGRect) -> CGFloat = { rect in
+                    leadingSide ? (columns ? rect.maxX : rect.maxY) : (columns ? rect.minX : rect.minY)
+                }
+                return edge(zone.frame) == divider.coordinate
+                    && frames.contains { $0.keys.contains(zone.id) && edge($0.frame) == divider.coordinate }
+            }
+            let leading = geometry.zones.filter { ends($0, leadingSide: true) }
+            let trailing = geometry.zones.filter { ends($0, leadingSide: false) }
             return leading.flatMap { first in
                 trailing.compactMap { second in
                     let start = max(columns ? first.frame.minY : first.frame.minX,
@@ -316,14 +333,26 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
     ///   bar strip); the window's frame is matched, and its top edge grabbed, that far down.
     func sharedEdge(at point: CGPoint, of frame: CGRect, in bounds: CGRect,
                     topInset: (String) -> CGFloat = { _ in 0 }) -> SharedEdge? {
+        sharedEdge(at: point, of: frame, in: bounds, spans: [], topInset: { topInset($0[0]) })
+    }
+
+    /// - Parameters:
+    ///   - spans: the zone groups that windows span (two or more keys each). A window that fills one of
+    ///     them can be resized along the dividers its outer edges lie on, like a window in one zone.
+    ///   - topInset: how far a window sits below the top of the zone or span with these keys.
+    func sharedEdge(at point: CGPoint, of frame: CGRect, in bounds: CGRect, spans: [[String]],
+                    topInset: ([String]) -> CGFloat) -> SharedEdge? {
         let reach: CGFloat = 8
         let geometry = geometry(in: bounds)
-        guard let zone = geometry.zones.first(where: { zone in
-            let inset = topInset(zone.id)
-            return CGRect(x: zone.frame.minX, y: zone.frame.minY + inset, width: zone.frame.width,
-                          height: zone.frame.height - inset).matchesWindowFrame(frame)
+        let areas = geometry.zones.map { (keys: [$0.id], frame: $0.frame) } + spans.compactMap { keys in
+            region(ZoneID(display: "", keys: keys), in: bounds).map { (keys: keys, frame: $0.frame) }
+        }
+        guard let zone = areas.first(where: { area in
+            let inset = topInset(area.keys)
+            return CGRect(x: area.frame.minX, y: area.frame.minY + inset, width: area.frame.width,
+                          height: area.frame.height - inset).matchesWindowFrame(frame)
         }) else { return nil }
-        let inset = topInset(zone.id)
+        let inset = topInset(zone.keys)
         return geometry.dividers.compactMap { divider -> SharedEdge? in
             let columns = divider.axis == .columns
             let along = columns ? point.y : point.x
