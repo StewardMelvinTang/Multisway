@@ -215,6 +215,9 @@ final class WindowController: @unchecked Sendable {
     var stackSaveScheduled = false
     /// Writes the saved stacks. Set once at launch; nil turns saving off (the Debug renderer).
     var saveStackData: (@Sendable (Data) -> Void)?
+    /// The screen is locked or the screen saver is running. While it is, a window that reads as closed is
+    /// not removed from its stack (windows can read as invalid then), and recovery waits for the unlock.
+    var screenLocked = false
     /// A resize from anywhere in progress (hold keys + right-button drag).
     var pointerResize: PointerResizeTarget?
     /// Frames written and read back by the last step of a drag, so the next step need not read them again.
@@ -236,6 +239,13 @@ final class WindowController: @unchecked Sendable {
         self.stackChanged = stackChanged
         self.displayChanged = displayChanged
         self.status = status
+    }
+
+    /// Debug builds print what stack membership does (lock and wake tests); Release prints nothing.
+    func trace(_ text: @autoclosure () -> String) {
+        #if DEBUG
+        print(String(format: "TRACE %.2f ", ProcessInfo.processInfo.systemUptime) + text()); fflush(stdout)
+        #endif
     }
 
     func notifyStackChanged() {
@@ -313,7 +323,7 @@ final class WindowController: @unchecked Sendable {
                 guard let region = layout.region(zone, in: display.usableBounds) else { return nil }
                 let expected = stackFrame(zone, zoneFrame: region.frame)
                 return stacks.members(in: zone).contains {
-                    !$0.isResized && !pendingRecovery.contains($0.id) && $0.frame.matchesWindowFrame(expected)
+                    !$0.isResized && !pendingRecovery.contains($0.id) && $0.frame.approximates(expected)
                 } ? zone.keys : nil
             }
             return layout.resizeSeams(on: display, groups: groups)
@@ -334,9 +344,9 @@ final class WindowController: @unchecked Sendable {
                       let display = self.settledDisplays.first(where: { $0.id == seam.display }),
                       let layout = self.settledLayouts?.layout(for: seam.display) else { return false }
                 return self.stacks.occupiedZones.contains { key in
-                    guard key.display == seam.display, key.keys.contains(zone.id),
+                    guard key.display == seam.display, key.keys.joined(separator: "+") == zone.id,
                           let region = layout.region(key, in: display.usableBounds),
-                          info.frame.matchesWindowFrame(self.stackFrame(key, zoneFrame: region.frame)) else { return false }
+                          info.frame.approximates(self.stackFrame(key, zoneFrame: region.frame)) else { return false }
                     return self.stacks.members(in: key).contains {
                         !$0.isResized && !self.pendingRecovery.contains($0.id)
                             && self.windows[$0.id]?.pid == info.pid && $0.frame.matchesWindowFrame(info.frame)

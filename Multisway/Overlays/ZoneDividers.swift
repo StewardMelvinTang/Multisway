@@ -32,12 +32,17 @@ final class ZoneDividers {
     private var hoverMonitor: Any?
     private var localHoverMonitor: Any?
     private var showingGrip = false
+    /// A grip's right-click menu is open. The grip and its line stay as they are until it closes: the
+    /// pointer moving towards the menu must not retire the panel the menu belongs to.
+    private var menuOpen = false
     private var nativeSeamID: ZoneResizeSeam.ID?
     /// Set when a window refused to go further during this drag: the line holds at `fraction` while the
     /// pointer is beyond it in `direction`, and no more requests are sent that way.
     private var limit: (fraction: Double, direction: Double)?
 
     let onResize: (String, String, Double, @escaping @MainActor @Sendable (Double?) -> Void) -> Void
+    /// Right-click (or Control-click) on a grip: the display, divider, and where to show the menu.
+    let onMenu: (String, String, NSView, NSPoint) -> Void
     let onDismiss: () -> Void
     let onGrab: () -> Void
     let onSettled: () -> Void
@@ -47,11 +52,13 @@ final class ZoneDividers {
     var isVisible: Bool { manual }
     var isDragging: Bool { grab != nil || nativeSeamID != nil }
 
-    init(onResize: @escaping (String, String, Double, @escaping @MainActor @Sendable (Double?) -> Void) -> Void,
+    init(onMenu: @escaping (String, String, NSView, NSPoint) -> Void = { _, _, _, _ in },
+         onResize: @escaping (String, String, Double, @escaping @MainActor @Sendable (Double?) -> Void) -> Void,
          onDismiss: @escaping () -> Void, onGrab: @escaping () -> Void,
          onSettled: @escaping () -> Void,
          validate: @escaping (ZoneResizeSeam, [CGWindowID], [CGWindowID], @escaping @MainActor @Sendable ((CGWindowID, CGWindowID)?) -> Void) -> Void = { _, _, _, done in done(nil) }) {
         self.onResize = onResize
+        self.onMenu = onMenu
         self.onDismiss = onDismiss
         self.onGrab = onGrab
         self.onSettled = onSettled
@@ -151,7 +158,7 @@ final class ZoneDividers {
     }
 
     private func pointerMoved() {
-        guard automaticEnabled, !manual, !isDragging, !seams.isEmpty, NSEvent.pressedMouseButtons == 0,
+        guard !menuOpen, automaticEnabled, !manual, !isDragging, !seams.isEmpty, NSEvent.pressedMouseButtons == 0,
               let top = NSScreen.screens.first?.frame.maxY else { return }
         let mouse = NSEvent.mouseLocation
         let point = CGPoint(x: mouse.x, y: top - mouse.y)
@@ -311,6 +318,7 @@ final class ZoneDividers {
     }
 
     private func clearHover(immediate: Bool = false) {
+        guard !menuOpen else { return }
         hoverTarget = nil
         hoverRequest = nil
         nativeSeamID = nil
@@ -324,6 +332,7 @@ final class ZoneDividers {
     }
 
     private func retireHoverPanel(immediate: Bool = false) {
+        guard !menuOpen else { return }
         hoverSeam = nil
         showingGrip = false
         guard let panel = hoverPanel else { return }
@@ -374,6 +383,14 @@ final class ZoneDividers {
             self.onGrab()
         }
         view.onDrag = { [weak self] point in self?.move(key, to: point) }
+        view.onMenu = { [weak self, weak view] location in
+            guard let self, let view, !self.isDragging, !self.menuOpen else { return }
+            // The menu tracks modally (`popUp` returns when it closes), with the hover frozen meanwhile.
+            self.menuOpen = true
+            self.onMenu(key.display, key.divider, view, location ?? CGPoint(x: view.bounds.midX, y: view.bounds.midY))
+            self.menuOpen = false
+            DispatchQueue.main.async { [weak self] in self?.pointerMoved() }
+        }
         view.onUp = { [weak self, weak view] point in
             self?.move(key, to: point)
             self?.grab = nil
@@ -479,6 +496,8 @@ private final class DividerGrip: NSView {
     var onDrag: ((CGPoint) -> Void)?
     var onUp: ((CGPoint) -> Void)?
     var onAdjust: ((Double) -> Bool)?
+    /// Right-click or Control-click (location in this view), or the accessibility action (nil).
+    var onMenu: ((NSPoint?) -> Void)?
 
     init(axis: SplitAxis, automatic: Bool = false) {
         self.axis = axis
@@ -487,6 +506,11 @@ private final class DividerGrip: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.slider)
         setAccessibilityLabel(axis == .columns ? "Left and Right Zone Divider" : "Upper and Lower Zone Divider")
+        setAccessibilityHelp("Drag to resize the zones on both sides. Right-click to combine them.")
+        setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "Combine Zones") { [weak self] in
+            self?.onMenu?(nil)
+            return true
+        }])
     }
 
     required init?(coder: NSCoder) { nil }
@@ -567,7 +591,15 @@ private final class DividerGrip: NSView {
         NSBezierPath(roundedRect: mark, xRadius: 1.5, yRadius: 1.5).fill()
     }
 
-    override func mouseDown(with event: NSEvent) { onDown?(pointer(for: event)) }
+    override func mouseDown(with event: NSEvent) {
+        // Control-click is a right-click: the menu, not a drag.
+        if event.modifierFlags.contains(.control) {
+            onMenu?(convert(event.locationInWindow, from: nil))
+            return
+        }
+        onDown?(pointer(for: event))
+    }
+    override func rightMouseDown(with event: NSEvent) { onMenu?(convert(event.locationInWindow, from: nil)) }
     override func mouseDragged(with event: NSEvent) { onDrag?(pointer(for: event)) }
     override func mouseUp(with event: NSEvent) { onUp?(pointer(for: event)) }
     override func accessibilityPerformIncrement() -> Bool { onAdjust?(0.02) ?? false }

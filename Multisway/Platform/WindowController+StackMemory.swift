@@ -173,11 +173,14 @@ extension WindowController {
                 let savedWindow = stack.windows[flat[f].index]
                 let (window, open) = candidates[matches[f]!]
                 let id = self.id(for: window) ?? WindowID()
-                // A window that already fills the zone (or the space below its tab bar) stays put;
-                // anything else is moved in once, and left out if it can't be.
+                // A window that is already where Multisway puts windows in this zone stays put (filling it,
+                // below its tab bar, or at its corner at the app's own size); anything else is moved in
+                // once, and left out if it can't be.
                 var frame = open.frame
-                if !StackFrames.matchesZone(open.frame, zone: region.frame, style: stackStyle) {
-                    guard let placed = place(window, from: open.frame, at: target, rollback: false) else { continue }
+                if !StackFrames.isPlaced(open.frame, zone: region.frame) {
+                    // Placed once; an app that sizes in steps lands at the zone's corner at its own size.
+                    let placed = place(window, from: open.frame, at: target, rollback: false) ?? readFrame(of: window)
+                    guard let placed, StackFrames.isPlaced(placed, zone: region.frame) else { continue }
                     frame = placed
                 }
                 if windows[id] == nil {

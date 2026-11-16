@@ -92,7 +92,8 @@ extension WindowController {
 
     func retryRecovery(_ layout: DisplayLayouts, displays: [WindowDisplay], revision: Int,
                                delay: Int = 450, retries: Int = 1) {
-        guard !pendingRecovery.isEmpty else { return }
+        // Locked: nothing can be decided about windows now; the unlock starts recovery again.
+        guard !pendingRecovery.isEmpty, !screenLocked else { return }
         let generation = recoveryGeneration
         queue.asyncAfter(deadline: .now() + .milliseconds(delay)) {
             guard self.recoveryGeneration == generation, self.displaysAreReady, self.displayState.withLock({ $0.revision == revision }),
@@ -101,6 +102,31 @@ extension WindowController {
             self.reflow(self.settledLayouts ?? layout, displays: displays, pendingOnly: self.settledDisplays == displays)
             if retries > 0, ProcessInfo.processInfo.systemUptime < self.sessionSettlingUntil {
                 self.retryRecovery(layout, displays: displays, revision: revision, delay: 1000, retries: retries - 1)
+            }
+        }
+    }
+
+    /// The screen was locked (or the screen saver started), or it was unlocked again. After the unlock,
+    /// windows that were waiting are placed again in one bounded pass with the usual follow-up retries,
+    /// and only then can a window that is really gone be removed.
+    func setScreenLocked(_ locked: Bool) {
+        let revision = displayState.withLock { $0.revision }
+        queue.async {
+            guard self.screenLocked != locked else { return }
+            self.screenLocked = locked
+            self.trace("screen \(locked ? "locked" : "unlocked"), pending \(self.pendingRecovery.count)")
+            guard !locked, !self.pendingRecovery.isEmpty else { return }
+            self.recoveryGeneration += 1
+            self.sessionSettlingUntil = max(self.sessionSettlingUntil, ProcessInfo.processInfo.systemUptime + 1.3)
+            let generation = self.recoveryGeneration
+            self.queue.asyncAfter(deadline: .now() + .milliseconds(300)) {
+                guard self.recoveryGeneration == generation, !self.screenLocked, self.displaysAreReady,
+                      self.displayState.withLock({ $0.revision == revision }), self.permissionAvailable(),
+                      let layout = self.settledLayouts else { return }
+                self.commandDisplayRevision = revision
+                self.reflow(layout, displays: self.settledDisplays, pendingOnly: true)
+                self.notifyStackChanged()
+                self.retryRecovery(layout, displays: self.settledDisplays, revision: revision, retries: 2)
             }
         }
     }

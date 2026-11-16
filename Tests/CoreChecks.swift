@@ -15,14 +15,19 @@ struct CoreChecks {
         checkStackFrames()
         checkKeptSizeFrames()
         checkTabsCovered()
+        checkIsPlaced()
+        checkFills()
         checkTabStrip()
+        checkZoneSplit()
+        checkCombineZones()
+        checkScreenLock()
         checkPointerResize()
         checkHoldKeys()
         checkStackMemory()
         checkDrag()
         checkMultiZoneDrag()
         checkDisplayRecovery()
-        print("Multisway geometry, stack, tab bar, drag, resize, hold key, stack memory and display recovery checks passed.")
+        print("Multisway geometry, stack, tab bar, drag, resize, hold key, stack memory, split, combine, screen lock and display recovery checks passed.")
     }
 
     static func checkLayouts() {
@@ -75,9 +80,9 @@ struct CoreChecks {
         let span = right.union(lower)
         let spanKeys = ["right", "lower-right"]
         let spanSeams = layout.resizeSeams(on: display, groups: [["left"], spanKeys])
-        // The divider beside it offers both stretches (left|upper, left|lower); the one inside it, none.
-        precondition(spanSeams.count == 2 && spanSeams.allSatisfy { $0.vertical && $0.first.id == "left" })
-        precondition(Set(spanSeams.map(\.second.id)) == ["right", "lower-right"])
+        // The divider beside it is one seam along the spanning window's whole edge; the one inside it, none.
+        precondition(spanSeams.count == 1 && spanSeams[0].vertical && spanSeams[0].first.id == "left")
+        precondition(spanSeams[0].second.id == "right+lower-right" && spanSeams[0].span == span.minY...span.maxY)
         precondition(layout.resizeSeams(on: display, groups: [spanKeys]).isEmpty)
         // A window in the upper zone plus the span: still no seam between upper and lower.
         precondition(!layout.resizeSeams(on: display, groups: [["right"], spanKeys, ["left"]]).contains { !$0.vertical })
@@ -414,6 +419,143 @@ struct CoreChecks {
                                      in: bounds, topInset: inset) == nil)
     }
 
+    static func checkScreenLock() {
+        // Password required: saver starts, screen locks, saver stops (lock screen still up), unlock.
+        var state = ScreenLockState()
+        precondition(state.apply("com.apple.screensaver.didstart") == true)
+        precondition(state.apply("com.apple.screenIsLocked") == nil && state.isLocked)
+        precondition(state.apply("com.apple.screensaver.didstop") == nil && state.isLocked)
+        precondition(state.apply("com.apple.screenIsUnlocked") == false && !state.isLocked)
+        // No password: the saver alone.
+        precondition(state.apply("com.apple.screensaver.didstart") == true)
+        precondition(state.apply("com.apple.screensaver.didstop") == false)
+        // Lock from the menu or keyboard, without the saver; unrelated names change nothing.
+        precondition(state.apply("com.apple.screenIsLocked") == true)
+        precondition(state.apply("com.apple.something.else") == nil && state.isLocked)
+        precondition(state.apply("com.apple.screenIsUnlocked") == false)
+        precondition(state.apply("com.apple.screenIsUnlocked") == nil)
+    }
+
+    static func checkCombineZones() {
+        let bounds = CGRect(x: 0, y: 30, width: 3008, height: 1604)
+        // Two single zones: the left one keeps its key and fills the screen.
+        let halves = WindowLayout.halves
+        let pair = halves.combining(divider: "main")!
+        precondition(pair.kept == "left" && pair.removed == ["right"] && pair.layout.root.leaves == ["left"])
+        precondition(pair.layout.frame(for: "left", in: bounds) == bounds)
+        // Wide Left / Two Right: the divider between the upper and lower right zones combines that pair;
+        // the one between zone 1 and the two right zones combines all three (two of them alone wouldn't
+        // be a rectangle).
+        let three = WindowLayout.threeZones
+        let right = three.combining(divider: "right-split")!
+        precondition(right.kept == "right" && right.removed == ["lower-right"] && right.layout.root.leaves == ["left", "right"])
+        precondition(right.layout.frame(for: "right", in: bounds) == three.frame(for: "right", in: bounds)!
+                        .union(three.frame(for: "lower-right", in: bounds)!))
+        let all = three.combining(divider: "main")!
+        precondition(all.kept == "left" && all.removed == ["right", "lower-right"] && all.layout.root.leaves == ["left"])
+        precondition(three.combining(divider: "nowhere") == nil)
+        // A tab's Merge finds the divider of its zone and a single partner.
+        precondition(three.root.pairSplit(of: "lower-right") == "right-split" && three.root.pairSplit(of: "left") == nil)
+        // Split, then combine the new divider: the original layout again.
+        guard case .success(let split) = halves.splitting("right", side: .below, newKey: "n", splitID: "s", in: bounds)
+        else { preconditionFailure() }
+        precondition(split.combining(divider: "s")!.layout == halves)
+        // Shortcuts: ⌃⌥1–3 on Wide Left / Two Right. Combining the right pair keeps 1 and 2 on their zones;
+        // 3's zone is gone and the number now lies beyond this layout's zones, so it stays for larger layouts.
+        let shortcuts = [1: "a", 2: "b", 3: "c"]
+        precondition(WindowLayout.renumberedShortcuts(shortcuts, from: three, to: right.layout) == [1: "a", 2: "b", 3: "c"])
+        precondition(WindowLayout.renumberedShortcuts([1: "a", 2: "b"], from: halves, to: pair.layout) == [1: "a", 2: "b"])
+
+        // Stacks: the left zone's windows first, then the others; the window that was in front stays selected.
+        var stacks = WindowStacks()
+        let left = ZoneID(display: "d", key: "left"), upper = ZoneID(display: "d", key: "right"),
+            lower = ZoneID(display: "d", key: "lower-right")
+        let a = WindowID(), b = WindowID(), c = WindowID(), d = WindowID()
+        stacks.place(a, in: left, frame: .zero)
+        stacks.place(b, in: left, frame: .zero)
+        stacks.place(c, in: lower, frame: .zero)
+        stacks.place(d, in: upper, frame: .zero)
+        stacks.combine([left, upper, lower], into: left, selecting: c)
+        precondition(stacks.members(in: left).map(\.id) == [a, b, d, c] && stacks.selectedWindow(in: left) == c)
+        precondition(stacks.occupiedZones == [left])
+        // Without a known front window the first zone's selection stays; the target is never lost even
+        // when it isn't listed.
+        var other = WindowStacks()
+        other.place(a, in: upper, frame: .zero)
+        other.place(b, in: left, frame: .zero)
+        other.combine([upper], into: left, selecting: nil)
+        precondition(other.members(in: left).map(\.id) == [b, a] && other.selectedWindow(in: left) == b)
+    }
+
+    static func checkZoneSplit() {
+        let bounds = CGRect(x: 0, y: 30, width: 1000, height: 800)
+        let layout = WindowLayout.threeZones   // left | (right over lower-right)
+        precondition(layout.root.leaves == ["left", "right", "lower-right"])
+        // Split Right on the left zone: "left" keeps the left half, the new zone takes the right half.
+        guard case .success(let split) = layout.splitting("left", side: .right, newKey: "new", splitID: "s",
+                                                          in: bounds) else { preconditionFailure() }
+        precondition(split.root.leaves == ["left", "new", "right", "lower-right"] && split.isValid)
+        let left = layout.frame(for: "left", in: bounds)!
+        let keptHalf = split.frame(for: "left", in: bounds)!, newHalf = split.frame(for: "new", in: bounds)!
+        precondition(keptHalf.minX == left.minX && keptHalf.width == (left.width / 2).rounded(.down))
+        precondition(newHalf.minX == keptHalf.maxX && newHalf.maxX == left.maxX && newHalf.height == left.height)
+        precondition(split.frame(for: "right", in: bounds) == layout.frame(for: "right", in: bounds))
+        // Split Below keeps the upper half.
+        guard case .success(let below) = layout.splitting("left", side: .below, newKey: "new", splitID: "s",
+                                                          in: bounds) else { preconditionFailure() }
+        precondition(below.frame(for: "left", in: bounds)!.minY == left.minY
+                     && below.frame(for: "new", in: bounds)!.maxY == left.maxY)
+        // Refusals: a half under 240 pt, an unknown zone, a layout at the zone limit.
+        precondition(layout.splitting("right", side: .below, newKey: "n", splitID: "s", in: bounds) == .failure(.tooSmall))
+        precondition(layout.splitting("nowhere", side: .right, newKey: "n", splitID: "s", in: bounds) == .failure(.unknownZone))
+        var full = WindowLayout.sixGrid
+        for index in 0..<2 {
+            guard case .success(let more) = full.splitting(full.root.leaves[index], side: .right, newKey: "x\(index)",
+                                                           splitID: "sx\(index)", in: CGRect(x: 0, y: 0, width: 6000, height: 4000))
+            else { preconditionFailure() }
+            full = more
+        }
+        precondition(full.root.leaves.count == WindowLayout.maximumZones)
+        precondition(full.splitting(full.root.leaves[0], side: .below, newKey: "y", splitID: "sy",
+                                    in: CGRect(x: 0, y: 0, width: 6000, height: 4000)) == .failure(.tooManyZones))
+
+        // Merging: the new zone's partner is "left"; merging gives the original layout back.
+        precondition(split.mergePartner(of: "new")?.key == "left" && split.mergePartner(of: "new")?.direction == "Left")
+        precondition(split.mergePartner(of: "left")?.direction == "Right")
+        precondition(layout.mergePartner(of: "right")?.key == "lower-right" && layout.mergePartner(of: "right")?.direction == "Lower")
+        precondition(layout.mergePartner(of: "lower-right")?.direction == "Upper")
+        precondition(layout.mergePartner(of: "left") == nil)   // its neighbour is two zones
+        for key in ["new", "left"] {
+            let merged = split.mergingPartner(of: key)!
+            precondition(merged.kept == "left" && merged.removed == "new" && merged.layout == layout)
+        }
+
+        // Shortcuts are stored by zone number and move with their zones.
+        let shortcuts = [1: "a", 2: "b", 3: "c", 5: "e"]
+        let afterSplit = WindowLayout.renumberedShortcuts(shortcuts, from: layout, to: split)
+        precondition(afterSplit == [1: "a", 3: "b", 4: "c", 5: "e"])
+        precondition(WindowLayout.renumberedShortcuts(afterSplit, from: split, to: layout) == shortcuts)
+        // A shortcut on a zone that merges away is dropped when its number would now snap to another zone;
+        // one beyond the layout keeps its number unless a moved shortcut needs it.
+        precondition(WindowLayout.renumberedShortcuts([2: "n", 4: "c"], from: split, to: layout) == [3: "c"])
+        precondition(WindowLayout.renumberedShortcuts([3: "c", 4: "x"], from: layout, to: split) == [4: "c"])
+        // Round trip on a two-zone layout with ⌃⌥1–3 set: 3 belongs to larger layouts, lands on the new
+        // zone after the split, and comes back unchanged after the merge.
+        let halves = WindowLayout.halves
+        guard case .success(let three) = halves.splitting("right", side: .right, newKey: "n", splitID: "s",
+                                                          in: CGRect(x: 0, y: 0, width: 3008, height: 1604))
+        else { preconditionFailure() }
+        let set = [1: "a", 2: "b", 3: "c"]
+        let moved = WindowLayout.renumberedShortcuts(set, from: halves, to: three)
+        precondition(moved == set)
+        precondition(WindowLayout.renumberedShortcuts(moved, from: three, to: three.mergingPartner(of: "n")!.layout) == set)
+        // Splitting the left zone of the halves moves ⌃⌥2 to the right zone's new number.
+        guard case .success(let leftSplit) = halves.splitting("left", side: .right, newKey: "n", splitID: "s",
+                                                              in: CGRect(x: 0, y: 0, width: 3008, height: 1604))
+        else { preconditionFailure() }
+        precondition(WindowLayout.renumberedShortcuts([1: "a", 2: "b"], from: halves, to: leftSplit) == [1: "a", 3: "b"])
+    }
+
     static func checkTabStrip() {
         // Three tabs of 100 pt starting at 10.
         precondition(TabStrip.index(at: 9.9, start: 10, step: 100, count: 3) == nil)
@@ -428,6 +570,35 @@ struct CoreChecks {
         precondition(TabStrip.springDelay(nil) == 0.5 && TabStrip.springDelay(0) == 0.5 && TabStrip.springDelay(.nan) == 0.5)
         precondition(TabStrip.springDelay(0.668) == 0.668)
         precondition(TabStrip.springDelay(0.05) == 0.2 && TabStrip.springDelay(9) == 1.5)
+    }
+
+    static func checkIsPlaced() {
+        let zone = CGRect(x: 1504, y: 30, width: 1504, height: 802)      // the upper half after Split Below
+        // Filling the zone, or the space below the strip.
+        precondition(StackFrames.isPlaced(zone, zone: zone))
+        precondition(StackFrames.isPlaced(CGRect(x: 1504, y: 60, width: 1504, height: 772), zone: zone))
+        // At the corner at a size of its own: an app that sizes in 17 pt steps (799 high), and one taller
+        // than the zone (a minimum size), above or below the strip.
+        precondition(StackFrames.isPlaced(CGRect(x: 1504, y: 30, width: 1504, height: 799), zone: zone))
+        precondition(StackFrames.isPlaced(CGRect(x: 1504, y: 60, width: 1504, height: 765), zone: zone))
+        precondition(StackFrames.isPlaced(CGRect(x: 1504, y: 30, width: 1504, height: 1604), zone: zone))
+        // Not placed: elsewhere, a small window at the corner, or one wider than the zone (spanning the
+        // whole screen from the same corner).
+        precondition(!StackFrames.isPlaced(CGRect(x: 1600, y: 200, width: 640, height: 452), zone: zone))
+        precondition(!StackFrames.isPlaced(CGRect(x: 1504, y: 30, width: 400, height: 300), zone: zone))
+        precondition(!StackFrames.isPlaced(CGRect(x: 0, y: 30, width: 3008, height: 1604), zone: CGRect(x: 0, y: 30, width: 1504, height: 1604)))
+    }
+
+    static func checkFills() {
+        let zone = CGRect(x: 0, y: 30, width: 1504, height: 1604)
+        precondition(StackFrames.fills(zone, zone: zone))
+        precondition(StackFrames.fills(CGRect(x: 0, y: 60, width: 1504, height: 1574), zone: zone))
+        precondition(StackFrames.fills(CGRect(x: 0, y: 60, width: 1504, height: 1564), zone: zone))   // 17 pt steps
+        // A window in the corner that doesn't fill the zone is not adopted (VS Code at 994 × 382), nor
+        // one wider or taller than the zone.
+        precondition(!StackFrames.fills(CGRect(x: 0, y: 30, width: 994, height: 382), zone: zone))
+        precondition(!StackFrames.fills(CGRect(x: 0, y: 30, width: 3008, height: 1604), zone: zone))
+        precondition(!StackFrames.fills(CGRect(x: 0, y: 30, width: 1504, height: 1700), zone: zone))
     }
 
     static func checkTabsCovered() {

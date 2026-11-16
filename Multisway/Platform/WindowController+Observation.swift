@@ -51,6 +51,7 @@ extension WindowController {
             }
             guard let id = self.windows.first(where: { CFEqual($0.value.element, element) })?.key else { return }
             if notification == kAXUIElementDestroyedNotification {
+                self.trace("AX destroyed: pid \(self.windows[id]?.pid ?? 0)")
                 self.pendingRecovery.insert(id)
                 if self.displaysAreReady, let layout = self.settledLayouts {
                     let revision = self.displayState.withLock { $0.revision }
@@ -120,6 +121,7 @@ extension WindowController {
             if wasResized != isResized { notifyStackChanged() }
             return isResized ? nil : observed
         case .closed:
+            trace("reconcile: pid \(window.pid) reads as closed (locked=\(screenLocked))")
             if !pendingRecovery.contains(id), let layout = settledLayouts {
                 pendingRecovery.insert(id)
                 let revision = displayState.withLock { $0.revision }

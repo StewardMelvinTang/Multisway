@@ -75,12 +75,28 @@ extension MultiswayApp {
         windows.appTerminated(app.processIdentifier)
     }
 
+    /// Screen lock and screen saver. While either is on, windows can read as closed, so the window
+    /// controller keeps them in their stacks; on the unlock it places them again, and the tabs follow.
+    @objc func lockStateChanged(_ notification: Notification) {
+        DebugSnapshots.event(notification.name.rawValue)
+        guard let locked = screenLock.apply(notification.name.rawValue) else { return }
+        windows.setScreenLocked(locked)
+        guard !locked, sessionActive, screensAwake else { return }
+        let displays = WindowDisplay.connected
+        // Windows that an app re-created while the screen was locked rejoin by their frame.
+        windows.adoptMatchingWindows(layout: displayLayouts, displays: displays, after: 900)
+        checkExposureSoon()
+        refreshStackBar()
+    }
+
     @objc func screensSlept() {
+        DebugSnapshots.event("screensSlept")
         screensAwake = false
         suspendSessionPresentation()
     }
 
     @objc func screensWoke() {
+        DebugSnapshots.event("screensWoke")
         screensAwake = true
         sessionNeedsRecovery = true
         if sessionActive { drag.refreshPermission() }
@@ -88,6 +104,7 @@ extension MultiswayApp {
     }
 
     @objc func sessionResigned() {
+        DebugSnapshots.event("sessionResigned")
         sessionActive = false
         suspendSessionPresentation()
     }
@@ -102,6 +119,7 @@ extension MultiswayApp {
     }
 
     @objc func sessionResumed() {
+        DebugSnapshots.event("sessionResumed")
         sessionActive = true
         screensAwake = CGDisplayIsAsleep(CGMainDisplayID()) == 0
         sessionNeedsRecovery = true

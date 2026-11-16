@@ -60,6 +60,26 @@ enum StackFrames {
         }
     }
 
+    /// True when `frame` is where Multisway puts a window in this zone, with or without the strip: filling
+    /// it, or at its top-left corner (or the corner below the strip) at a size the app chose itself, as an
+    /// app that sizes its windows in steps (a terminal's rows) or has a minimum size does. Such a window
+    /// still belongs to the zone and moves when the strip comes or goes.
+    static func isPlaced(_ frame: CGRect, zone: CGRect) -> Bool {
+        let below = windowFrame(zone: zone, style: .tabBar, members: 2)
+        if frame.matchesWindowFrame(zone) || frame.matchesWindowFrame(below) { return true }
+        let corner = [zone.origin, below.origin].contains { abs(frame.minX - $0.x) <= 2 && abs(frame.minY - $0.y) <= 2 }
+        // At the corner, and no more than its own small overshoot past the zone's far edges.
+        return corner && frame.maxX <= zone.maxX + 2 && frame.width >= zone.width * 0.5 && frame.height >= 80
+    }
+
+    /// True when `frame` fills the zone, or the space below the strip, give or take an app's own size
+    /// steps (`stepTolerance` short at most, never larger). Stricter than `isPlaced`: a window that merely
+    /// sits at the zone's corner doesn't count. Used to adopt untracked windows when one is dropped.
+    static func fills(_ frame: CGRect, zone: CGRect, stepTolerance: CGFloat = 32) -> Bool {
+        let below = windowFrame(zone: zone, style: .tabBar, members: 2)
+        return frame.approximates(zone, stepTolerance: stepTolerance) || frame.approximates(below, stepTolerance: stepTolerance)
+    }
+
     /// True when `frame` is where a window of this zone's stack would be, with or without the strip.
     /// Auto-join uses this: a window that fills the zone, or the space below the strip, belongs to it.
     static func matchesZone(_ frame: CGRect, zone: CGRect, style: StackStyle) -> Bool {

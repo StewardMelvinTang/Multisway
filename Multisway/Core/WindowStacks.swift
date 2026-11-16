@@ -176,6 +176,28 @@ struct WindowStacks {
         if lastUsedZone == source { lastUsedZone = target }
     }
 
+    /// Joins the stacks of `sources`, in that order, into one stack in `target` (which may be one of the
+    /// sources): the first zone's windows first, then the next zone's, and so on. `selected` stays the
+    /// selected window when it is one of them; otherwise the first zone's selection does.
+    mutating func combine(_ sources: [ZoneID], into target: ZoneID, selecting selected: WindowID?) {
+        var members: [Member] = []
+        var firstSelection: WindowID?
+        // The target's own windows are never dropped: it comes first when it isn't listed.
+        for zone in sources.contains(target) ? sources : [target] + sources {
+            guard let stack = zones.removeValue(forKey: zone) else { continue }
+            if firstSelection == nil, case .window(let id) = stack.cursor { firstSelection = id }
+            members += stack.members
+            if lastUsedZone == zone { lastUsedZone = target }
+        }
+        guard !members.isEmpty else { return }
+        var stack = Stack()
+        stack.members = members
+        let chosen = [selected, firstSelection].compactMap { $0 }.first { id in members.contains { $0.id == id } }
+        stack.cursor = .window(chosen ?? members[0].id)
+        stack.snapRevision = UUID()
+        zones[target] = stack
+    }
+
     /// Puts the zone's members in `order` (members not listed keep their relative order, after those
     /// that are) and selects `selected` when it is a member. Used to rebuild a stack after a relaunch.
     mutating func arrange(_ zone: ZoneID, order: [WindowID], selected: WindowID?) {
@@ -195,5 +217,29 @@ struct WindowStacks {
         guard let index = zones[zone]?.members.firstIndex(where: { $0.id == id }) else { return }
         guard let member = zones[zone]?.members[index] else { return }
         zones[zone]?.members[index] = Member(id: id, frame: frame, restoreSize: member.restoreSize)
+    }
+}
+
+/// Whether the screen is locked or the screen saver is running, from the system's notifications
+/// (`com.apple.screenIsLocked` / `…Unlocked`, `com.apple.screensaver.didstart` / `…didstop`). With a
+/// password required, the screen saver stops before the unlock, so the screen counts as locked until both
+/// are off.
+struct ScreenLockState: Equatable, Sendable {
+    private(set) var locked = false
+    private(set) var screenSaver = false
+
+    var isLocked: Bool { locked || screenSaver }
+
+    /// Applies one notification. Returns the new `isLocked` when it changed, else nil.
+    mutating func apply(_ name: String) -> Bool? {
+        let before = isLocked
+        switch name {
+        case "com.apple.screenIsLocked": locked = true
+        case "com.apple.screenIsUnlocked": locked = false
+        case "com.apple.screensaver.didstart": screenSaver = true
+        case "com.apple.screensaver.didstop": screenSaver = false
+        default: return nil
+        }
+        return isLocked != before ? isLocked : nil
     }
 }

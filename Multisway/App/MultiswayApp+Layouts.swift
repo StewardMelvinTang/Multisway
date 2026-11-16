@@ -175,3 +175,183 @@ extension MultiswayApp {
         if dividers.isVisible { dividers.show(proposed, displays: WindowDisplay.connected) }
     }
 }
+
+// Split a window out of its stack, and merge back (right-click on a tab). The split is a real layout
+// change, as a divider drag is: the window's zone keeps its key for the left or upper half, the new
+// half gets a new key, the layout is saved at once, and zone shortcuts move with their zones.
+extension MultiswayApp {
+    /// The right-click menu of a tab: Split Right, Split Below, Merge with … Zone.
+    func showTabMenu(for id: WindowID, in zone: ZoneID, view: NSView, at point: NSPoint) {
+        windows.splitAvailability(id, in: zone, layout: displayLayouts, displays: WindowDisplay.connected) {
+            [weak self, weak view] availability in
+            guard let self, let view, view.window?.isVisible == true else { return }
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            for side in ZoneSplitSide.allCases {
+                let item = NSMenuItem(title: side.title, action: #selector(self.tabMenuSplit(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = TabMenuChoice(id: id, zone: zone, side: side)
+                item.image = Self.menuSymbol(side == .right ? "rectangle.split.2x1" : "rectangle.split.1x2")
+                item.isEnabled = availability.problems[side] == nil
+                item.toolTip = availability.problems[side]
+                menu.addItem(item)
+            }
+            if let direction = availability.merge {
+                menu.addItem(.separator())
+                let item = NSMenuItem(title: "Merge with \(direction) Zone", action: #selector(self.tabMenuMerge(_:)),
+                                      keyEquivalent: "")
+                item.target = self
+                item.representedObject = TabMenuChoice(id: id, zone: zone, side: nil)
+                item.image = Self.menuSymbol("rectangle")
+                menu.addItem(item)
+            }
+            menu.addItem(.separator())
+            let edit = NSMenuItem(title: "Edit Zones…", action: #selector(self.editZonesFromMenu(_:)), keyEquivalent: "")
+            edit.target = self
+            edit.representedObject = zone.display
+            edit.image = Self.menuSymbol("rectangle.split.3x1")
+            menu.addItem(edit)
+            // Say why a split isn't offered, once per reason.
+            var reasons: [String] = []
+            for side in ZoneSplitSide.allCases {
+                if let reason = availability.problems[side], !reasons.contains(reason) { reasons.append(reason) }
+            }
+            for reason in reasons {
+                menu.addItem(.separator())
+                let item = NSMenuItem(title: reason, action: nil, keyEquivalent: "")
+                item.isEnabled = false
+                menu.addItem(item)
+            }
+            // The menu tracks modally; the stack bar holds still until it closes.
+            self.stackBar.isShowingMenu = true
+            menu.popUp(positioning: nil, at: point, in: view)
+            self.stackBar.isShowingMenu = false
+            self.refreshStackBar()
+        }
+    }
+
+    /// Edit Zones… in a tab's or a divider's menu: the layout editor for that display's layout, as the
+    /// menu bar's Edit Layouts… opens it.
+    @objc func editZonesFromMenu(_ item: NSMenuItem) {
+        guard let display = item.representedObject as? String else { return }
+        // Let the menu finish closing before the editor takes the screen.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if self.layoutDisplayID != display { self.selectLayoutDisplay(display) }
+            self.showLayoutEditor()
+        }
+    }
+
+    @objc func tabMenuSplit(_ item: NSMenuItem) {
+        guard let choice = item.representedObject as? TabMenuChoice, let side = choice.side else { return }
+        splitStackWindow(choice.id, in: choice.zone, side: side)
+    }
+
+    @objc func tabMenuMerge(_ item: NSMenuItem) {
+        guard let choice = item.representedObject as? TabMenuChoice else { return }
+        mergeZone(choice.zone)
+    }
+
+    /// Halves the window's zone and moves the window into the new right or lower half.
+    func splitStackWindow(_ id: WindowID, in zone: ZoneID, side: ZoneSplitSide) {
+        guard zone.keys.count == 1, let key = zone.keys.first,
+              let display = WindowDisplay.connected.first(where: { $0.id == zone.display }) else { return }
+        let current = displayLayouts.layout(for: zone.display)
+        let newKey = UUID().uuidString
+        switch current.splitting(key, side: side, newKey: newKey, splitID: UUID().uuidString, in: display.usableBounds) {
+        case .failure(let problem):
+            lastWindowMessage = problem.reason
+            NSSound.beep()
+        case .success(let split):
+            commitLayoutChange(from: current, to: split, display: zone.display)
+            windows.splitOut(id, from: zone, into: ZoneID(display: zone.display, key: newKey), layout: displayLayouts,
+                             displays: WindowDisplay.connected)
+        }
+    }
+
+    /// Merges the zone with the other half of its split (Merge on a tab): the same as combining the
+    /// zones of the divider between them.
+    func mergeZone(_ zone: ZoneID) {
+        guard zone.keys.count == 1, let key = zone.keys.first,
+              let divider = displayLayouts.layout(for: zone.display).root.pairSplit(of: key) else { return }
+        combineZones(display: zone.display, divider: divider)
+    }
+
+    /// Combines every zone on both sides of a divider into one (right-click on its grip, or Merge on a
+    /// tab). The layout changes like a divider drag (a built-in layout becomes customized), zone shortcuts
+    /// move with their zones, and the windows of all those zones become one stack in the remaining zone.
+    func combineZones(display: String, divider: String) {
+        let current = displayLayouts.layout(for: display)
+        guard !dividers.isDragging, !pointerMove.isMoving, !pointerResize.isResizing,
+              let combined = current.combining(divider: divider) else { return }
+        commitLayoutChange(from: current, to: combined.layout, display: display)
+        guard AccessibilityPermission.isGranted else { return }
+        windows.combineZones([combined.kept] + combined.removed, on: display, layout: displayLayouts,
+                             displays: WindowDisplay.connected)
+    }
+
+    /// The right-click menu of a divider's grip: Combine Zones (or Combine 3 Zones when one side holds two).
+    func showDividerMenu(display: String, divider: String, view: NSView, at point: NSPoint) {
+        guard let combined = displayLayouts.layout(for: display).combining(divider: divider) else { return }
+        let count = combined.removed.count + 1
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let item = NSMenuItem(title: count == 2 ? "Combine Zones" : "Combine \(count) Zones",
+                              action: #selector(dividerMenuCombine(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = [display, divider]
+        item.image = Self.menuSymbol("rectangle")
+        let busy = dividers.isDragging || pointerMove.isMoving || pointerResize.isResizing
+        item.isEnabled = !busy
+        item.toolTip = busy ? "Finish moving or resizing first." :
+            "Merges the zones on both sides of this divider into one; their windows share one stack."
+        menu.addItem(item)
+        menu.addItem(.separator())
+        let edit = NSMenuItem(title: "Edit Zones…", action: #selector(editZonesFromMenu(_:)), keyEquivalent: "")
+        edit.target = self
+        edit.representedObject = display
+        edit.image = Self.menuSymbol("rectangle.split.3x1")
+        menu.addItem(edit)
+        menu.popUp(positioning: nil, at: point, in: view)
+    }
+
+    @objc func dividerMenuCombine(_ item: NSMenuItem) {
+        guard let parts = item.representedObject as? [String], parts.count == 2 else { return }
+        combineZones(display: parts[0], divider: parts[1])
+    }
+
+    /// Writes a layout changed from the tabs into the library (a built-in layout becomes customized),
+    /// moves the zone shortcuts along with their zones, and saves.
+    private func commitLayoutChange(from old: WindowLayout, to new: WindowLayout, display: String) {
+        dividers.hide()
+        preview.clear()
+        layouts.update(new, select: false)
+        adjustedPresets[display] = nil
+        let shortcuts = WindowLayout.renumberedShortcuts(settings.zones, from: old, to: new)
+        #if DEBUG
+        if DebugSnapshots.persistenceDisabled {
+            // A scripted test reports the shortcut move instead of saving it.
+            print("SHORTCUTS \(shortcuts.keys.sorted()) from \(settings.zones.keys.sorted())"); fflush(stdout)
+            persistLayouts()
+            rebuildLayoutMenus()
+            return
+        }
+        #endif
+        settings.replaceZones(shortcuts)
+        persistLayouts()
+        rebuildLayoutMenus()
+    }
+}
+
+/// What a tab menu item acts on.
+final class TabMenuChoice: NSObject {
+    let id: WindowID
+    let zone: ZoneID
+    let side: ZoneSplitSide?
+
+    init(id: WindowID, zone: ZoneID, side: ZoneSplitSide?) {
+        self.id = id
+        self.zone = zone
+        self.side = side
+    }
+}

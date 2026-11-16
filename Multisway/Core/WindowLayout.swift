@@ -299,20 +299,21 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
     /// running through the middle of that window offers nothing.
     func resizeSeams(on display: WindowDisplay, groups: [[String]]) -> [ZoneResizeSeam] {
         let geometry = geometry(in: display.usableBounds)
-        let frames = groups.compactMap { keys -> (keys: [String], frame: CGRect)? in
-            region(ZoneID(display: display.id, keys: keys), in: display.usableBounds).map { (keys, $0.frame) }
+        // Each occupied area as a zone of its own: one zone, or the whole rectangle a window spans, so the
+        // seam beside a spanning window is one line along its full edge.
+        let areas = groups.compactMap { keys -> Zone? in
+            region(ZoneID(display: display.id, keys: keys), in: display.usableBounds).map {
+                Zone(id: keys.joined(separator: "+"), title: $0.title, frame: $0.frame)
+            }
         }
         return geometry.dividers.flatMap { divider -> [ZoneResizeSeam] in
             let columns = divider.axis == .columns
-            func ends(_ zone: Zone, leadingSide: Bool) -> Bool {
-                let edge: (CGRect) -> CGFloat = { rect in
-                    leadingSide ? (columns ? rect.maxX : rect.maxY) : (columns ? rect.minX : rect.minY)
-                }
-                return edge(zone.frame) == divider.coordinate
-                    && frames.contains { $0.keys.contains(zone.id) && edge($0.frame) == divider.coordinate }
+            func ends(_ area: Zone, leadingSide: Bool) -> Bool {
+                let edge = leadingSide ? (columns ? area.frame.maxX : area.frame.maxY) : (columns ? area.frame.minX : area.frame.minY)
+                return edge == divider.coordinate
             }
-            let leading = geometry.zones.filter { ends($0, leadingSide: true) }
-            let trailing = geometry.zones.filter { ends($0, leadingSide: false) }
+            let leading = areas.filter { ends($0, leadingSide: true) }
+            let trailing = areas.filter { ends($0, leadingSide: false) }
             return leading.flatMap { first in
                 trailing.compactMap { second in
                     let start = max(columns ? first.frame.minY : first.frame.minX,
@@ -351,6 +352,8 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
             let inset = topInset(area.keys)
             return CGRect(x: area.frame.minX, y: area.frame.minY + inset, width: area.frame.width,
                           height: area.frame.height - inset).matchesWindowFrame(frame)
+                || frame.approximates(CGRect(x: area.frame.minX, y: area.frame.minY + inset, width: area.frame.width,
+                                             height: area.frame.height - inset))
         }) else { return nil }
         let inset = topInset(zone.keys)
         return geometry.dividers.compactMap { divider -> SharedEdge? in
@@ -503,6 +506,15 @@ struct LayoutLibrary: Codable, Sendable {
 }
 
 extension CGRect {
+    /// True when a window at this frame is where it was asked to be at `target`, allowing for apps that
+    /// size their windows in steps (a terminal's rows) or round to their own sizes: the same top-left
+    /// corner, and at most `stepTolerance` smaller than asked, never larger.
+    func approximates(_ target: CGRect, stepTolerance: CGFloat = 32) -> Bool {
+        guard abs(minX - target.minX) <= 2, abs(minY - target.minY) <= 2 else { return false }
+        return width <= target.width + 2 && width >= target.width - stepTolerance
+            && height <= target.height + 2 && height >= target.height - stepTolerance
+    }
+
     func matchesWindowFrame(_ other: CGRect, tolerance: CGFloat = 2) -> Bool {
         return abs(minX - other.minX) <= tolerance && abs(minY - other.minY) <= tolerance
             && abs(maxX - other.maxX) <= tolerance && abs(maxY - other.maxY) <= tolerance
@@ -624,5 +636,161 @@ struct WorkspaceLibrary: Codable, Sendable {
     static func restore(from data: Data?) -> Self {
         guard let data, let library = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
         return library
+    }
+}
+
+// MARK: - Splitting a window out of its zone
+
+/// Where a window split out of its stack goes: the right half or the lower half of its zone.
+enum ZoneSplitSide: String, CaseIterable, Sendable {
+    case right, below
+
+    var axis: SplitAxis { self == .right ? .columns : .rows }
+    var title: String { self == .right ? "Split Right" : "Split Below" }
+}
+
+extension ZoneNode {
+    /// Replaces zone `key` with two halves along `axis`: `key` keeps the first (left or upper) half and
+    /// `newKey` takes the second.
+    func splitting(_ key: String, axis: SplitAxis, newKey: String, splitID: String) -> Self {
+        switch self {
+        case .zone(let id) where id == key:
+            return .split(id: splitID, axis: axis, fraction: 0.5, first: self, second: .zone(newKey))
+        case .split(let id, let direction, let fraction, let first, let second):
+            return .split(id: id, axis: direction, fraction: fraction,
+                          first: first.splitting(key, axis: axis, newKey: newKey, splitID: splitID),
+                          second: second.splitting(key, axis: axis, newKey: newKey, splitID: splitID))
+        default:
+            return self
+        }
+    }
+
+    /// The single zone that shares a split with zone `key`, if the other side of that split is one zone.
+    func sibling(of key: String) -> (key: String, axis: SplitAxis, keyIsFirst: Bool)? {
+        guard case .split(_, let axis, _, let first, let second) = self else { return nil }
+        if case .zone(let a) = first, a == key, case .zone(let b) = second { return (b, axis, true) }
+        if case .zone(let b) = second, b == key, case .zone(let a) = first { return (a, axis, false) }
+        return first.sibling(of: key) ?? second.sibling(of: key)
+    }
+}
+
+extension WindowLayout {
+    /// Each half of a split zone must be at least this long, so the windows in it stay usable.
+    static let minimumSplitLength: CGFloat = 240
+
+    enum SplitProblem: Error, Equatable {
+        case unknownZone, tooManyZones, tooSmall
+
+        var reason: String {
+            switch self {
+            case .unknownZone: "That zone isn’t in this layout."
+            case .tooManyZones: "This layout already has \(WindowLayout.maximumZones) zones."
+            case .tooSmall: "This zone is too small to halve."
+            }
+        }
+    }
+
+    /// The layout with zone `key` halved: `key` keeps the left or upper half, `newKey` is the other.
+    func splitting(_ key: String, side: ZoneSplitSide, newKey: String, splitID: String,
+                   in bounds: CGRect) -> Result<WindowLayout, SplitProblem> {
+        let zones = geometry(in: bounds).zones
+        guard let zone = zones.first(where: { $0.id == key }) else { return .failure(.unknownZone) }
+        guard zones.count < Self.maximumZones else { return .failure(.tooManyZones) }
+        let length = side == .right ? zone.frame.width : zone.frame.height
+        guard (length / 2).rounded(.down) >= Self.minimumSplitLength else { return .failure(.tooSmall) }
+        var split = self
+        split.root = root.splitting(key, axis: side.axis, newKey: newKey, splitID: splitID)
+        guard split.isValid else { return .failure(.tooSmall) }
+        return .success(split)
+    }
+
+    /// The zone that zone `key` can merge with (the other half of the split holding it), and how to
+    /// name it from `key`'s side: "Right", "Lower", "Left" or "Upper".
+    func mergePartner(of key: String) -> (key: String, direction: String)? {
+        guard let sibling = root.sibling(of: key) else { return nil }
+        let direction = switch (sibling.axis, sibling.keyIsFirst) {
+        case (.columns, true): "Right"
+        case (.columns, false): "Left"
+        case (.rows, true): "Lower"
+        case (.rows, false): "Upper"
+        }
+        return (sibling.key, direction)
+    }
+
+    /// The layout with zone `key` and its partner merged back into one zone. The first (left or upper)
+    /// of the two keeps its key, so after Split → Merge the original zone is back with its own key.
+    func mergingPartner(of key: String) -> (layout: WindowLayout, kept: String, removed: String)? {
+        guard let sibling = root.sibling(of: key) else { return nil }
+        let kept = sibling.keyIsFirst ? key : sibling.key
+        let removed = sibling.keyIsFirst ? sibling.key : key
+        guard let root = root.merging(kept, removed) else { return nil }
+        var merged = self
+        merged.root = root
+        return merged.isValid ? (merged, kept, removed) : nil
+    }
+
+    /// Zone shortcuts are stored by zone number (1, 2, …, in layout order), shared by all layouts. When
+    /// zones are added or removed, moves each shortcut to its zone's new number so it keeps snapping to
+    /// the same zone. A number beyond the old layout's zones belongs to larger layouts and stays as it is
+    /// when free. The number of a zone that is gone stays only when it lies beyond the new layout's zones;
+    /// otherwise it would now snap to another zone, so it is dropped.
+    static func renumberedShortcuts<Value>(_ shortcuts: [Int: Value], from old: WindowLayout,
+                                           to new: WindowLayout) -> [Int: Value] {
+        let oldKeys = old.root.leaves
+        let newNumbers = Dictionary(uniqueKeysWithValues: new.root.leaves.enumerated().map { ($1, $0 + 1) })
+        var result: [Int: Value] = [:]
+        for (number, value) in shortcuts where oldKeys.indices.contains(number - 1) {
+            if let moved = newNumbers[oldKeys[number - 1]] { result[moved] = value }
+        }
+        let count = new.root.leaves.count
+        for (number, value) in shortcuts where result[number] == nil {
+            if !oldKeys.indices.contains(number - 1) {
+                result[number] = value           // beyond the old layout: belongs to larger layouts
+            } else if newNumbers[oldKeys[number - 1]] == nil, number > count {
+                result[number] = value           // its zone merged away, and the number points nowhere now
+            }
+        }
+        return result
+    }
+}
+
+// MARK: - Combining the zones on both sides of a divider
+
+extension ZoneNode {
+    /// The split with this id.
+    func split(_ id: String) -> ZoneNode? {
+        guard case .split(let splitID, _, _, let first, let second) = self else { return nil }
+        return splitID == id ? self : first.split(id) ?? second.split(id)
+    }
+
+    /// The tree with split `id` replaced by `replacement`.
+    func replacingSplit(_ id: String, with replacement: ZoneNode) -> ZoneNode {
+        guard case .split(let splitID, let axis, let fraction, let first, let second) = self else { return self }
+        if splitID == id { return replacement }
+        return .split(id: splitID, axis: axis, fraction: fraction,
+                      first: first.replacingSplit(id, with: replacement),
+                      second: second.replacingSplit(id, with: replacement))
+    }
+
+    /// The id of the split whose two sides are exactly zone `key` and one other single zone.
+    func pairSplit(of key: String) -> String? {
+        guard case .split(let id, _, _, let first, let second) = self else { return nil }
+        if case .zone(let a) = first, case .zone(let b) = second, a == key || b == key { return id }
+        return first.pairSplit(of: key) ?? second.pairSplit(of: key)
+    }
+}
+
+extension WindowLayout {
+    /// Every zone on both sides of divider `id` merged into one. Together they always form a rectangle
+    /// (the divider's split), so a divider with one zone on one side and two on the other combines all
+    /// three. The first zone (left or uppermost) keeps its key, as the zone editor's Merge does; the
+    /// others are returned in layout order.
+    func combining(divider id: String) -> (layout: WindowLayout, kept: String, removed: [String])? {
+        guard let split = root.split(id) else { return nil }
+        let leaves = split.leaves
+        guard let kept = leaves.first, leaves.count >= 2 else { return nil }
+        var combined = self
+        combined.root = root.replacingSplit(id, with: .zone(kept))
+        return combined.isValid ? (combined, kept, Array(leaves.dropFirst())) : nil
     }
 }

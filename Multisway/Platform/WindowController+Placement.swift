@@ -70,6 +70,7 @@ extension WindowController {
         }
         stacks.place(id, in: region.id, frame: actual, restoreSize: restoreSize)
         pendingRecovery.remove(id)
+        adoptLooseWindows(in: region, keeping: id)
         if keptOwnSize { learnLimit(id, requested: target.size, actual: actual.size) }
         notifyStackChanged()
         if keptOwnSize {
@@ -203,7 +204,13 @@ extension WindowController {
             let moves = abs(change.original.minX - change.target.minX) > 0.5 || abs(change.original.minY - change.target.minY) > 0.5
             let resizes = abs(change.original.width - change.target.width) > 0.5 || abs(change.original.height - change.target.height) > 0.5
             let grownInPlace = CGRect(origin: change.original.origin, size: change.target.size)
-            if grows, change.room.insetBy(dx: -1, dy: -1).contains(grownInPlace) {
+            // Moved first at its old size, a shrinking window whose top or left edge goes towards the
+            // screen's edge would reach past it, which macOS doesn't allow: the move fails, the step looks
+            // refused, and the old size was learned as a minimum (the lower half after Split Below then
+            // couldn't be made smaller). Such a window is resized in place first.
+            let movedFirst = CGRect(origin: change.target.origin, size: change.original.size)
+            let room = change.room.insetBy(dx: -1, dy: -1)
+            if grows ? room.contains(grownInPlace) : !room.contains(movedFirst) {
                 if resizes { _ = setSize(change.target.size, of: change.window) }
                 if moves { _ = setPosition(change.target.origin, of: change.window) }
             } else {
@@ -223,7 +230,8 @@ extension WindowController {
             waiting = waiting.filter { change in
                 guard let measured = readFrame(of: change.window, timeout: 0.065) else { return true }
                 measuredFrames[change.id] = measured
-                guard measured.matchesWindowFrame(change.target) else { return true }
+                // An app that sizes in steps lands a little short of the target; that is where it goes.
+                guard measured.approximates(change.target) else { return true }
                 placed.append((change.zone, change.id, measured))
                 return false
             }
@@ -308,11 +316,14 @@ extension WindowController {
             switch reading {
             case .frame(let frame): observed = frame
             case .closed:
-                if pendingOnly, ProcessInfo.processInfo.systemUptime >= sessionSettlingUntil,
+                // While the screen is locked, windows can read as closed; decide after the unlock.
+                if pendingOnly, !screenLocked, ProcessInfo.processInfo.systemUptime >= sessionSettlingUntil,
                    let openWindows = attribute(application(window.pid), kAXWindowsAttribute, as: [AXUIElement].self),
                    !openWindows.contains(where: { CFEqual($0, window.element) }) {
+                    trace("reflow: pid \(window.pid) closed and not in its app's windows → removed")
                     remove(member.id)
                 } else {
+                    trace("reflow: pid \(window.pid) reads as closed → pending (locked=\(screenLocked))")
                     pendingRecovery.insert(member.id)
                 }
                 continue

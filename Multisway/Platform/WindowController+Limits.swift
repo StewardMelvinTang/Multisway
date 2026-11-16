@@ -20,11 +20,27 @@ extension WindowController {
     /// How long a learned limit is trusted. Apps change their limits (a sidebar opens, a tab bar
     /// appears), so an old one is tested again rather than believed forever.
     static let limitLifetime = 30.0
+    /// Shortfalls up to this size are taken as an app's own size steps, never as a maximum size.
+    static let stepTolerance: CGFloat = 32
 
     func limit(for id: WindowID) -> SizeLimit? {
         guard let limit = sizeLimits[id], ProcessInfo.processInfo.systemUptime - limit.learned < Self.limitLifetime
         else { return nil }
         return limit
+    }
+
+    /// A learned minimum that the window has since gone below (the user made it smaller, or the app
+    /// relaxed its limit) is out of date: lower it to what the window is now. Reads the frame with a
+    /// short timeout; no limit is learned here.
+    func refreshLimit(_ id: WindowID) {
+        guard let limit = limit(for: id), let window = windows[id],
+              let current = readFrame(of: window, timeout: 0.1) else { return }
+        var updated = limit
+        if current.width < limit.minimum.width - 2 { updated.minimum.width = current.width }
+        if current.height < limit.minimum.height - 2 { updated.minimum.height = current.height }
+        guard updated.minimum != limit.minimum else { return }
+        trace("limit: pid \(window.pid) is now \(current.size), below its learned minimum \(limit.minimum); lowered")
+        sizeLimits[id] = updated
     }
 
     /// Records what `actual` says about the app's limits after it was asked for `requested`.
@@ -35,8 +51,10 @@ extension WindowController {
         let before = (limit.minimum, limit.maximum)
         if actual.width > requested.width + 2 { limit.minimum.width = actual.width }
         if actual.height > requested.height + 2 { limit.minimum.height = actual.height }
-        if !minimumOnly, actual.width < requested.width - 2 { limit.maximum.width = actual.width }
-        if !minimumOnly, actual.height < requested.height - 2 { limit.maximum.height = actual.height }
+        // A window a little smaller than asked is an app sizing in steps (a terminal's rows), not a maximum;
+        // learning one would keep it from growing back when its zone does.
+        if !minimumOnly, actual.width < requested.width - Self.stepTolerance { limit.maximum.width = actual.width }
+        if !minimumOnly, actual.height < requested.height - Self.stepTolerance { limit.maximum.height = actual.height }
         guard before.0 != limit.minimum || before.1 != limit.maximum || sizeLimits[id] == nil else {
             sizeLimits[id]?.learned = ProcessInfo.processInfo.systemUptime
             return false
@@ -77,7 +95,7 @@ extension WindowController {
             guard let zoneFrame = layout.region(zone, in: screen.usableBounds)?.frame else { continue }
             let frame = stackFrame(zone, zoneFrame: zoneFrame)
             for member in stacks.members(in: zone) {
-                guard !member.isResized, !pendingRecovery.contains(member.id), member.frame.matchesWindowFrame(frame),
+                guard !member.isResized, !pendingRecovery.contains(member.id), member.frame.approximates(frame),
                       let limit = limit(for: member.id) else { continue }
                 constrained.append((zone, limit))
             }

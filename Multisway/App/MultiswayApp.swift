@@ -29,6 +29,8 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     var layoutSavePending = false
     /// The saved stacks are restored once, at the first display recovery after launch.
     var stacksRestoreRequested = false
+    /// Screen lock and screen saver, from system notifications.
+    var screenLock = ScreenLockState()
     /// A live divider drag changed a layout that another display also uses.
     var layoutReflowPending = false
     var layoutEditor: NSWindow?
@@ -70,7 +72,9 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     }, linkedLayoutChanged: { [weak self] previous, proposed, display, changed in
         self?.acceptLinkedLayout(previous: previous, proposed: proposed, display: display, changed: changed)
     })
-    lazy var dividers = ZoneDividers(onResize: { [weak self] display, id, fraction, completion in
+    lazy var dividers = ZoneDividers(onMenu: { [weak self] display, divider, view, point in
+        self?.showDividerMenu(display: display, divider: divider, view: view, at: point)
+    }, onResize: { [weak self] display, id, fraction, completion in
         guard let self else { completion(nil); return }
         self.resizeLayout(display: display, divider: id, to: fraction, completion: completion)
     }, onDismiss: { [weak self] in
@@ -209,6 +213,18 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
                               name: NSWorkspace.didLaunchApplicationNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(displayChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        // Started while the screen is locked (a login item after a restart, or a reinstall): no
+        // notification says so, so read it once.
+        if (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true,
+           let locked = screenLock.apply("com.apple.screenIsLocked") {
+            windows.setScreenLocked(locked)
+        }
+        // Locking the screen and the screen saver send no workspace notification; these do.
+        for name in ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked",
+                     "com.apple.screensaver.didstart", "com.apple.screensaver.didstop"] {
+            DistributedNotificationCenter.default().addObserver(self, selector: #selector(lockStateChanged(_:)),
+                                                                name: Notification.Name(name), object: nil)
+        }
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let icon = NSImage(named: "MenuBarIcon")
@@ -270,6 +286,9 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         windows.startDisplayObservation()
         displayChanged()
         stackBar.onToggleStyle = { [weak self] in self?.toggleStackStyle() }
+        stackBar.onTabMenu = { [weak self] zone, id, view, point in
+            self?.showTabMenu(for: id, in: zone, view: view, at: point)
+        }
         applyPillVisibilityMode()
         if !OnboardingPreference.completed { showOnboarding() }
         #if DEBUG
@@ -384,6 +403,8 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     }
 
     func refreshStackBar(retryingFocus: Bool = false) {
+        // A tab's menu is open on one of the panels; refresh once it closes.
+        guard !stackBar.isShowingMenu else { return }
         refreshAutomaticDividers()
         stackBarRequest = nil
         guard !dividers.isDragging else { return }

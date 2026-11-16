@@ -309,38 +309,46 @@ private struct TourPage: View {
                             subtitle: "Keep a reference in view while your working windows share the other zone.")
                 DemoStage(time: time, previousKeys: previous, nextKeys: next)
                     .frame(width: 548, height: 300)
-                HStack(alignment: .top, spacing: 12) {
-                    caption(0, phase, "Snap", "Hold ⇧ and drag a window by its title bar onto a zone.")
-                    caption(1, phase, "Stack", "Drop another window on the same zone. Tabs appear at the top.")
-                    caption(2, phase, "Switch", "Press \(previous) or \(next), or click a tab. The other zone doesn’t move.")
+                let steps = [
+                    ("Snap", "Hold ⇧ and drag a window by its title bar onto a zone."),
+                    ("Stack", "Drop another window on the same zone. Tabs appear at the top."),
+                    ("Switch", "Press \(previous) or \(next), or click a tab. The other zone doesn’t move."),
+                    ("Resize", "Drag a divider to resize neighbouring windows together. Its grip appears where they meet."),
+                    ("Tab bar", "Prefer a strip of tabs? Click the pill’s switch button, or pick Tab bar in Settings → Window Stacks."),
+                ]
+                VStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        ForEach(steps.indices, id: \.self) { index in step(index, phase, steps[index].0) }
+                    }
+                    Text(steps[phase].1)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.78))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .frame(width: 620, height: 36, alignment: .top)
+                        .id(phase)
+                        .transition(.opacity)
                 }
-                .frame(width: 700)
                 .animation(.easeOut(duration: 0.25), value: phase)
             }
             .padding(.top, 34)
         }
     }
 
-    private func caption(_ index: Int, _ phase: Int, _ title: String, _ text: String) -> some View {
+    /// One step of the tour: its number and name, lit while the animation shows it.
+    private func step(_ index: Int, _ phase: Int, _ title: String) -> some View {
         let active = phase == index
-        return HStack(alignment: .top, spacing: 10) {
+        return HStack(spacing: 7) {
             Text("\(index + 1)")
-                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .font(.system(size: 11, weight: .bold, design: .rounded))
                 .foregroundStyle(.white.opacity(active ? 1 : 0.8))
-                .frame(width: 22, height: 22)
+                .frame(width: 20, height: 20)
                 .background(active ? Brand.accent : Color.white.opacity(0.14), in: Circle())
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 14, weight: .semibold))
-                Text(text)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.7))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text(title).font(.system(size: 13, weight: .semibold))
         }
-        .frame(maxWidth: .infinity, minHeight: 56, alignment: .topLeading)
-        .padding(10)
-        .background(Color.white.opacity(active ? 0.10 : 0.04), in: RoundedRectangle(cornerRadius: 12))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(active ? Brand.accentBright.opacity(0.6) : Color.white.opacity(0.08)) }
+        .padding(.leading, 6).padding(.trailing, 12).padding(.vertical, 5)
+        .background(Color.white.opacity(active ? 0.10 : 0.04), in: Capsule())
+        .overlay { Capsule().strokeBorder(active ? Brand.accentBright.opacity(0.6) : Color.white.opacity(0.08)) }
         .opacity(active ? 1 : 0.62)
     }
 }
@@ -348,18 +356,28 @@ private struct TourPage: View {
 /// The tour's script, in seconds. It follows what a person actually does:
 /// three loose windows → Shift-drag the PDF to the left zone → Shift-drag Safari to the right zone →
 /// Notes opens and is Shift-dragged onto the same zone (a stack, with tabs) →
-/// previous / next shortcuts and a tab click switch the stack while the PDF stays where it is.
+/// previous / next shortcuts and a tab click switch the stack while the PDF stays where it is →
+/// the divider's grip is dragged and both sides resize together →
+/// the pill's switch button turns it into a tab bar, the stack moves below the strip, and a tab is clicked.
 private enum DemoScript {
-    static let duration = 12.6
+    static let duration = 17.6
     static let stillTime = 9.5
     static let snap = 0.28
     static let pdfGrab = 1.0, pdfDrop = 1.9
     static let safariGrab = 2.9, safariDrop = 3.8
     static let notesAppear = 4.5, notesGrab = 5.5, notesDrop = 6.4
     static let previousKey = 7.7, nextKey = 8.9, tabClick = 10.4
-    static let fadeOut = 11.7
+    /// The divider: the grip shows as the pointer arrives, then it is pressed, dragged and let go.
+    static let gripShow = 11.35, dividerPress = 11.75, dividerRelease = 12.85
+    /// The divider's position (share of the width for the left zone) before and after the drag.
+    static let dividerFrom = 0.40, dividerTo = 0.52
+    /// The pill shows its switch button, which is clicked; the tab bar takes its place; a tab is clicked.
+    static let switchShow = 13.25, switchClick = 14.0, tabBarIn = 14.15, tabBarDone = 14.55, stripTabClick = 15.6
+    static let fadeOut = 16.7
 
-    static func phase(at time: Double) -> Int { time < 4.3 ? 0 : time < 7.2 ? 1 : 2 }
+    static func phase(at time: Double) -> Int {
+        time < 4.3 ? 0 : time < 7.2 ? 1 : time < 11.0 ? 2 : time < 13.15 ? 3 : 4
+    }
 
     static func shiftHeld(at t: Double) -> Bool {
         [(pdfGrab, pdfDrop), (safariGrab, safariDrop), (notesGrab, notesDrop)].contains { t >= $0.0 - 0.15 && t < $0.1 + 0.05 }
@@ -396,13 +414,32 @@ private struct DemoScene {
     let pillOrigin: CGPoint
     let staysPut: Double
     let fade: Double
+    /// Where the zones meet, and how far the divider's grip is shown (0…1) and pressed.
+    let divider: CGFloat
+    let gripShown: Double
+    let gripPressed: Bool
+    /// How far the pill's switch button is shown, and the tab bar has replaced the pill (0…1).
+    let switchButton: Double
+    let tabBar: Double
+    /// The tab bar strip over the right zone, and which of its tabs is selected (0 Safari, 1 Notes).
+    let strip: CGRect
+    let stripSelection: Double
 
     init(size: CGSize, time t: Double) {
         typealias S = DemoScript
         let inset: CGFloat = 9, bar: CGFloat = 15
         let area = CGRect(x: inset, y: inset + bar, width: size.width - inset * 2, height: size.height - inset * 2 - bar)
-        let left = CGRect(x: area.minX, y: area.minY, width: area.width * 0.4 - 2, height: area.height)
-        let right = CGRect(x: area.minX + area.width * 0.4 + 2, y: area.minY, width: area.width * 0.6 - 2, height: area.height)
+        // The divider moves during the resize scene; every snapped window follows its zone.
+        let share = CGFloat(S.dividerFrom + (S.dividerTo - S.dividerFrom) * S.ramp(t, S.dividerPress, S.dividerRelease))
+        let left = CGRect(x: area.minX, y: area.minY, width: area.width * share - 2, height: area.height)
+        let right = CGRect(x: area.minX + area.width * share + 2, y: area.minY,
+                           width: area.width * (1 - share) - 2, height: area.height)
+        // In tab bar style the stack sits below a strip along the top of its zone.
+        let tabBar = S.ramp(t, S.tabBarIn, S.tabBarDone)
+        let stripHeight: CGFloat = 20
+        let strip = CGRect(x: right.minX, y: right.minY, width: right.width, height: stripHeight)
+        let stackZone = CGRect(x: right.minX, y: right.minY + stripHeight * CGFloat(tabBar), width: right.width,
+                               height: right.height - stripHeight * CGFloat(tabBar))
         func loose(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
             CGRect(x: area.minX + area.width * x, y: area.minY + area.height * y, width: area.width * w, height: area.height * h)
         }
@@ -416,14 +453,25 @@ private struct DemoScene {
         let safariDrop = CGPoint(x: right.midX + 14, y: right.minY + 46)
         let notesDrop = CGPoint(x: right.midX - 10, y: right.minY + 52)
         let rest = CGPoint(x: right.midX + 46, y: right.maxY - 40)
-        let pillOrigin = CGPoint(x: right.midX - 34, y: right.minY + 5)
+        let switchButton = S.ramp(t, S.switchShow, S.switchShow + 0.3) * (1 - S.ramp(t, S.tabBarIn, S.tabBarDone))
+        let pillWidth = 68 + 24 * CGFloat(switchButton)
+        let pillOrigin = CGPoint(x: right.midX - pillWidth / 2, y: right.minY + 5)
         let tab = CGPoint(x: pillOrigin.x + 18, y: pillOrigin.y + 12)
+        // Positions in the old and new layout, so the pointer heads for where things will be.
+        let fromX = area.minX + area.width * CGFloat(S.dividerFrom), toX = area.minX + area.width * CGFloat(S.dividerTo)
+        let gripFrom = CGPoint(x: fromX, y: area.midY), gripTo = CGPoint(x: toX, y: area.midY)
+        let finalRight = CGRect(x: toX + 2, y: area.minY, width: area.maxX - toX - 2, height: area.height)
+        let switchPoint = CGPoint(x: finalRight.midX - 46 + 68 + 6, y: area.minY + 17)
+        let notesTab = CGPoint(x: finalRight.minX + finalRight.width * 0.75 - 12, y: area.minY + 11)
         let path: [(Double, CGPoint)] = [
             (0, CGPoint(x: area.midX + 20, y: area.maxY - 22)), (0.35, CGPoint(x: area.midX + 20, y: area.maxY - 22)),
             (S.pdfGrab, point(pdfLoose)), (S.pdfDrop, pdfDrop), (S.pdfDrop + 0.4, pdfDrop),
             (S.safariGrab, point(safariLoose)), (S.safariDrop, safariDrop), (S.notesAppear + 0.4, safariDrop),
             (S.notesGrab, point(notesLoose)), (S.notesDrop, notesDrop), (S.notesDrop + 0.4, notesDrop),
-            (S.notesDrop + 0.9, rest), (S.tabClick - 0.7, rest), (S.tabClick - 0.15, tab), (S.duration, tab),
+            (S.notesDrop + 0.9, rest), (S.tabClick - 0.7, rest), (S.tabClick - 0.15, tab), (S.tabClick + 0.5, tab),
+            (S.gripShow + 0.25, gripFrom), (S.dividerPress, gripFrom), (S.dividerRelease, gripTo),
+            (S.dividerRelease + 0.3, gripTo), (S.switchClick - 0.15, switchPoint), (S.tabBarDone + 0.4, switchPoint),
+            (S.stripTabClick - 0.15, notesTab), (S.duration, notesTab),
         ]
         var cursor = path[0].1
         for (from, to) in zip(path, path.dropFirst()) where t >= from.0 {
@@ -449,24 +497,32 @@ private struct DemoScene {
         self.left = left
         self.right = right
         pdf = frame(pdfLoose, grab: S.pdfGrab, drop: S.pdfDrop, at: pdfDrop, zone: left)
-        safari = frame(safariLoose, grab: S.safariGrab, drop: S.safariDrop, at: safariDrop, zone: right)
-        notes = frame(notesLoose, grab: S.notesGrab, drop: S.notesDrop, at: notesDrop, zone: right)
+        safari = frame(safariLoose, grab: S.safariGrab, drop: S.safariDrop, at: safariDrop, zone: stackZone)
+        notes = frame(notesLoose, grab: S.notesGrab, drop: S.notesDrop, at: notesDrop, zone: stackZone)
         self.cursor = cursor
+        gripPressed = t >= S.dividerPress && t < S.dividerRelease
         pressed = dragging(S.pdfGrab, S.pdfDrop) || dragging(S.safariGrab, S.safariDrop)
-            || dragging(S.notesGrab, S.notesDrop) || (t >= S.tabClick && t < S.tabClick + 0.16)
+            || dragging(S.notesGrab, S.notesDrop) || (t >= S.tabClick && t < S.tabClick + 0.16) || gripPressed
+            || (t >= S.switchClick && t < S.switchClick + 0.16) || (t >= S.stripTabClick && t < S.stripTabClick + 0.16)
         lifted = dragging(S.pdfGrab, S.pdfDrop) ? .pdf : dragging(S.safariGrab, S.safariDrop) ? .safari
             : dragging(S.notesGrab, S.notesDrop) ? .notes : nil
         leftHighlight = highlight(S.pdfGrab, S.pdfDrop)
         rightHighlight = max(highlight(S.safariGrab, S.safariDrop), highlight(S.notesGrab, S.notesDrop))
         notesAppear = S.ramp(t, S.notesAppear, S.notesAppear + 0.25)
-        notesInFront = t < S.previousKey || (t >= S.nextKey && t < S.tabClick)
+        notesInFront = t < S.previousKey || (t >= S.nextKey && t < S.tabClick) || t >= S.stripTabClick
         pdfRaised = t >= S.pdfGrab && t < S.safariGrab
         pill = S.ramp(t, S.notesDrop + S.snap, S.notesDrop + S.snap + 0.3)
         pillSelection = 1 - S.ramp(t, S.previousKey, S.previousKey + 0.18) + S.ramp(t, S.nextKey, S.nextKey + 0.18)
             - S.ramp(t, S.tabClick, S.tabClick + 0.18)
         self.pillOrigin = pillOrigin
-        staysPut = S.ramp(t, S.previousKey - 0.2, S.previousKey + 0.1)
+        staysPut = S.ramp(t, S.previousKey - 0.2, S.previousKey + 0.1) * (1 - S.ramp(t, S.gripShow - 0.3, S.gripShow))
         fade = min(S.ramp(t, 0, 0.35), 1 - S.ramp(t, S.fadeOut, S.fadeOut + 0.5))
+        divider = area.minX + area.width * share
+        gripShown = S.ramp(t, S.gripShow, S.gripShow + 0.2) * (1 - S.ramp(t, S.dividerRelease + 0.25, S.dividerRelease + 0.5))
+        self.switchButton = switchButton
+        self.tabBar = tabBar
+        self.strip = strip
+        stripSelection = S.ramp(t, S.stripTabClick, S.stripTabClick + 0.18)
     }
 }
 
@@ -503,16 +559,22 @@ private struct DemoStage: View {
                             .zIndex(6)
                         pill(scene)
                             .offset(x: scene.pillOrigin.x, y: scene.pillOrigin.y)
-                            .opacity(scene.pill)
+                            .opacity(scene.pill * (1 - scene.tabBar))
                             .zIndex(6)
+                        tabStrip(scene)
+                            .frame(width: scene.strip.width, height: scene.strip.height)
+                            .offset(x: scene.strip.minX, y: scene.strip.minY)
+                            .opacity(scene.tabBar)
+                            .zIndex(6)
+                        dividerGrip(scene).zIndex(6)
                     }
                     .opacity(scene.fade)
-                    Image(systemName: "cursorarrow")
+                    Image(systemName: scene.gripShown > 0.5 ? "arrow.left.and.right" : "cursorarrow")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.6), radius: 1.5, y: 1)
                         .scaleEffect(scene.pressed ? 0.86 : 1, anchor: .topLeading)
-                        .offset(x: scene.cursor.x - 3, y: scene.cursor.y - 2)
+                        .offset(x: scene.cursor.x - (scene.gripShown > 0.5 ? 9 : 3), y: scene.cursor.y - (scene.gripShown > 0.5 ? 7 : 2))
                         .zIndex(7)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 14))
@@ -525,7 +587,7 @@ private struct DemoStage: View {
             .frame(height: 24)
         }
         .accessibilityElement()
-        .accessibilityLabel("Animation: three loose windows. A PDF is Shift-dragged onto the left zone and Safari onto the right zone. Notes opens and is dropped on the same zone, so tabs appear. Then the previous and next shortcuts, and a click on a tab, switch between Safari and Notes while the PDF stays in place.")
+        .accessibilityLabel("Animation: three loose windows. A PDF is Shift-dragged onto the left zone and Safari onto the right zone. Notes opens and is dropped on the same zone, so tabs appear. Then the previous and next shortcuts, and a click on a tab, switch between Safari and Notes while the PDF stays in place. Next, the divider between the zones is dragged and the PDF and the stack resize together. Finally the pill's switch button turns it into a tab bar along the top of the zone, the stack moves just below it, and a click on a tab brings Notes forward.")
     }
 
     private func desktop(_ size: CGSize, _ scene: DemoScene) -> some View {
@@ -586,12 +648,68 @@ private struct DemoStage: View {
                         .foregroundStyle(active ? Brand.ink950 : .white.opacity(0.85))
                         .frame(width: 30, height: 18)
                 }
+                // The pill's switch to the tab bar, shown as it opens up.
+                Image(systemName: StackStyle.tabBar.switchSymbol)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .frame(width: 22 * scene.switchButton, height: 18)
+                    .opacity(scene.switchButton)
             }
             .padding(.horizontal, 3)
         }
-        .frame(width: 68, height: 24)
+        .frame(width: 68 + 24 * scene.switchButton, height: 24)
         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.22)) }
         .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
+    }
+
+    /// The grip on the divider between the zones, as on the desktop: a short bar on the boundary, with a
+    /// thin line along it while it is pressed.
+    private func dividerGrip(_ scene: DemoScene) -> some View {
+        ZStack {
+            Rectangle().fill(Brand.accentBright.opacity(scene.gripPressed ? 0.85 : 0.0))
+                .frame(width: 2, height: scene.area.height - 8)
+            Capsule().fill(Color.white)
+                .overlay { Capsule().strokeBorder(Brand.accentDeep.opacity(0.6), lineWidth: 1) }
+                .frame(width: 6, height: 44)
+                .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
+        }
+        .frame(width: 10, height: scene.area.height - 8)
+        .offset(x: scene.divider - 5, y: scene.area.minY + 4)
+        .opacity(scene.gripShown)
+    }
+
+    /// The tab bar style: a strip of tabs along the top of the zone, the selected tab filled and marked.
+    private func tabStrip(_ scene: DemoScene) -> some View {
+        let tabs = [("safari.fill", "Safari"), ("note.text", "Notes")]
+        return GeometryReader { proxy in
+            let tabWidth = (proxy.size.width - 26) / CGFloat(tabs.count)
+            ZStack(alignment: .topLeading) {
+                UnevenRoundedRectangle(topLeadingRadius: 6, topTrailingRadius: 6).fill(Color(white: 0.30).opacity(0.96))
+                RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.16))
+                    .overlay(alignment: .bottom) {
+                        Capsule().fill(Brand.accentBright).frame(width: 14, height: 2).padding(.bottom, 2)
+                    }
+                    .frame(width: tabWidth - 4, height: proxy.size.height - 5)
+                    .offset(x: 6 + 2 + tabWidth * scene.stripSelection, y: 2.5)
+                HStack(spacing: 0) {
+                    ForEach(tabs.indices, id: \.self) { index in
+                        let active = abs(scene.stripSelection - Double(index)) < 0.5
+                        HStack(spacing: 4) {
+                            Image(systemName: tabs[index].0).font(.system(size: 8, weight: .semibold))
+                            Text(tabs[index].1).font(.system(size: 8.5, weight: active ? .semibold : .regular))
+                        }
+                        .foregroundStyle(.white.opacity(active ? 1 : 0.62))
+                        .offset(y: -1.5)
+                        .frame(width: tabWidth, height: proxy.size.height)
+                    }
+                    Image(systemName: StackStyle.pill.switchSymbol)
+                        .font(.system(size: 7, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .frame(width: 20, height: proxy.size.height)
+                }
+                .padding(.leading, 6)
+            }
+        }
     }
 
     private func key(_ text: String, held: Bool) -> some View {

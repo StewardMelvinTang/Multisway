@@ -1,5 +1,20 @@
-#if DEBUG
 import AppKit
+
+extension DebugSnapshots {
+    /// Debug builds print session events for the scripted lock and screen saver tests; Release does nothing.
+    @MainActor
+    static func event(_ name: String) {
+        #if DEBUG
+        print(String(format: "EVENT %.2f %@", ProcessInfo.processInfo.systemUptime, name)); fflush(stdout)
+        #endif
+    }
+}
+
+#if !DEBUG
+enum DebugSnapshots {}
+#endif
+
+#if DEBUG
 import SwiftUI
 
 /// Development aid: renders Settings, the welcome screen and the layout editor to PNG files without
@@ -29,11 +44,12 @@ enum DebugSnapshots {
                 let second = defaults.integer(forKey: "MultiswayDebugPID2")
                 for raw in script.split(separator: ",").map(String.init) {
                     try? await Task.sleep(for: .seconds(0.9))
-                    // "step@2" and "step@3" send the step to the second or third app.
-                    let third = defaults.integer(forKey: "MultiswayDebugPID3")
-                    let step = raw.hasSuffix("@2") || raw.hasSuffix("@3") ? String(raw.dropLast(2)) : raw
-                    let pid = raw.hasSuffix("@2") && second > 0 ? pid_t(second)
-                        : raw.hasSuffix("@3") && third > 0 ? pid_t(third) : pid_t(target)
+                    // "step@2", "step@3", "step@4" send the step to the second, third or fourth app.
+                    let suffix = raw.count > 2 && raw.dropLast().hasSuffix("@") ? Int(String(raw.last!)) : nil
+                    let step = suffix != nil ? String(raw.dropLast(2)) : raw
+                    let other = suffix.map { defaults.integer(forKey: $0 == 2 ? "MultiswayDebugPID2" : "MultiswayDebugPID\($0)") } ?? 0
+                    let pid = other > 0 ? pid_t(other) : pid_t(target)
+                    _ = second
                     if step == "picker" {
                         print(String(format: "CMD %.4f picker", ProcessInfo.processInfo.systemUptime)); fflush(stdout)
                         app.showStackPicker(fromMenu: false)
@@ -157,6 +173,122 @@ enum DebugSnapshots {
                         try? await Task.sleep(for: .milliseconds(400))
                         continue
                     }
+                    if step.hasPrefix("combine:"), let display = app.layoutDisplay {
+                        // "combine:main": what Combine Zones on that divider's grip does.
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        app.combineZones(display: display, divider: String(step.dropFirst(8)))
+                        try? await Task.sleep(for: .seconds(0.6))
+                        continue
+                    }
+                    if step.hasPrefix("setframe:") {
+                        // "setframe:0;30;994;382": moves the app's focused window there.
+                        let n = step.dropFirst(9).split(separator: ";").compactMap { Double($0) }
+                        guard n.count == 4 else { continue }
+                        let placed: CGRect? = await withCheckedContinuation { done in
+                            app.windows.debugSetFrame(pid: pid, frame: CGRect(x: n[0], y: n[1], width: n[2], height: n[3])) {
+                                done.resume(returning: $0)
+                            }
+                        }
+                        print("SETFRAME \(placed.map { "\($0)" } ?? "failed")"); fflush(stdout)
+                        continue
+                    }
+                    if step == "dividers", let display = app.layoutDisplay {
+                        let ids = app.selectedLayout.geometry(in: WindowDisplay.connected.first { $0.id == display }?.usableBounds ?? .zero)
+                            .dividers.map { "\($0.id.prefix(8))" }
+                        print("DIVIDERS \(ids.joined(separator: " "))"); fflush(stdout)
+                        continue
+                    }
+                    if step.hasPrefix("split:") || step == "merge" || step == "splitcheck" {
+                        // Right-click menu actions on the app's focused window: "split:right", "split:below",
+                        // "merge" (with the zone beside it), "splitcheck" (what the menu would offer).
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        let target: (ZoneID, WindowID)? = await withCheckedContinuation { done in
+                            app.windows.debugStackTarget(pid: pid) { done.resume(returning: $0) }
+                        }
+                        guard let (zone, id) = target else { print("SPLIT no stacked window"); fflush(stdout); continue }
+                        if step == "splitcheck" {
+                            let availability: SplitAvailability = await withCheckedContinuation { done in
+                                app.windows.splitAvailability(id, in: zone, layout: app.displayLayouts,
+                                                              displays: WindowDisplay.connected) { done.resume(returning: $0) }
+                            }
+                            for side in ZoneSplitSide.allCases {
+                                print("MENU \(side.title): \(availability.problems[side] ?? "available")")
+                            }
+                            print("MENU merge: \(availability.merge.map { "Merge with \($0) Zone" } ?? "none")"); fflush(stdout)
+                        } else if step == "merge" {
+                            app.mergeZone(zone)
+                        } else if let side = ZoneSplitSide(rawValue: String(step.dropFirst(6))) {
+                            app.splitStackWindow(id, in: zone, side: side)
+                        }
+                        try? await Task.sleep(for: .seconds(0.6))
+                        continue
+                    }
+                    if step.hasPrefix("watch:"), let seconds = Double(step.dropFirst(6)) {
+                        // Every half second: session state, each stack's members (p = waiting for recovery,
+                        // r = resized), which stacks count as uncovered, and how many panels are on screen.
+                        let center = DistributedNotificationCenter.default()
+                        var observers: [NSObjectProtocol] = []
+                        for name in ["com.apple.screensaver.didstart", "com.apple.screensaver.didstop",
+                                     "com.apple.screenIsLocked", "com.apple.screenIsUnlocked"] {
+                            observers.append(center.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { _ in
+                                MainActor.assumeIsolated { event(name) }
+                            })
+                        }
+                        let end = ProcessInfo.processInfo.systemUptime + seconds
+                        while ProcessInfo.processInfo.systemUptime < end {
+                            let lines: [String] = await withCheckedContinuation { done in
+                                app.windows.debugMembership { done.resume(returning: $0) }
+                            }
+                            let panels = app.stackBar.debugPanels.count
+                            print(String(format: "WATCH %.2f awake=%@ session=%@ panels=%d shown=%d %@",
+                                         ProcessInfo.processInfo.systemUptime, app.screensAwake ? "y" : "n",
+                                         app.sessionActive ? "y" : "n", panels, app.shownStackZones.count,
+                                         lines.joined(separator: " ")))
+                            fflush(stdout)
+                            try? await Task.sleep(for: .milliseconds(500))
+                        }
+                        for observer in observers { center.removeObserver(observer) }
+                        continue
+                    }
+                    if step.hasPrefix("rightclick:") {
+                        // "rightclick:1504;832": hover there, right-click, move the pointer 60 pt right and
+                        // 40 down (towards the menu), report whether Multisway's menu is still on screen, then
+                        // press Escape. Runs off the main thread, which the open menu holds.
+                        let n = step.dropFirst(11).split(separator: ";").compactMap { Double($0) }
+                        guard n.count == 2 else { continue }
+                        let point = CGPoint(x: n[0], y: n[1])
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        let own = ProcessInfo.processInfo.processIdentifier
+                        DispatchQueue.global().async {
+                            let source = CGEventSource(stateID: .hidSystemState)
+                            func mouse(_ type: CGEventType, _ at: CGPoint, _ button: CGMouseButton = .left) {
+                                CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: button)?
+                                    .post(tap: .cghidEventTap)
+                            }
+                            func menuOnScreen() -> Bool {
+                                (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).contains {
+                                    ($0[kCGWindowOwnerPID as String] as? pid_t) == own && (($0[kCGWindowLayer as String] as? Int) ?? 0) >= 100
+                                }
+                            }
+                            for dx in stride(from: -20.0, through: 0, by: 4) {
+                                mouse(.mouseMoved, CGPoint(x: point.x + dx, y: point.y)); usleep(40_000)
+                            }
+                            usleep(700_000)
+                            mouse(.rightMouseDown, point, .right); usleep(60_000); mouse(.rightMouseUp, point, .right)
+                            usleep(600_000)
+                            print("RIGHTCLICK menu open: \(menuOnScreen())"); fflush(stdout)
+                            for step in 1...10 {
+                                mouse(.mouseMoved, CGPoint(x: point.x + Double(step) * 6, y: point.y + Double(step) * 4)); usleep(50_000)
+                            }
+                            usleep(500_000)
+                            print("RIGHTCLICK menu open after moving towards it: \(menuOnScreen())"); fflush(stdout)
+                            let escape = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: true)
+                            escape?.post(tap: .cghidEventTap)
+                            CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: false)?.post(tap: .cghidEventTap)
+                        }
+                        try? await Task.sleep(for: .seconds(4))
+                        continue
+                    }
                     if step == "seams" {
                         app.windows.debugSeams { lines in
                             for line in lines { print(line) }
@@ -169,17 +301,20 @@ enum DebugSnapshots {
                         // "divider:main:0.55" drags that divider to the fraction in small steps, as the grip does.
                         let parts = step.split(separator: ":").map(String.init)
                         guard parts.count == 3, let target = Double(parts[2]),
-                              var fraction = app.selectedLayout.geometry(in: bounds).dividers.first(where: { $0.id == parts[1] })?.fraction
+                              let divider = app.selectedLayout.geometry(in: bounds).dividers.first(where: { parts[1] == "~" ? $0.id.count > 20 : $0.id.hasPrefix(parts[1]) }),
+                              var fraction = Optional(divider.fraction)
                         else { continue }
                         print(String(format: "CMD %.4f %@ from %.4f", ProcessInfo.processInfo.systemUptime, step, fraction)); fflush(stdout)
+                        var accepted: Double?
                         while abs(target - fraction) > 0.0005 {
                             fraction += max(-0.004, min(0.004, target - fraction))
                             let requested = fraction
-                            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                                app.resizeLayout(display: display, divider: parts[1], to: requested) { _ in done.resume() }
+                            accepted = await withCheckedContinuation { (done: CheckedContinuation<Double?, Never>) in
+                                app.resizeLayout(display: display, divider: divider.id, to: requested) { done.resume(returning: $0) }
                             }
                             try? await Task.sleep(for: .milliseconds(12))
                         }
+                        print(String(format: "DIVIDER ended at %.4f", accepted ?? -1)); fflush(stdout)
                         continue
                     }
                     if step == "quit" {
@@ -279,8 +414,9 @@ enum DebugSnapshots {
                 await snapshot(view, size: OnboardingView.windowSize, titled: true, report: &report,
                                to: folder.appendingPathComponent("welcome-\(page.rawValue + 1)-\(page).png"))
                 if page == .tour {
-                    // The tour at several moments of its script: dragging, snapped, stacking, switching.
-                    for moment in [1.5, 3.4, 6.1, 8.2, 10.9] {
+                    // The tour at several moments of its script: dragging, snapped, stacking, switching,
+                    // resizing with the divider, the switch button, the tab bar, a tab clicked.
+                    for moment in [1.5, 3.4, 6.1, 8.2, 10.9, 11.7, 12.6, 13.4, 14.3] {
                         await snapshot(view, size: OnboardingView.windowSize, delay: moment, titled: true, report: &report,
                                        to: folder.appendingPathComponent("welcome-2-tour-at-\(moment)s.png"))
                     }

@@ -20,6 +20,13 @@ final class StackBar {
     }
     /// The pill's and the strip's style button: flips the global setting.
     var onToggleStyle: () -> Void = {}
+    /// Right-click on a tab: the window, and where to show the menu (view and point in it).
+    var onTabMenu: ((ZoneID, WindowID, NSView, NSPoint) -> Void)?
+    /// A tab's right-click menu is open: pills keep their size and the panels are left as they are, so
+    /// the menu isn't taken away while the pointer moves to it.
+    var isShowingMenu = false {
+        didSet { for pill in pills.values { pill.menuOpen = isShowingMenu } }
+    }
 
     init(readBadges: @escaping (Set<pid_t>, @escaping @MainActor @Sendable (Set<pid_t>) -> Void) -> Void) {
         self.readBadges = readBadges
@@ -38,6 +45,7 @@ final class StackBar {
             pill.update(snapshot, below: settings, style: style, onToggleStyle: onToggleStyle) { id in
                 onSelect(snapshot.zone, id)
             }
+            pill.onTabMenu = { [weak self] id, view, point in self?.onTabMenu?(snapshot.zone, id, view, point) }
             pill.setBadges(badges)
             if pill.isVisible { visible[snapshot.zone] = snapshot }
         }
@@ -392,6 +400,17 @@ private final class StackPill: NSObject {
 
     private var dropSession: DropSession?
     private var springWork: DispatchWorkItem?
+    /// Right-click on a tab (Split Right, Split Below, Merge).
+    var onTabMenu: ((WindowID, NSView, NSPoint) -> Void)?
+    var menuOpen = false
+
+    /// A right-click at `point` (panel coordinates, top-left origin). True when it was on a tab.
+    func showTabMenu(at point: CGPoint, in view: NSView, location: NSPoint) -> Bool {
+        guard drag == nil, !picking, let index = tabIndex(at: point),
+              let id = model.snapshot?.choices[safe: index]?.id, let onTabMenu else { return false }
+        onTabMenu(id, view, location)
+        return true
+    }
 
     /// The same path as clicking the tab: the highlight moves at once, then the window is raised.
     private func activate(_ id: WindowID) {
@@ -737,6 +756,7 @@ private final class StackPill: NSObject {
     }
 
     private func updateProximity(at pointer: CGPoint) {
+        guard !menuOpen else { return }
         updateMousePassThrough(at: pointer)
         guard let panel, panel.isVisible, drag == nil, !tabBar else { return }
         let expanded = expansionTarget == 1
@@ -926,6 +946,13 @@ private final class StackBarHost<Content: View>: NSHostingView<Content> {
         var point = convert(sender.draggingLocation, from: nil)
         if !isFlipped { point.y = bounds.height - point.y }
         return point
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        var point = convert(event.locationInWindow, from: nil)
+        let location = point
+        if !isFlipped { point.y = bounds.height - point.y }
+        if drops?.showTabMenu(at: point, in: self, location: location) != true { super.rightMouseDown(with: event) }
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
