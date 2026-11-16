@@ -225,10 +225,13 @@ extension WindowController {
 
     #if DEBUG
     /// For the Debug command runner: moves an app's focused window to `frame` (puts a window back after a test).
-    func debugSetFrame(pid: pid_t, frame target: CGRect, completion: @escaping @MainActor @Sendable (CGRect?) -> Void) {
+    func debugSetFrame(pid: pid_t, frame target: CGRect, from: CGRect? = nil,
+                       completion: @escaping @MainActor @Sendable (CGRect?) -> Void) {
         queue.async {
             var result: CGRect?
-            if let window = self.focusedWindow(pid: pid) ?? self.mainWindow(pid: pid), let current = self.readFrame(of: window) {
+            let window = from.flatMap { self.windowForDrag(server: (pid, $0), deadline: .now() + .milliseconds(400))?.0 }
+                ?? self.focusedWindow(pid: pid) ?? self.mainWindow(pid: pid)
+            if let window, let current = self.readFrame(of: window) {
                 self.commandDisplayRevision = self.displayState.withLock { $0.revision }
                 result = self.place(window, from: current, at: target, rollback: false) ?? self.readFrame(of: window)
             }

@@ -191,7 +191,8 @@ final class ZoneDividers {
             hoverTarget = best
             hoverRequest = nil
             lastValidation = 0
-            if hoverSeam?.id != best.id { retireHoverPanel() }
+            if let current = hoverSeam, current.id != best.id,
+               current.divider.id != best.divider.id || current.edge == nil || current.edge != best.edge { retireHoverPanel() }
         }
         let now = ProcessInfo.processInfo.systemUptime
         guard !validationInFlight, now - lastValidation >= 0.085 else { return }
@@ -222,7 +223,9 @@ final class ZoneDividers {
     ///   where no other window lies in front of the seam, so it never paints over a covering window.
     private func present(_ seam: ZoneResizeSeam, windows: Set<CGWindowID>? = nil) {
         let key = Handle(display: seam.display, divider: seam.divider.id)
-        if hoverSeam?.id != seam.id { retireHoverPanel() }
+        // Moving along one continuous edge (from one window beside a spanning one to the next) keeps the panel.
+        if let current = hoverSeam, current.id != seam.id,
+           current.divider.id != seam.divider.id || current.edge == nil || current.edge != seam.edge { retireHoverPanel() }
         hoverSeam = seam
         let panel: NSPanel
         if let hoverPanel {
@@ -254,7 +257,8 @@ final class ZoneDividers {
     }
 
     private func hoverBounds(_ seam: ZoneResizeSeam, coordinate: CGFloat) -> CGRect {
-        let span = seam.span
+        // The whole continuous edge, so the grip sits in its middle.
+        let span = seam.edge ?? seam.span
         let length = span.upperBound - span.lowerBound
         return seam.vertical
             ? CGRect(x: coordinate - 11, y: span.lowerBound, width: 22, height: length)
@@ -285,6 +289,10 @@ final class ZoneDividers {
                   let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue, (0...8).contains(layer),
                   let boundsInfo = info[kCGWindowBounds as String] as? NSDictionary,
                   let rect = CGRect(dictionaryRepresentation: boundsInfo), rect.intersects(band) else { continue }
+            // A window that only meets the boundary from one side (a snapped neighbour along the same edge)
+            // hides nothing of it; only one lying across it does.
+            let line = vertical ? band.midX : band.midY
+            guard (vertical ? rect.minX : rect.minY) < line - 2, (vertical ? rect.maxX : rect.maxY) > line + 2 else { continue }
             let overlap = rect.intersection(band)
             covered.append(vertical ? overlap.minY...overlap.maxY : overlap.minX...overlap.maxX)
         }

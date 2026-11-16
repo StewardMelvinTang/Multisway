@@ -43,7 +43,11 @@ enum StackFrames {
     /// window too tall for the space reaches past the bottom of the display instead.
     static func keptSizeFrame(size: CGSize, target: CGRect, zone: CGRect, on display: WindowDisplay) -> CGRect {
         var frame = display.reachableFrame(size: size, near: target.origin)
-        if target.minY > zone.minY + 0.5 { frame.origin.y = max(frame.minY, target.minY) }
+        // The zone's top (or the strip's bottom) is a hard limit: a window too tall for a zone near the
+        // bottom of the screen reaches past the bottom (behind the Dock) instead of being pushed up over
+        // the zone above it.
+        _ = zone
+        frame.origin.y = max(frame.minY, target.minY)
         return frame
     }
 

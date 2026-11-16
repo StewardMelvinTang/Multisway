@@ -181,11 +181,13 @@ enum DebugSnapshots {
                         continue
                     }
                     if step.hasPrefix("setframe:") {
-                        // "setframe:0;30;994;382": moves the app's focused window there.
+                        // "setframe:0;30;994;382[;fromX;fromY;fromW;fromH]": moves the app's focused window there, or
+                        // the app's window currently at the second frame.
                         let n = step.dropFirst(9).split(separator: ";").compactMap { Double($0) }
-                        guard n.count == 4 else { continue }
+                        guard n.count == 4 || n.count == 8 else { continue }
+                        let from = n.count == 8 ? CGRect(x: n[4], y: n[5], width: n[6], height: n[7]) : nil
                         let placed: CGRect? = await withCheckedContinuation { done in
-                            app.windows.debugSetFrame(pid: pid, frame: CGRect(x: n[0], y: n[1], width: n[2], height: n[3])) {
+                            app.windows.debugSetFrame(pid: pid, frame: CGRect(x: n[0], y: n[1], width: n[2], height: n[3]), from: from) {
                                 done.resume(returning: $0)
                             }
                         }
@@ -250,11 +252,56 @@ enum DebugSnapshots {
                         for observer in observers { center.removeObserver(observer) }
                         continue
                     }
+                    if step.hasPrefix("griptest:") {
+                        // "griptest:1013;400;60": hover the seam at that point, report whether the grip panel is
+                        // up, then drag it 60 pt along its axis (x for a vertical seam) and release.
+                        // "griptest:x;y;dx[;dy]": dy drags vertically (a horizontal divider).
+                        let n = step.dropFirst(9).split(separator: ";").compactMap { Double($0) }
+                        guard n.count >= 3 else { continue }
+                        let point = CGPoint(x: n[0], y: n[1])
+                        let dy = n.count > 3 ? n[3] : 0
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        let own = ProcessInfo.processInfo.processIdentifier
+                        func gripPanels() -> [String] {
+                            (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).compactMap { info in
+                                guard (info[kCGWindowOwnerPID as String] as? pid_t) == own,
+                                      let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                                      let frame = CGRect(dictionaryRepresentation: bounds),
+                                      min(frame.width, frame.height) <= 24 else { return nil }
+                                return "\(frame)"
+                            }
+                        }
+                        let source = CGEventSource(stateID: .hidSystemState)
+                        func mouse(_ type: CGEventType, _ at: CGPoint) {
+                            CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: .left)?
+                                .post(tap: .cghidEventTap)
+                        }
+                        for offset in stride(from: -30.0, through: 0, by: 5) {
+                            mouse(.mouseMoved, dy != 0 ? CGPoint(x: point.x, y: point.y + offset) : CGPoint(x: point.x + offset, y: point.y))
+                            try? await Task.sleep(for: .milliseconds(40))
+                        }
+                        try? await Task.sleep(for: .milliseconds(900))
+                        print("GRIP panels after hover: \(gripPanels())"); fflush(stdout)
+                        mouse(.leftMouseDown, point)
+                        var at = point
+                        for _ in 0..<12 {
+                            at.x += n[2] / 12
+                            at.y += dy / 12
+                            mouse(.leftMouseDragged, at)
+                            try? await Task.sleep(for: .milliseconds(40))
+                        }
+                        mouse(.leftMouseUp, at)
+                        try? await Task.sleep(for: .milliseconds(800))
+                        continue
+                    }
                     if step.hasPrefix("rightclick:") {
-                        // "rightclick:1504;832": hover there, right-click, move the pointer 60 pt right and
-                        // 40 down (towards the menu), report whether Multisway's menu is still on screen, then
-                        // press Escape. Runs off the main thread, which the open menu holds.
-                        let n = step.dropFirst(11).split(separator: ";").compactMap { Double($0) }
+                        // "rightclick:1504;832[;esc|outside|choose]": hover there, right-click, move the pointer
+                        // 60 pt right and 40 down (towards the menu), report whether Multisway's menu is still on
+                        // screen, then close it: Escape, a click outside, or Return on its first item. Runs off the
+                        // main thread, which the open menu holds.
+                        let fields = step.dropFirst(11).split(separator: ";").map(String.init)
+                        let n = fields.prefix(2).compactMap { Double($0) }
+                        let closing = fields.count > 2 ? fields[2] : "esc"
                         guard n.count == 2 else { continue }
                         let point = CGPoint(x: n[0], y: n[1])
                         print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
@@ -282,11 +329,46 @@ enum DebugSnapshots {
                             }
                             usleep(500_000)
                             print("RIGHTCLICK menu open after moving towards it: \(menuOnScreen())"); fflush(stdout)
-                            let escape = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: true)
-                            escape?.post(tap: .cghidEventTap)
-                            CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: false)?.post(tap: .cghidEventTap)
+                            func key(_ code: CGKeyCode) {
+                                CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)?.post(tap: .cghidEventTap)
+                                CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)?.post(tap: .cghidEventTap)
+                                usleep(80_000)
+                            }
+                            switch closing {
+                            case "outside":
+                                let away = CGPoint(x: point.x - 300, y: point.y + 200)
+                                mouse(.mouseMoved, away); usleep(80_000)
+                                mouse(.leftMouseDown, away); usleep(60_000); mouse(.leftMouseUp, away)
+                            case "choose":
+                                // Click the first item, just below and right of where the menu opened.
+                                let item = CGPoint(x: point.x + 50, y: point.y + 16)
+                                mouse(.mouseMoved, item); usleep(150_000)
+                                mouse(.leftMouseDown, item); usleep(60_000); mouse(.leftMouseUp, item)
+                            default:
+                                key(53)             // Escape
+                            }
+                            usleep(500_000)
+                            print("RIGHTCLICK closed by \(closing): menu open \(menuOnScreen())"); fflush(stdout)
                         }
                         try? await Task.sleep(for: .seconds(4))
+                        continue
+                    }
+                    if step == "fakesaver" {
+                        // A screen saver start whose stop never arrives (the stuck state the user hit).
+                        print(String(format: "CMD %.4f fakesaver", ProcessInfo.processInfo.systemUptime)); fflush(stdout)
+                        if let locked = app.screenLock.apply("com.apple.screensaver.didstart") { app.windows.setScreenLocked(locked) }
+                        print("LOCKSTATE believed locked: \(app.screenLock.isLocked)"); fflush(stdout)
+                        continue
+                    }
+                    if step == "activate" {
+                        // Brings the app forward, as clicking it in the Dock would.
+                        print(String(format: "CMD %.4f activate %d", ProcessInfo.processInfo.systemUptime, pid)); fflush(stdout)
+                        NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+                        try? await Task.sleep(for: .milliseconds(500))
+                        continue
+                    }
+                    if step == "lockstate" {
+                        print("LOCKSTATE believed locked: \(app.screenLock.isLocked)"); fflush(stdout)
                         continue
                     }
                     if step == "seams" {

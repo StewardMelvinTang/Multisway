@@ -314,8 +314,8 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
             }
             let leading = areas.filter { ends($0, leadingSide: true) }
             let trailing = areas.filter { ends($0, leadingSide: false) }
-            return leading.flatMap { first in
-                trailing.compactMap { second in
+            let pairs = leading.flatMap { first in
+                trailing.compactMap { second -> ZoneResizeSeam? in
                     let start = max(columns ? first.frame.minY : first.frame.minX,
                                     columns ? second.frame.minY : second.frame.minX,
                                     columns ? divider.bounds.minY : divider.bounds.minX)
@@ -327,6 +327,29 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
                                           span: start...end)
                 }
             }
+            return Self.joiningEdges(pairs)
+        }
+    }
+
+    /// Seams of one divider that share a window area on one side and meet end to end are one continuous
+    /// edge (a window spanning two zones beside two windows): each gets that whole edge as `edge`, so the
+    /// line and its grip run along all of it, with the grip in its middle.
+    static func joiningEdges(_ seams: [ZoneResizeSeam]) -> [ZoneResizeSeam] {
+        var group = Array(seams.indices)
+        func root(_ i: Int) -> Int { group[i] == i ? i : root(group[i]) }
+        for i in seams.indices {
+            for j in seams.indices where j > i {
+                let a = seams[i], b = seams[j]
+                let shared = a.first.id == b.first.id || a.second.id == b.second.id
+                let touching = a.span.lowerBound <= b.span.upperBound + 1 && b.span.lowerBound <= a.span.upperBound + 1
+                if shared && touching { group[root(j)] = root(i) }
+            }
+        }
+        return seams.indices.map { i in
+            let members = seams.indices.filter { root($0) == root(i) }.map { seams[$0].span }
+            var seam = seams[i]
+            seam.edge = (members.map(\.lowerBound).min() ?? seam.span.lowerBound)...(members.map(\.upperBound).max() ?? seam.span.upperBound)
+            return seam
         }
     }
 
@@ -423,6 +446,9 @@ struct ZoneResizeSeam: Equatable, Sendable {
     let first: WindowLayout.Zone
     let second: WindowLayout.Zone
     let span: ClosedRange<CGFloat>
+    /// The whole continuous edge this seam is part of (see `WindowLayout.joiningEdges`); the line and its
+    /// grip are drawn along it. `span` is still the stretch between this seam's two windows.
+    var edge: ClosedRange<CGFloat>?
 
     var id: ID { ID(display: display, divider: divider.id, first: first.id, second: second.id) }
     var vertical: Bool { divider.axis == .columns }
@@ -439,8 +465,9 @@ struct ZoneResizeSeam: Equatable, Sendable {
             return (CGPoint(x: divider.coordinate - offset, y: point.y),
                     CGPoint(x: divider.coordinate + offset, y: point.y))
         }
+        // Below a row divider the windows of a tab bar stack start under their strip: look below it.
         return (CGPoint(x: point.x, y: divider.coordinate - offset),
-                CGPoint(x: point.x, y: divider.coordinate + offset))
+                CGPoint(x: point.x, y: divider.coordinate + offset + StackFrames.tabBarHeight))
     }
 }
 

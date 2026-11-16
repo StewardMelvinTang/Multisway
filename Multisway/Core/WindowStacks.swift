@@ -235,11 +235,24 @@ struct ScreenLockState: Equatable, Sendable {
         let before = isLocked
         switch name {
         case "com.apple.screenIsLocked": locked = true
-        case "com.apple.screenIsUnlocked": locked = false
+        case "com.apple.screenIsUnlocked":
+            // Unlocked means the user is at the desktop: no screen saver is running either, even if its
+            // "didstop" never arrived (it doesn't always, for example when the display slept meanwhile).
+            locked = false
+            screenSaver = false
         case "com.apple.screensaver.didstart": screenSaver = true
         case "com.apple.screensaver.didstop": screenSaver = false
         default: return nil
         }
+        return isLocked != before ? isLocked : nil
+    }
+
+    /// Corrects the state from what the system says now (the session's lock flag, and whether the screen
+    /// saver is running), for when a notification was missed. Returns the new `isLocked` when it changed.
+    mutating func confirm(systemLocked: Bool, screenSaverRunning: Bool) -> Bool? {
+        let before = isLocked
+        locked = systemLocked
+        screenSaver = screenSaverRunning
         return isLocked != before ? isLocked : nil
     }
 }

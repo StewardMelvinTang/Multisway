@@ -83,6 +83,23 @@ struct CoreChecks {
         // The divider beside it is one seam along the spanning window's whole edge; the one inside it, none.
         precondition(spanSeams.count == 1 && spanSeams[0].vertical && spanSeams[0].first.id == "left")
         precondition(spanSeams[0].second.id == "right+lower-right" && spanSeams[0].span == span.minY...span.maxY)
+        // The user's case the other way round: two windows (upper and lower left) beside one spanning both
+        // right-hand zones of a layout split the same way on both sides. Two seams, one per window pair,
+        // but one continuous edge: both carry the full height, so the grip sits in its middle.
+        let mirrored = WindowLayout(id: "m", name: "M", root: .split(id: "main", axis: .columns, fraction: 0.5,
+            first: .split(id: "l", axis: .rows, fraction: 0.5, first: .zone("ul"), second: .zone("ll")),
+            second: .split(id: "r", axis: .rows, fraction: 0.5, first: .zone("ur"), second: .zone("lr"))))
+        let edgeSeams = mirrored.resizeSeams(on: display, groups: [["ul"], ["ll"], ["ur", "lr"]])
+        let main = edgeSeams.filter { $0.divider.id == "main" }
+        precondition(main.count == 2 && main.allSatisfy { $0.edge == bounds.minY...bounds.maxY })
+        precondition(main.map(\.span.upperBound).min()! < bounds.maxY)
+        // Separate windows on both sides are separate edges, each with its own grip.
+        let separate = mirrored.resizeSeams(on: display, groups: [["ul"], ["ll"], ["ur"], ["lr"]]).filter { $0.divider.id == "main" }
+        precondition(separate.count == 2 && separate.allSatisfy { $0.edge == $0.span })
+        // Below a row divider the check looks under a tab bar's strip.
+        let row = layout.resizeSeams(on: display, occupied: ["right", "lower-right"]).first { !$0.vertical }!
+        let (above, below) = row.pointsBeside(CGPoint(x: row.span.lowerBound + 50, y: row.divider.coordinate))
+        precondition(above.y == row.divider.coordinate - 14 && below.y == row.divider.coordinate + 14 + StackFrames.tabBarHeight)
         precondition(layout.resizeSeams(on: display, groups: [spanKeys]).isEmpty)
         // A window in the upper zone plus the span: still no seam between upper and lower.
         precondition(!layout.resizeSeams(on: display, groups: [["right"], spanKeys, ["left"]]).contains { !$0.vertical })
@@ -429,6 +446,15 @@ struct CoreChecks {
         // No password: the saver alone.
         precondition(state.apply("com.apple.screensaver.didstart") == true)
         precondition(state.apply("com.apple.screensaver.didstop") == false)
+        // The saver's "didstop" can go missing (the display slept meanwhile): the unlock clears it too.
+        precondition(state.apply("com.apple.screensaver.didstart") == true)
+        precondition(state.apply("com.apple.screenIsLocked") == nil)
+        precondition(state.apply("com.apple.screenIsUnlocked") == false && !state.isLocked)
+        // A missed unlock is corrected from the system's state; an accurate state is left alone.
+        precondition(state.apply("com.apple.screensaver.didstart") == true)
+        precondition(state.confirm(systemLocked: false, screenSaverRunning: true) == nil && state.isLocked)
+        precondition(state.confirm(systemLocked: false, screenSaverRunning: false) == false && !state.isLocked)
+        precondition(state.confirm(systemLocked: false, screenSaverRunning: false) == nil)
         // Lock from the menu or keyboard, without the saver; unrelated names change nothing.
         precondition(state.apply("com.apple.screenIsLocked") == true)
         precondition(state.apply("com.apple.something.else") == nil && state.isLocked)
@@ -638,6 +664,16 @@ struct CoreChecks {
         // Without a strip (pill style or one window) the window is still kept on screen as before.
         let pill = StackFrames.keptSizeFrame(size: CGSize(width: 1504, height: 1700), target: zone, zone: zone, on: display)
         precondition(pill.minY == 30)
+        // Pill style (no strip) in a zone at the bottom of the screen, above the Dock: a window that can't
+        // be as short as the zone keeps the zone's top and reaches past the bottom; it is never pushed up
+        // over the zone above (it was: y 635 for a 1000 pt window in a zone starting at y 702).
+        let bottomZone = CGRect(x: 0, y: 702, width: 1013, height: 932)
+        let tallInBottom = StackFrames.keptSizeFrame(size: CGSize(width: 1013, height: 1000), target: bottomZone,
+                                                     zone: bottomZone, on: display)
+        precondition(tallInBottom == CGRect(x: 0, y: 702, width: 1013, height: 1000))
+        // A window that fits is unchanged.
+        precondition(StackFrames.keptSizeFrame(size: CGSize(width: 1013, height: 900), target: bottomZone,
+                                               zone: bottomZone, on: display).origin == bottomZone.origin)
         // A window wider than the zone is still moved left to stay on the display.
         let wide = StackFrames.keptSizeFrame(size: CGSize(width: 1800, height: 900), target: below, zone: zone, on: display)
         precondition(wide.minX == 3008 - 1800 && wide.minY == 60)

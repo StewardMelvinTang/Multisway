@@ -4,6 +4,7 @@ import SwiftUI
 // App activation, Space, sleep/wake, session and display-change handling.
 extension MultiswayApp {
     @objc func activated(_ notification: Notification) {
+        confirmScreenLock()
         let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         rememberExternalApp(app)
         if settingsWindow?.isKeyWindow != true, !showsBackgroundStacks {
@@ -89,6 +90,22 @@ extension MultiswayApp {
         refreshStackBar()
     }
 
+    /// A missed unlock or screen-saver-stop notification would leave windows waiting forever (no tabs, no
+    /// divider grips). When the app thinks the screen is locked, check with the system on every app
+    /// activation, wake and session change, and correct it.
+    func confirmScreenLock() {
+        guard screenLock.isLocked else { return }
+        let systemLocked = (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
+        let saverRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.apple.ScreenSaver.Engine" }
+        guard let locked = screenLock.confirm(systemLocked: systemLocked, screenSaverRunning: saverRunning) else { return }
+        DebugSnapshots.event("screen lock corrected: \(locked ? "locked" : "unlocked")")
+        windows.setScreenLocked(locked)
+        if !locked {
+            windows.adoptMatchingWindows(layout: displayLayouts, displays: WindowDisplay.connected, after: 900)
+            checkExposureSoon()
+        }
+    }
+
     @objc func screensSlept() {
         DebugSnapshots.event("screensSlept")
         screensAwake = false
@@ -97,6 +114,7 @@ extension MultiswayApp {
 
     @objc func screensWoke() {
         DebugSnapshots.event("screensWoke")
+        confirmScreenLock()
         screensAwake = true
         sessionNeedsRecovery = true
         if sessionActive { drag.refreshPermission() }
@@ -120,6 +138,7 @@ extension MultiswayApp {
 
     @objc func sessionResumed() {
         DebugSnapshots.event("sessionResumed")
+        confirmScreenLock()
         sessionActive = true
         screensAwake = CGDisplayIsAsleep(CGMainDisplayID()) == 0
         sessionNeedsRecovery = true
