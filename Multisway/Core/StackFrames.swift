@@ -51,19 +51,6 @@ enum StackFrames {
         return frame
     }
 
-    /// True when a window in front of the stack's front window really lies on its tabs (`tabs`: the
-    /// strip, or the pill). Each window is the owning process and its frame, front to back. A window of
-    /// the front window's own app that lies inside that window (a popup, menu or sheet, such as an
-    /// address bar's suggestions) doesn't count, nor does an overlap thinner than 6 pt.
-    static func tabsCovered(_ tabs: CGRect, front: (pid: Int32, frame: CGRect),
-                            inFront: [(pid: Int32, frame: CGRect)]) -> Bool {
-        inFront.contains { window in
-            if window.pid == front.pid, front.frame.insetBy(dx: -2, dy: -2).contains(window.frame) { return false }
-            let overlap = window.frame.intersection(tabs)
-            return !overlap.isNull && overlap.width >= 6 && overlap.height >= 6
-        }
-    }
-
     /// True when `frame` is where Multisway puts a window in this zone, with or without the strip: filling
     /// it, or at its top-left corner (or the corner below the strip) at a size the app chose itself, as an
     /// app that sizes its windows in steps (a terminal's rows) or has a minimum size does. Such a window

@@ -256,3 +256,102 @@ struct ScreenLockState: Equatable, Sendable {
         return isLocked != before ? isLocked : nil
     }
 }
+
+/// Keeping a stack's selected window on top when another app comes forward. Activating an app (⌘-Tab,
+/// the Dock, a click on one of its windows, or Multisway's own switching) brings all of that app's
+/// windows forward, including one hidden in a stack behind a window of another app, so the window on
+/// screen no longer matches the stack's selected tab. This decides which selected windows to raise back.
+enum StackCover {
+    struct Member: Equatable, Sendable {
+        let id: WindowID
+        let pid: Int32
+        let frame: CGRect
+        var isResized = false
+    }
+
+    struct Stack: Equatable, Sendable {
+        let selected: WindowID?
+        let members: [Member]
+    }
+
+    /// The selected windows to raise, one per stack, in the order of `stacks`. A stack qualifies when its
+    /// selected window belongs to another app than `activated`, and a hidden (non-selected) member of the
+    /// activated app now lies in front of it in `onScreen` (front to back). A stack that holds the
+    /// activated app's focused window (`focused`) is a real switch to that tab and is left alone, as are
+    /// windows out of rotation (`isResized`) and stacks whose selected window isn't on screen.
+    static func selectionsToRaise(_ stacks: [Stack], onScreen: [(pid: Int32, frame: CGRect)], activated: Int32,
+                                  focused: WindowID?) -> [WindowID] {
+        stacks.compactMap { stack in
+            if case .raise(let id) = decide(stack, onScreen: onScreen, activated: activated, focused: focused) { return id }
+            return nil
+        }
+    }
+
+    /// The visibility check marking a window as its stack's selection because it was in front.
+    struct Adoption: Equatable, Sendable {
+        let previous: WindowID
+        let adopted: WindowID
+        let pid: Int32
+        let at: Double
+    }
+
+    /// When the visibility check marked a window of the activated app as selected just before the
+    /// activation was handled (it had come forward with its app, not been chosen), the window that was
+    /// selected before it, so it can be put back on top. Nil when the selection has moved on since,
+    /// when the adopted window is the app's focused window (a real switch), or when it is too old.
+    static func selectionToRestore(_ adoption: Adoption?, current: WindowID?, activated: Int32, focused: WindowID?,
+                                   now: Double, within: Double = 1.0) -> WindowID? {
+        guard let adoption, adoption.pid == activated, current == adoption.adopted, adoption.adopted != focused,
+              now - adoption.at <= within, now >= adoption.at else { return nil }
+        return adoption.previous
+    }
+
+    /// What happens to one stack, and why.
+    enum Decision: Equatable, Sendable {
+        case raise(WindowID)
+        case noSelection
+        case holdsFocused
+        case selectedIsActivatedApp
+        case selectedResized
+        case selectedNotOnScreen
+        case noHiddenWindowOfApp
+        case hiddenNotOnScreen
+        case alreadyCovered
+    }
+
+    static func decide(_ stack: Stack, onScreen: [(pid: Int32, frame: CGRect)], activated: Int32,
+                       focused: WindowID?) -> Decision {
+        func index(of member: Member) -> Int? {
+            onScreen.firstIndex { $0.pid == member.pid && $0.frame.matchesWindowFrame(member.frame, tolerance: 4) }
+        }
+        guard let selectedID = stack.selected,
+              let selected = stack.members.first(where: { $0.id == selectedID }) else { return .noSelection }
+        if stack.members.contains(where: { $0.id == focused }) { return .holdsFocused }
+        if selected.pid == activated { return .selectedIsActivatedApp }
+        if selected.isResized { return .selectedResized }
+        guard let selectedIndex = index(of: selected) else { return .selectedNotOnScreen }
+        let hidden = stack.members.filter { $0.id != selectedID && $0.pid == activated && !$0.isResized }
+        if hidden.isEmpty { return .noHiddenWindowOfApp }
+        guard let front = hidden.compactMap(index(of:)).min() else { return .hiddenNotOnScreen }
+        return front < selectedIndex ? .raise(selectedID) : .alreadyCovered
+    }
+
+    /// One line for the log: the stack's selected window and what was decided.
+    static func reason(_ stack: Stack, onScreen: [(pid: Int32, frame: CGRect)], activated: Int32, focused: WindowID?) -> String {
+        let selected = stack.members.first { $0.id == stack.selected }
+        let label = selected.map { "pid \($0.pid) at \(Int($0.frame.minX)),\(Int($0.frame.minY)) \(Int($0.frame.width))x\(Int($0.frame.height))" } ?? "none"
+        let decision: String
+        switch decide(stack, onScreen: onScreen, activated: activated, focused: focused) {
+        case .raise: decision = "raise"
+        case .noSelection: decision = "no selection"
+        case .holdsFocused: decision = "holds the focused window"
+        case .selectedIsActivatedApp: decision = "selection is the activated app"
+        case .selectedResized: decision = "selection resized"
+        case .selectedNotOnScreen: decision = "selection not found on screen"
+        case .noHiddenWindowOfApp: decision = "no window of the activated app"
+        case .hiddenNotOnScreen: decision = "app's window not found on screen"
+        case .alreadyCovered: decision = "already covered"
+        }
+        return "[\(stack.members.count) windows, selected \(label): \(decision)]"
+    }
+}

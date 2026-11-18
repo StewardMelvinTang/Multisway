@@ -28,6 +28,10 @@ extension WindowController {
         guard region.id.display == display.id, !region.frame.isEmpty else { return }
         guard allowsSnapping(focused.pid) else { return }
         let existingID = id(for: focused)
+        // A parked window (a tab dragged to another zone, or a parked window snapped by shortcut) leaves
+        // parking here, before it moves: the moves below are Multisway's, not its app's.
+        let parked = existingID.flatMap { offscreen.removeValue(forKey: $0) }
+        if let existingID { parkRetries[existingID] = nil }
         let slide = display.hasReachableTitleBar(original) ? motionRevision : nil
         // The zone's member count once this window is in it decides whether it sits below a tab bar.
         let others = stacks.members(in: region.id).filter { $0.id != existingID }.count
@@ -56,6 +60,8 @@ extension WindowController {
             if let current = readFrame(of: focused), !current.matchesWindowFrame(original) {
                 _ = place(focused, from: current, at: original, interactive: interactive, rollback: false)
             }
+            // Back at its parking place, it is parked again, so it is never left there untracked.
+            if let existingID, let parked { offscreen[existingID] = parked }
             if let existingID { _ = reconcile(existingID) }
             report("The window couldn’t be moved into the selected area.")
             return
@@ -305,6 +311,8 @@ extension WindowController {
                   nativeDrag.map({ nativeDragMatches($0, id: member.id) }) != true,
                   !pendingOnly || pendingRecovery.contains(member.id),
                   let destination = displays.first(where: { $0.id == source.display }) else { continue }
+            // A parked window stays parked; it is placed when it is brought in (`bringIn`).
+            if offscreen[member.id] != nil { continue }
 
             let previous = settledDisplays.first { $0.id == source.display }
             let selected = layout.layout(for: source.display)

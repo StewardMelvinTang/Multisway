@@ -33,11 +33,17 @@ extension MultiswayApp {
         }
         if sessionActive && screensAwake, let pid = app?.processIdentifier,
            pid != ProcessInfo.processInfo.processIdentifier {
-            // Mark the activated app's focused window in its stack at once (⌘-Tab, the Dock, a click).
+            // Mark the activated app's focused window in its stack at once (⌘-Tab, the Dock, a click),
+            // and put stacks' selected windows back over that app's other windows that came forward too.
             windows.followFocus(pid: pid)
+            windows.keepStacksCovered(activated: pid)
+            // A window of this app left at a parking place comes back on screen.
+            windows.requestStrandedSweep(pids: [pid], reason: "app came forward")
             checkExposureSoon()
         }
         refreshStackBar()
+        // The activated app raised its windows, maybe over another stack's tabs or its own pill.
+        stackBar.orderSoon()
     }
 
     @objc func spaceChanged() {

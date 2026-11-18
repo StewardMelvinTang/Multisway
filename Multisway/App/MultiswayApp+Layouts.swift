@@ -171,6 +171,9 @@ extension MultiswayApp {
         if WindowDisplay.connected.contains(where: { $0.id != display && current.layout(for: $0.id).id == changed.id }) {
             layoutReflowPending = true
         }
+        // The tab bars and pills follow the zones during the drag; the refresh when it ends (blocked while a
+        // divider is dragged) reads the stacks again.
+        stackBar.follow(displayLayouts, displays: WindowDisplay.connected)
         refreshStackBar()
         if dividers.isVisible { dividers.show(proposed, displays: WindowDisplay.connected) }
     }
@@ -222,10 +225,13 @@ extension MultiswayApp {
                 item.isEnabled = false
                 menu.addItem(item)
             }
-            // The menu tracks modally; the stack bar holds still until it closes.
-            self.stackBar.isShowingMenu = true
-            menu.popUp(positioning: nil, at: point, in: view)
-            self.stackBar.isShowingMenu = false
+            #if DEBUG
+            if MenuProbe.enabled { menu.delegate = MenuProbe.shared }
+            #endif
+            // The menu tracks modally; the stack bar and the divider grips hold still until it closes.
+            self.dividers.setTabMenuShowing(true)
+            self.stackBar.presentMenu(menu, at: point, in: view)
+            self.dividers.setTabMenuShowing(false)
             self.refreshStackBar()
         }
     }
@@ -355,3 +361,16 @@ final class TabMenuChoice: NSObject {
         self.side = side
     }
 }
+
+#if DEBUG
+/// For the Debug command runner: prints when a menu item is highlighted, to time the menu's response.
+@MainActor
+final class MenuProbe: NSObject, NSMenuDelegate {
+    static let shared = MenuProbe()
+    static var enabled = false
+
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        print(String(format: "HIGHLIGHT %.4f %@", ProcessInfo.processInfo.systemUptime, item?.title ?? "none")); fflush(stdout)
+    }
+}
+#endif

@@ -42,8 +42,14 @@ extension WindowController {
                 if notification == kAXFocusedWindowChangedNotification {
                     // Focus moved to another window of an app Multisway watches: mark it in its stack.
                     if let window = self.windows.values.first(where: { CFEqual($0.element, element) }),
-                       self.selectFocusedWindow(window) {
+                       self.selectFocusedWindow(window, source: "focused window changed") {
                         self.pendingFocus = nil
+                    }
+                    // The app may have brought other windows forward with it, over a stack's selection.
+                    var pid: pid_t = 0
+                    if AXUIElementGetPid(element, &pid) == .success,
+                       NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+                        self.keepStacksCoveredOnQueue(activated: pid)
                     }
                     self.notifyStackChanged()
                 }
@@ -85,6 +91,12 @@ extension WindowController {
         switch frame(of: window, checkingParked: true) {
         case .frame(let observed):
             guard displaysAreReady else { return nil }
+            // A parked window belongs where its stack puts it, wherever its app moved it: it is never dropped
+            // from its stack for a move it didn't make itself.
+            if let parked = offscreen[id] {
+                if isStillParked(id, at: observed) { return stacks.member(id)?.frame }
+                return parkedWindowMoved(id, window: window, observed: observed, parked: parked)
+            }
             let wasResized = stacks.member(id)?.isResized == true
             if dragTarget?.window.matches(window) == true || edgeResize?.id == id
                 || pointerResize?.window.matches(window) == true
@@ -138,6 +150,22 @@ extension WindowController {
     }
 
     func remove(_ id: WindowID) {
+        // A parked window leaving its stack comes back to where it was before it was parked.
+        if offscreen[id] != nil {
+            commandDisplayRevision = displayState.withLock { $0.revision }
+            stacks.remove(id)
+            unpark(id, to: nil)
+        } else if let window = windows[id], let member = stacks.member(id),
+                  let frame = readFrame(of: window, timeout: 0.1),
+                  StackParking.isParked(frame, displays: settledDisplays.map(\.bounds)) {
+            // Not held as parked but at a parking place all the same: never leave it there.
+            commandDisplayRevision = displayState.withLock { $0.revision }
+            if place(window, from: frame, at: member.frame, knownMovable: true, rollback: false) == nil {
+                _ = setPosition(member.frame.origin, of: window)
+            }
+            log.notice("Parking: brought back pid \(window.pid, privacy: .public)'s window from a parking place as it left its stack")
+        }
+        parkRetries[id] = nil
         stacks.remove(id)
         dirtyWindows.remove(id)
         pendingRecovery.remove(id)

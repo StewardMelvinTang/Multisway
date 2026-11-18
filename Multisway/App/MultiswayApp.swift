@@ -20,7 +20,6 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
               let stored = try? JSONDecoder().decode([String: WindowLayout].self, from: data) else { return [:] }
         return stored.filter { LayoutLibrary.isPreset($0.value.id) && $0.value.isValid }
     }()
-    var exposureTimer: Timer?
     /// The latest app activation's follow-up exposure checks; a newer activation replaces them.
     var exposureFollowUp: UUID?
     var shownStackZones: Set<ZoneID> = []
@@ -190,6 +189,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         }
         #endif
         rememberExternalApp(NSWorkspace.shared.frontmostApplication)
+        LaunchAtLogin.claimForThisCopy()
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(activated(_:)),
                               name: NSWorkspace.didActivateApplicationNotification, object: nil)
@@ -211,6 +211,13 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
                               name: NSWorkspace.didTerminateApplicationNotification, object: nil)
         workspace.addObserver(self, selector: #selector(launched(_:)),
                               name: NSWorkspace.didLaunchApplicationNotification, object: nil)
+        // Lets a click on a window decide over an app focusing a parked window of its own meanwhile.
+        ClickRecorder.start()
+        let controller = windows
+        NotificationCenter.default.addObserver(forName: AppExclusions.changed, object: nil, queue: .main) { _ in
+            // A parked window of an app that is now left alone comes back.
+            controller.requestParking()
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(displayChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         // Started while the screen is locked (a login item after a restart, or a reinstall): no
@@ -259,6 +266,8 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         moveItem.image = Self.menuSymbol("arrow.up.and.down.and.arrow.left.and.right")
         windows.stacksSummary = { [weak self] summaries in self?.stackSummaries = summaries }
         windows.selectionsChanged = { [weak self] selections in self?.stackBar.applySelections(selections) }
+        let numbers = windows
+        stackBar.readWindowNumbers = { done in numbers.selectedWindowNumbers(completion: done) }
         if Self.persistsStacks {
             let key = Self.stackKey
             windows.saveStackData = { data in UserDefaults.standard.set(data, forKey: key) }
@@ -289,6 +298,16 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         stackBar.onTabMenu = { [weak self] zone, id, view, point in
             self?.showTabMenu(for: id, in: zone, view: view, at: point)
         }
+        // A tab dragged out of its stack: the same zone picker as a Shift drag, and Send to Stack's move.
+        stackBar.lift.layout = { [weak self] in self?.displayLayouts ?? DisplayLayouts() }
+        stackBar.lift.preview = { [weak self] region in self?.updatePreview(region) }
+        stackBar.lift.drop = { [weak self] _, id, target in
+            guard let self else { return }
+            self.drag.cancel()
+            self.pointerMove.cancel()
+            self.windows.sendStackWindow(id, to: target, layout: self.displayLayouts, displays: WindowDisplay.connected,
+                                         origin: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        }
         applyPillVisibilityMode()
         if !OnboardingPreference.completed { showOnboarding() }
         #if DEBUG
@@ -298,6 +317,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
 
     func applicationWillTerminate(_ notification: Notification) {
         if layoutSavePending { persistLayouts() }
+        windows.unparkAllNow()
         windows.saveStacksNow()
         windows.stopDisplayObservation()
         shortcuts.stop()
@@ -434,7 +454,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
             if self.showsBackgroundStacks {
                 // Every stack that is on top in its zone gets a pill or a tab bar, focused or not.
                 self.windows.visibleStacks(layout: self.displayLayouts, displays: WindowDisplay.connected,
-                                           exposedOnly: true) { [weak self] snapshots in
+                                           onScreenOnly: true) { [weak self] snapshots in
                     guard let self, self.stackBarRequest == request else { return }
                     self.shownStackZones = Set(snapshots.map(\.zone))
                     self.stackBar.update(snapshots) { [weak self] zone, id in
@@ -473,26 +493,12 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         }
     }
 
-    /// With "show pills for stacks in the background" on, or in Tab bar style, nothing tells Multisway
-    /// when some other window is moved over a stack, so it looks at the window list on a slow timer and
-    /// refreshes the tabs only when the set of uncovered stacks has changed.
+    /// With "show pills for stacks in the background" on, or in Tab bar style, every stack with a window on
+    /// screen shows its tabs. Tabs aren't hidden when another window covers them: each panel sits just
+    /// above its stack's selected window, so a window in front covers the tabs too. Nothing polls; the
+    /// panels are re-ordered after activations, switches and clicks (`StackBar.orderSoon`).
     func applyPillVisibilityMode() {
-        exposureTimer?.invalidate()
-        exposureTimer = nil
         shownStackZones = []
-        guard showsBackgroundStacks else { refreshStackBar(); return }
-        let timer = Timer(timeInterval: 0.8, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.sessionActive, self.screensAwake, !self.dividers.isDragging else { return }
-                self.windows.exposedStacks { [weak self] zones in
-                    guard let self, self.showsBackgroundStacks, zones != self.shownStackZones else { return }
-                    self.refreshStackBar()
-                }
-            }
-        }
-        timer.tolerance = 0.3
-        RunLoop.main.add(timer, forMode: .common)
-        exposureTimer = timer
         refreshStackBar()
     }
 
@@ -507,7 +513,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
                 guard let self, self.exposureFollowUp == token, self.sessionActive, self.screensAwake,
                       !self.dividers.isDragging else { return }
-                self.windows.exposedStacks { [weak self] zones in
+                self.windows.stacksOnScreen { [weak self] zones in
                     guard let self, self.showsBackgroundStacks, zones != self.shownStackZones else { return }
                     self.refreshStackBar()
                 }

@@ -46,7 +46,7 @@ extension WindowController {
         observe(window)
         // A newly focused or created window is in front, so it becomes the stack's selection.
         stacks.place(id, in: zone, frame: frame, restoreSize: frame.size)
-        log.info("Auto-joined a window into \(zone.keys.joined(separator: "+"), privacy: .public)")
+        log.notice("Auto-joined a window of pid \(pid, privacy: .public) into \(zone.keys.joined(separator: "+"), privacy: .public); it is now the selection")
         notifyStackChanged()
     }
 

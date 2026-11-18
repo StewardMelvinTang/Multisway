@@ -63,6 +63,7 @@ extension MultiswayApp {
             actions.chooseDisplay = { [weak self] id in self?.selectLayoutDisplay(id) }
             actions.pillModeChanged = { [weak self] in self?.applyPillVisibilityMode() }
             actions.stackStyleChanged = { [weak self] in self?.applyStackStyle() }
+            actions.parkingChanged = { [weak self] in self?.windows.setParkingEnabled(ParkingPreference.enabled) }
             actions.editLayouts = { [weak self] in self?.showLayoutEditor() }
             actions.showWelcome = { [weak self] in self?.showOnboarding() }
             let view = SettingsView(model: settingsModel, shortcuts: settings, actions: actions)

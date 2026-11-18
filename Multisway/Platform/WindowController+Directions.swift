@@ -57,6 +57,43 @@ extension WindowController {
         snap(focused, from: original, to: region, display: display, restoreSize: original.size, motionRevision: nil)
     }
 
+    /// A tab dragged out of its stack and dropped on another zone: the same move as Send to Stack, for
+    /// that window rather than the focused one. The window becomes the selection of the stack it joins and
+    /// is focused; if it was its old stack's selection, the next window there takes its place. A parked
+    /// window leaves parking in `snap`. `origin` is the app in front when it was dropped.
+    func sendStackWindow(_ id: WindowID, to zone: ZoneID, layout: DisplayLayouts, displays: [WindowDisplay],
+                         origin: pid_t?) {
+        let (revision, motionRevision) = displayState.withLock {
+            $0.inputRevision += 1
+            return ($0.revision, $0.inputRevision)
+        }
+        let started = DispatchTime.now()
+        queue.async {
+            self.focusGeneration += 1
+            self.commandDisplayRevision = revision
+            self.report(nil)
+            guard self.displaysAreCurrent, self.displaysAreReady else { return }
+            guard self.permissionAvailable() else {
+                self.report("Enable Accessibility in Settings to control windows.")
+                return
+            }
+            guard let window = self.windows[id], let source = self.stacks.zone(of: id), source != zone else {
+                self.report("That window is no longer in this stack.")
+                return
+            }
+            let wasSelected = self.stacks.selectedWindow(in: source) == id
+            self.send(window, to: zone, layout: layout, displays: displays, motionRevision: motionRevision)
+            guard self.displaysAreCurrent, self.stacks.zone(of: id) == zone else { return }
+            if wasSelected, let next = self.stacks.candidate(in: source, from: nil, direction: .next, skipping: []) {
+                self.stacks.select(next, in: source)
+            }
+            self.log.notice("Tab drag: window moved to \(zone.keys.joined(separator: "+"), privacy: .public) from \(source.keys.joined(separator: "+"), privacy: .public)")
+            self.notifyStackChanged()
+            self.focus(window, id: id, in: zone, generation: self.focusGeneration, origin: origin, attempt: 0,
+                       started: started)
+        }
+    }
+
     /// Fills the display's usable area; run again to return. A snapped window returns to its zone and
     /// is left out of stack switching while maximized. A loose window returns to where it was.
     func toggleMaximize(_ focused: Window?, displays: [WindowDisplay]) {

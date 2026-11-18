@@ -39,6 +39,12 @@ extension WindowController {
             self.focusGeneration += 1
             self.recoveryGeneration += 1
             if resumedSession { self.sessionSettlingUntil = ProcessInfo.processInfo.systemUptime + 1.3 }
+            if !self.offscreen.isEmpty {
+                // Parking places belong to the old geometry: the recovery below places these windows in their
+                // zones, and they are parked again once it has settled.
+                self.log.notice("Parking: displays changed; \(self.offscreen.count, privacy: .public) parked window(s) come back")
+                self.offscreen.removeAll()
+            }
             if self.permissionAvailable() {
                 self.reflow(layout, displays: displays)
             } else if self.windows.isEmpty {
@@ -115,6 +121,8 @@ extension WindowController {
             guard self.screenLocked != locked else { return }
             self.screenLocked = locked
             self.trace("screen \(locked ? "locked" : "unlocked"), pending \(self.pendingRecovery.count)")
+            // Parked windows come back while the screen is locked, and go out again once it has settled.
+            if locked { self.unparkAll(reason: "screen locked") } else { self.scheduleParking(after: 1_700) }
             guard !locked, !self.pendingRecovery.isEmpty else { return }
             self.recoveryGeneration += 1
             self.sessionSettlingUntil = max(self.sessionSettlingUntil, ProcessInfo.processInfo.systemUptime + 1.3)

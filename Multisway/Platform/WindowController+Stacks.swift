@@ -125,7 +125,7 @@ extension WindowController {
             pendingFocus = nil
             if let started {
                 let milliseconds = Double(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
-                log.info("Cycle command to confirmed focus: \(milliseconds, privacy: .public) ms")
+                log.notice("Switch to confirmed focus: \(milliseconds, privacy: .public) ms")
             }
             announceSwitch(to: window, id: id, in: zone)
             notifyStackChanged()
@@ -136,12 +136,22 @@ extension WindowController {
             // Put the mark back on whichever window is focused.
             pendingFocus = nil
             if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-               let focused = focusedWindow(pid: pid), selectFocusedWindow(focused) {
+               let focused = focusedWindow(pid: pid), selectFocusedWindow(focused, source: "switch not confirmed") {
                 publishSelections()
             }
             return
         }
 
+        if attempt == 0, offscreen[id] != nil, let layout = settledLayouts,
+           let display = settledDisplays.first(where: { $0.id == zone.display }),
+           let region = layout.layout(for: display.id).region(zone, in: display.usableBounds) {
+            // A parked window comes into its zone before its app is asked to focus it.
+            bringIn(id, in: zone, zoneFrame: region.frame, on: display)
+            if let started {
+                let milliseconds = Double(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
+                log.notice("Switch: window in its zone after \(milliseconds, privacy: .public) ms")
+            }
+        }
         if attempt == 0, stacks.selectedWindow(in: zone) != id {
             // Mark the new tab now; the app takes a moment to bring the window forward.
             stacks.select(id, in: zone)
@@ -156,6 +166,8 @@ extension WindowController {
         _ = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
         _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
         _ = AXUIElementSetAttributeValue(window.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        // The window that was in front goes out of the way now that the chosen one is on top.
+        if attempt == 0, parkingEnabled { arrangeParking(zones: [zone]) }
         queue.asyncAfter(deadline: .now() + .milliseconds(90)) {
             self.focus(window, id: id, in: zone, generation: generation, origin: origin, attempt: attempt + 1,
                        started: started)
@@ -224,6 +236,49 @@ extension WindowController {
     }
 
     #if DEBUG
+    /// For the Debug command runner: snaps the app's window with this title into a zone.
+    func debugSnap(pid: pid_t, title: String, slot: Int, layout: DisplayLayouts, display: String) {
+        let revision = displayState.withLock {
+            $0.inputRevision += 1
+            return $0.revision
+        }
+        queue.async {
+            self.commandDisplayRevision = revision
+            guard let elements = self.attribute(self.application(pid), kAXWindowsAttribute, as: [AXUIElement].self),
+                  let element = elements.first(where: { self.attribute($0, kAXTitleAttribute, as: String.self) == title }),
+                  let window = self.standardWindow(element, pid: pid), case .frame(let original) = self.frame(of: window),
+                  let screen = self.settledDisplays.first(where: { $0.id == display }) else { return }
+            let zones = layout.layout(for: display).zones
+            guard zones.indices.contains(slot),
+                  let region = layout.layout(for: display).region(ZoneID(display: display, key: zones[slot].id), in: screen.usableBounds)
+            else { return }
+            self.snap(window, from: original, to: region, display: screen, restoreSize: original.size, motionRevision: nil)
+        }
+    }
+
+    /// For the Debug command runner: the tab click on the app's window with this title.
+    nonisolated func debugChooseTab(pid: pid_t, title: String, origin: pid_t?) {
+        queue.async {
+            guard let (id, window) = self.windows.first(where: { $0.value.pid == pid
+                    && self.attribute($0.value.element, kAXTitleAttribute, as: String.self) == title }),
+                  let zone = self.stacks.zone(of: id) else { return }
+            _ = window
+            DispatchQueue.main.async { self.selectStackWindow(id, in: zone, origin: origin) }
+        }
+    }
+
+    /// For the Debug command runner: each stack's selected window, as pid@x of its frame.
+    func debugSelections(completion: @escaping @MainActor @Sendable ([String]) -> Void) {
+        queue.async {
+            let lines = self.stacks.occupiedZones.compactMap { zone -> String? in
+                guard let id = self.stacks.selectedWindow(in: zone), let member = self.stacks.member(id),
+                      let window = self.windows[id] else { return nil }
+                return "\(zone.keys.joined(separator: "+").prefix(6))=\(window.pid)@\(Int(member.frame.minX))"
+            }
+            DispatchQueue.main.async { completion(lines) }
+        }
+    }
+
     /// For the Debug command runner: moves an app's focused window to `frame` (puts a window back after a test).
     func debugSetFrame(pid: pid_t, frame target: CGRect, from: CGRect? = nil,
                        completion: @escaping @MainActor @Sendable (CGRect?) -> Void) {
@@ -244,7 +299,7 @@ extension WindowController {
     func debugMembership(completion: @escaping @MainActor @Sendable ([String]) -> Void) {
         queue.async {
             var lines = ["ready=\(self.displaysAreReady ? "y" : "n") pending=\(self.pendingRecovery.count)"]
-            let exposed = self.settledLayouts.map { self.exposedStackZones(layout: $0, displays: self.settledDisplays) } ?? []
+            let exposed = self.settledLayouts.map { self.onScreenStackZones(layout: $0, displays: self.settledDisplays) } ?? []
             for zone in self.stacks.occupiedZones {
                 let members = self.stacks.members(in: zone).map { member -> String in
                     let pid = self.windows[member.id]?.pid ?? 0
@@ -293,9 +348,10 @@ extension WindowController {
                 for member in members {
                     let window = self.windows[member.id]
                     let actual = window.flatMap { self.readFrame(of: $0) }
+                    let title = window.flatMap { self.attribute($0.element, kAXTitleAttribute, as: String.self) } ?? "?"
                     lines.append("FRAME zone=\(zone.keys.joined(separator: "+")) n=\(members.count) pid=\(window?.pid ?? 0)"
-                                 + " style=\(self.stackStyle.rawValue) stored=\(text(member.frame)) actual=\(text(actual))"
-                                 + (selected == member.id ? " selected" : ""))
+                                 + " title=\(title) style=\(self.stackStyle.rawValue) stored=\(text(member.frame)) actual=\(text(actual))"
+                                 + (selected == member.id ? " selected" : "") + (self.offscreen[member.id] != nil ? " parked" : ""))
                 }
             }
             if lines.isEmpty { lines = ["FRAME none"] }
@@ -448,8 +504,16 @@ extension WindowController {
             as? [[String: Any]] ?? []).compactMap(Self.serverWindow).filter { $0.layer == 0 && $0.pid != own }
         let deadline = DispatchTime.now() + .milliseconds(250)
         var adopted: [WindowID] = []
+        #if DEBUG
+        // The Debug command runner adopts only windows of the apps it was given, never the user's own.
+        let testApps = Set(["MultiswayDebugPID", "MultiswayDebugPID2", "MultiswayDebugPID3"]
+            .map { pid_t(UserDefaults.standard.integer(forKey: $0)) }.filter { $0 > 0 })
+        #endif
         for server in onScreen.prefix(40) where StackFrames.fills(server.frame, zone: region.frame) {
             guard DispatchTime.now() < deadline, adopted.count < 6 else { break }
+            #if DEBUG
+            if !testApps.isEmpty, !testApps.contains(server.pid) { continue }
+            #endif
             // Already known: a managed window of that app at that frame.
             if windows.contains(where: { id, window in
                 window.pid == server.pid && stacks.member(id)?.frame.matchesWindowFrame(server.frame, tolerance: 4) == true
@@ -485,6 +549,7 @@ extension WindowController {
                 let target = self.stackFrame(zone, zoneFrame: region.frame)
                 for member in self.stacks.members(in: zone) {
                     guard let window = self.windows[member.id], !self.pendingRecovery.contains(member.id),
+                          self.offscreen[member.id] == nil,
                           let actual = self.readFrame(of: window, timeout: 0.5) else { continue }
                     let goal = self.fittedFrame(for: member.id, zone: target, within: region.frame, on: display)
                     var settled = actual
@@ -548,5 +613,111 @@ extension WindowController {
             self.retryRecovery(layout, displays: displays, revision: revision)
             self.verifyPlacement(in: [target], layout: layout, revision: revision)
         }
+    }
+}
+
+// Keeping stacks covered. Activating an app (a click, ⌘-Tab, the Dock, or Multisway's own switching,
+// which activates the app too) can bring all of its windows forward, including one hidden in a stack
+// behind another app's selected window. This raises the selected window back over it with AXRaise, which
+// doesn't activate its app, then raises the activated app's focused window again so it stays in front
+// with focus.
+//
+// A few passes per activation (`coverPasses`), for apps that raise late and for activations that arrive
+// while the mouse is still down on a title bar; a pass that finds the stack busy (a drag, a resize, the
+// screen lock) is skipped, not retried. Newer focus input cancels the rest. Every pass logs what it saw.
+extension WindowController {
+    /// When each pass runs, in milliseconds after the activation.
+    static let coverPasses = [0, 150, 450, 900]
+
+    func keepStacksCovered(activated pid: pid_t) {
+        let revision = displayState.withLock { $0.revision }
+        queue.async { self.keepStacksCoveredOnQueue(activated: pid, revision: revision) }
+    }
+
+    func keepStacksCoveredOnQueue(activated pid: pid_t, revision: Int? = nil) {
+        // With hidden windows parked off-screen there is nothing for an app to bring forward over a stack.
+        guard !parkingEnabled else { return }
+        coverGeneration += 1
+        // From now on the visibility check mustn't adopt a window of this app that came forward with it.
+        let now = ProcessInfo.processInfo.systemUptime
+        coverGuard = (pid, coverGuard?.pid == pid ? coverGuard?.focused : nil, now + 1.2)
+        let revision = revision ?? displayState.withLock { $0.revision }
+        coverPass(pid, revision: revision, generation: coverGeneration, focus: focusGeneration, pass: 0)
+    }
+
+    private func coverPass(_ pid: pid_t, revision: Int, generation: Int, focus: Int, pass: Int) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard generation == coverGeneration, focus == focusGeneration else {
+            log.info("Cover pass \(pass + 1, privacy: .public) for pid \(pid, privacy: .public): stopped, newer input")
+            return
+        }
+        defer {
+            if pass + 1 < Self.coverPasses.count {
+                let delay = Self.coverPasses[pass + 1] - Self.coverPasses[pass]
+                queue.asyncAfter(deadline: .now() + .milliseconds(delay)) {
+                    self.coverPass(pid, revision: revision, generation: generation, focus: focus, pass: pass + 1)
+                }
+            }
+        }
+        let busy: String? = if screenLocked { "screen locked" }
+            else if !displaysAreReady || !displayState.withLock({ $0.revision == revision }) { "displays changing" }
+            else if dragTarget != nil { "window drag" }
+            else if nativeDrag != nil { "title bar press or drag" }
+            else if edgeResize != nil || pointerResize != nil { "resize" }
+            else if now - lastLinkedResize <= 0.3 { "linked resize" }
+            else if pid == ProcessInfo.processInfo.processIdentifier { "Multisway itself" }
+            else if AppExclusions.excludes(pid: pid, .snapping) { "app left alone" }
+            else if !permissionAvailable() { "no Accessibility" }
+            else { nil }
+        if let busy {
+            log.info("Cover pass \(pass + 1, privacy: .public) for pid \(pid, privacy: .public): skipped, \(busy, privacy: .public)")
+            return
+        }
+        let focusedElement = focusedWindow(pid: pid)
+        let focused = focusedElement.flatMap { id(for: $0) }
+        coverGuard = (pid, focused, max(coverGuard?.until ?? 0, now + 0.6))
+
+        // A selection the visibility check moved to one of this app's windows just before the activation
+        // was handled followed the window coming forward; put the one before it back.
+        var restored: [String] = []
+        for (zone, adoption) in exposureAdoptions {
+            if let previous = StackCover.selectionToRestore(adoption, current: stacks.selectedWindow(in: zone), activated: pid,
+                                                            focused: focused, now: now),
+               stacks.zone(of: previous) == zone {
+                stacks.select(previous, in: zone)
+                restored.append(zone.keys.joined(separator: "+"))
+                exposureAdoptions[zone] = nil
+            } else if now - adoption.at > 2 {
+                exposureAdoptions[zone] = nil
+            }
+        }
+
+        let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []).compactMap(Self.serverWindow).filter { $0.layer == 0 }.map { (pid: $0.pid, frame: $0.frame) }
+        let stacks = stacks.occupiedZones.map { zone in
+            StackCover.Stack(selected: self.stacks.selectedWindow(in: zone), members: self.stacks.members(in: zone).compactMap { member in
+                self.windows[member.id].map { StackCover.Member(id: member.id, pid: $0.pid, frame: member.frame, isResized: member.isResized) }
+            })
+        }
+        let raise = StackCover.selectionsToRaise(stacks, onScreen: onScreen, activated: pid, focused: focused)
+        var results: [String] = []
+        var sent = 0
+        for id in raise {
+            guard let window = windows[id], !AppExclusions.excludes(pid: window.pid, .snapping) else { continue }
+            // A busy app (Finder with many windows) can take longer than a tenth of a second to answer;
+            // a timeout still delivers the raise, so it counts.
+            _ = AXUIElementSetMessagingTimeout(window.element, 0.25)
+            let result = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
+            results.append("pid \(window.pid) " + (result == .success ? "ok" : "error \(result.rawValue)"))
+            if result == .success || result == .cannotComplete { sent += 1 }
+        }
+        if sent > 0 {
+            // The window the user chose stays on top, and keeps focus.
+            if let focusedElement { _ = AXUIElementPerformAction(focusedElement.element, kAXRaiseAction as CFString) }
+        }
+        if sent > 0 || !restored.isEmpty { publishSelections() }
+        let order = onScreen.prefix(12).map { "\($0.pid)@\(Int($0.frame.minX)),\(Int($0.frame.minY))" }.joined(separator: " ")
+        let reasons = stacks.map { StackCover.reason($0, onScreen: onScreen, activated: pid, focused: focused) }.joined(separator: "; ")
+        log.notice("Cover pass \(pass + 1, privacy: .public) for pid \(pid, privacy: .public), focused window \(focused == nil ? "untracked" : "in a stack", privacy: .public)\(restored.isEmpty ? "" : ", put back the selection in " + restored.joined(separator: ", "), privacy: .public): \(reasons, privacy: .public) | raised \(results.isEmpty ? "none" : results.joined(separator: ", "), privacy: .public) | front to back \(order, privacy: .public)")
     }
 }

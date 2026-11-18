@@ -76,6 +76,7 @@ struct SettingsActions {
     var chooseDisplay: (String) -> Void = { _ in }
     var pillModeChanged: () -> Void = {}
     var stackStyleChanged: () -> Void = {}
+    var parkingChanged: () -> Void = {}
     var editLayouts: () -> Void = {}
     var showWelcome: () -> Void = {}
 }
@@ -387,6 +388,7 @@ private struct StacksPane: View {
     @AppStorage("showAutomaticStackBar") private var showAutomaticStackBar = true
     @AppStorage(AutoStackPreference.key) private var autoJoinStacks = true
     @AppStorage(RestoreStacksPreference.key) private var restoreStacks = true
+    @AppStorage(ParkingPreference.key) private var parkHidden = true
     @AppStorage(BadgePreference.key) private var showBadges = true
     @AppStorage(StackAppearance.sizeKey) private var pillSize = 1.0
     @AppStorage(StackAppearance.opacityKey) private var pillOpacity = StackAppearance.defaultOpacity
@@ -403,9 +405,11 @@ private struct StacksPane: View {
                 .pickerStyle(.segmented)
                 Footnote(stackStyle == .pill
                     ? "A pill floats near the top of a zone that holds two or more windows. The windows fill the zone."
-                    : "A strip of tabs runs along the top of every zone that holds two or more windows, and the windows sit just below it, so it never covers a title bar. When only one window is left, the strip goes and the window fills the zone again. The strip shows for every stack that isn’t covered by another window.")
+                    : "A strip of tabs runs along the top of every zone that holds two or more windows, and the windows sit just below it, so it never covers a title bar. When only one window is left, the strip goes and the window fills the zone again. Every stack with a window on screen shows its strip; a window lying over the stack covers the strip too.")
             }
             Section("Stacks") {
+                Toggle("Keep hidden stack windows off-screen", isOn: $parkHidden)
+                Footnote("Only the selected window of a stack sits in its zone; the others wait just past a corner of their display. Then an app that brings all its windows forward (⌘-Tab, the Dock) can’t show a hidden one over your stack. Mission Control and App Exposé show those windows at the screen’s corner. They keep running (video, audio). Turned off, Multisway raises the selected window back instead, which can show the other window for a moment.")
                 Toggle("Restore stacks when Multisway opens", isOn: $restoreStacks)
                 Footnote("Multisway remembers which windows are in each stack, in which order and which one is selected. When it opens again it finds the same windows and rebuilds the stacks; windows of apps that open within a few minutes join as their app starts. Apps that were quit are not reopened.")
                 Toggle("Add windows that already fill a zone to its stack", isOn: $autoJoinStacks)
@@ -416,7 +420,7 @@ private struct StacksPane: View {
                     .disabled(stackStyle == .tabBar)
                 Toggle("Also show tabs for stacks in the background", isOn: $alwaysShow)
                     .disabled(!showAutomaticStackBar || stackStyle == .tabBar)
-                Footnote("Normally tabs appear only over the stack you’re working in. With this on, every stack that is on top in its zone shows its tabs; a stack covered by another window hides them. Multisway then checks the window list about once a second.")
+                Footnote("Normally tabs appear only over the stack you’re working in. With this on, every stack with a window on screen shows its tabs. Tabs sit just above their stack’s window, so a window lying over the stack covers them too. A speaker on an app’s icon means the app is playing sound.")
                 Toggle("Show unread badges on tabs", isOn: $showBadges)
                     .disabled(!showAutomaticStackBar && stackStyle != .tabBar)
                 Footnote("Badges mirror each app’s Dock badge. Multisway checks the Dock every few seconds while tabs are visible; turn this off for the least background activity.")
@@ -451,6 +455,7 @@ private struct StacksPane: View {
         .onChange(of: hoverSpeed) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: alwaysShow) { _, _ in actions.pillModeChanged() }
         .onChange(of: stackStyle) { _, _ in actions.stackStyleChanged() }
+        .onChange(of: parkHidden) { _, _ in actions.parkingChanged() }
     }
 }
 

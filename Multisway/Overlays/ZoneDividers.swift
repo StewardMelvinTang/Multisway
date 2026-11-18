@@ -35,6 +35,13 @@ final class ZoneDividers {
     /// A grip's right-click menu is open. The grip and its line stay as they are until it closes: the
     /// pointer moving towards the menu must not retire the panel the menu belongs to.
     private var menuOpen = false
+    /// A tab's right-click menu is open: no hover tracking meanwhile.
+    private var tabMenuOpen = false
+
+    func setTabMenuShowing(_ showing: Bool) {
+        tabMenuOpen = showing
+        if showing { clearHover(immediate: true) }
+    }
     private var nativeSeamID: ZoneResizeSeam.ID?
     /// Set when a window refused to go further during this drag: the line holds at `fraction` while the
     /// pointer is beyond it in `direction`, and no more requests are sent that way.
@@ -158,7 +165,7 @@ final class ZoneDividers {
     }
 
     private func pointerMoved() {
-        guard !menuOpen, automaticEnabled, !manual, !isDragging, !seams.isEmpty, NSEvent.pressedMouseButtons == 0,
+        guard !menuOpen, !tabMenuOpen, automaticEnabled, !manual, !isDragging, !seams.isEmpty, NSEvent.pressedMouseButtons == 0,
               let top = NSScreen.screens.first?.frame.maxY else { return }
         let mouse = NSEvent.mouseLocation
         let point = CGPoint(x: mouse.x, y: top - mouse.y)

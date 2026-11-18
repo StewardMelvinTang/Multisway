@@ -65,25 +65,15 @@ struct StackSnapshot: Equatable, Sendable {
     let memberIDs: Set<WindowID>
     let snapRevision: UUID?
     let selected: WindowID?
-}
-
-/// Where each stack's pill is on screen (Accessibility coordinates), written by the overlay as it lays
-/// the pill out and read by the exposure check on the window queue.
-enum StackOverlayRegions {
-    private static let lock = OSAllocatedUnfairLock(initialState: [ZoneID: CGRect]())
-
-    static var frames: [ZoneID: CGRect] { lock.withLock { $0 } }
-
-    static func set(_ frame: CGRect?, for zone: ZoneID) {
-        lock.withLock { $0[zone] = frame }
-    }
+    /// The selected window's window server number, so the tabs can sit just above it.
+    var windowNumber: CGWindowID? = nil
 }
 
 extension StackSnapshot {
     /// The same stack with another window selected.
     func selecting(_ id: WindowID?) -> StackSnapshot {
         StackSnapshot(zone: zone, frame: frame, title: title, dockEdges: dockEdges, choices: choices,
-                      memberIDs: memberIDs, snapRevision: snapRevision, selected: id)
+                      memberIDs: memberIDs, snapRevision: snapRevision, selected: id, windowNumber: nil)
     }
 }
 
@@ -198,6 +188,25 @@ final class WindowController: @unchecked Sendable {
     /// A switch in progress (stack window being focused). Until it settles, the window order on screen
     /// still shows the previous window in front, so it must not move the selection back.
     var pendingFocus: (zone: ZoneID, until: TimeInterval)?
+    /// Keeping stacks covered (`keepStacksCovered`): the latest request, and for a moment after an app
+    /// became active, which app and focused window, so the visibility check doesn't select that app's
+    /// other windows that came forward with it.
+    var coverGeneration = 0
+    var coverGuard: (pid: pid_t, focused: WindowID?, until: TimeInterval)?
+    /// The visibility check's latest selection change per stack, so a cover pass can undo one that only
+    /// followed a window coming forward with its app.
+    var exposureAdoptions: [ZoneID: StackCover.Adoption] = [:]
+    /// Parking hidden stack windows off-screen (`WindowController+Parking`): the setting, the windows
+    /// parked now, and whether a pass is queued.
+    var parkingEnabled = ParkingPreference.enabled
+    var offscreen: [WindowID: ParkedWindow] = [:]
+    var parkingScheduled = false
+    /// A parked window that got focus from outside, waiting for that focus to settle.
+    var pendingParkedFocus: (id: WindowID, token: UUID)?
+    /// Windows left in their zone because they were the focused window in front, and how often.
+    var parkRetries: [WindowID: Int] = [:]
+    /// Zones whose other windows aren't parked until then (uptime): after a pick in Mission Control.
+    var parkingHolds: [ZoneID: TimeInterval] = [:]
     /// Pill or Tab bar. In Tab bar style a zone with two or more windows keeps a strip along its top
     /// and its windows sit below it (`StackFrames`). Changed only through `setStackStyle`.
     var stackStyle = StackStylePreference.current
@@ -249,6 +258,7 @@ final class WindowController: @unchecked Sendable {
     }
 
     func notifyStackChanged() {
+        scheduleParking()
         scheduleRefitForCountChanges()
         scheduleStackSave()
         let seams = resizeSeams()
@@ -274,6 +284,7 @@ final class WindowController: @unchecked Sendable {
 
     /// Sends the selections alone, without a full refresh.
     func publishSelections() {
+        scheduleParking()
         let selections = currentSelections()
         guard let publish = selectionsChanged else { return }
         DispatchQueue.main.async { publish(selections) }
@@ -282,9 +293,16 @@ final class WindowController: @unchecked Sendable {
     /// Makes `window` its stack's selection, when it is a stacked window in its zone. Used when focus
     /// moves by any route: ⌘-Tab, the Dock, a click, or Multisway's own switching.
     @discardableResult
-    func selectFocusedWindow(_ window: Window) -> Bool {
+    func selectFocusedWindow(_ window: Window, source: String) -> Bool {
         guard let id = id(for: window), let zone = stacks.zone(of: id), stacks.member(id)?.isResized == false,
               stacks.selectedWindow(in: zone) != id else { return false }
+        // A parked window that gets focus from outside comes in only once that focus has settled
+        // (`considerParkedFocus`): an app can focus its last window for a moment before the one clicked.
+        if parkingEnabled, offscreen[id] != nil {
+            considerParkedFocus(window, id: id, source: source)
+            return false
+        }
+        log.notice("Focus: pid \(window.pid, privacy: .public)'s window is now the selection in \(zone.keys.joined(separator: "+").prefix(8), privacy: .public) (\(source, privacy: .public))")
         stacks.select(id, in: zone)
         return true
     }
@@ -294,7 +312,7 @@ final class WindowController: @unchecked Sendable {
         queue.async {
             guard let pid, self.displaysAreReady, self.windows.values.contains(where: { $0.pid == pid }),
                   self.permissionAvailable(), let focused = self.focusedWindow(pid: pid),
-                  self.selectFocusedWindow(focused) else { return }
+                  self.selectFocusedWindow(focused, source: "app came forward") else { return }
             self.pendingFocus = nil
             self.publishSelections()
         }
@@ -383,22 +401,26 @@ final class WindowController: @unchecked Sendable {
                let zone = self.stacks.zone(of: id) {
                 snapshot = self.stackSnapshot(in: zone, focusedID: id, layout: layout, displays: displays)
                 if snapshot?.choices.contains(where: { $0.id == id }) != true { snapshot = nil }
+                snapshot?.windowNumber = self.selectedWindowNumbers()[zone]
             }
             let result = snapshot
             DispatchQueue.main.async { completion(result) }
         }
     }
 
-    /// - Parameter exposedOnly: leave out stacks that another window is lying on top of.
-    func visibleStacks(layout: DisplayLayouts, displays: [WindowDisplay], exposedOnly: Bool = false,
+    /// - Parameter onScreenOnly: leave out stacks none of whose windows is on screen.
+    func visibleStacks(layout: DisplayLayouts, displays: [WindowDisplay], onScreenOnly: Bool = false,
                        completion: @escaping @MainActor @Sendable ([StackSnapshot]) -> Void) {
         queue.async {
             var snapshots: [StackSnapshot] = []
             if self.displaysAreReady, self.permissionAvailable() {
-                let exposed = exposedOnly ? self.exposedStackZones(layout: layout, displays: displays) : nil
+                let shown = onScreenOnly ? self.onScreenStackZones(layout: layout, displays: displays) : nil
+                let numbers = self.selectedWindowNumbers()
                 snapshots = self.stacks.occupiedZones.compactMap { zone in
-                    if let exposed, !exposed.contains(zone) { return nil }
-                    return self.stackSnapshot(in: zone, focusedID: nil, layout: layout, displays: displays)
+                    if let shown, !shown.contains(zone) { return nil }
+                    var snapshot = self.stackSnapshot(in: zone, focusedID: nil, layout: layout, displays: displays)
+                    snapshot?.windowNumber = numbers[zone]
+                    return snapshot
                 }
             }
             let result = snapshots
@@ -406,57 +428,83 @@ final class WindowController: @unchecked Sendable {
         }
     }
 
-    /// The zones whose stack is currently on top. Reads only the window list (no Accessibility calls),
-    /// so it is cheap enough to ask about once a second.
-    func exposedStacks(completion: @escaping @MainActor @Sendable (Set<ZoneID>) -> Void) {
+    /// The zones whose stack has a window on screen (on this Space, not minimized or hidden). Reads only
+    /// the window list (no Accessibility calls).
+    func stacksOnScreen(completion: @escaping @MainActor @Sendable (Set<ZoneID>) -> Void) {
         queue.async {
             var zones: Set<ZoneID> = []
             if self.displaysAreReady, let layout = self.settledLayouts {
-                zones = self.exposedStackZones(layout: layout, displays: self.settledDisplays)
+                zones = self.onScreenStackZones(layout: layout, displays: self.settledDisplays)
             }
             let result = zones
             DispatchQueue.main.async { completion(result) }
         }
     }
 
-    /// A stack's tabs show unless another window really lies on them. The stack's front window is the
-    /// front-most window on screen that is one of its members; its tab bar (or pill) is hidden only
-    /// when some other window in front of that window overlaps the strip (or the pill). A window that
-    /// covers only part of the zone leaves the tabs alone, and so do the popups, menus and sheets an app
-    /// opens inside its own window (an address bar's suggestions, for one).
-    func exposedStackZones(layout: DisplayLayouts, displays: [WindowDisplay]) -> Set<ZoneID> {
+    /// Each stack's tabs show while one of its windows is on screen. They are not hidden when another
+    /// window lies over them: the panel sits just above the stack's selected window (`windowNumber`), so a
+    /// window in front of that window covers the tabs too. The stack's front window (the front-most
+    /// member on screen) is also the one its tabs mark, however it got there.
+    func onScreenStackZones(layout: DisplayLayouts, displays: [WindowDisplay]) -> Set<ZoneID> {
         let own = ProcessInfo.processInfo.processIdentifier
         let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []).compactMap(Self.serverWindow).filter { $0.layer == 0 && $0.pid != own }
-        let pills = StackOverlayRegions.frames
-        var exposed: Set<ZoneID> = []
+        var shown: Set<ZoneID> = []
         var selectionMoved = false
         defer { if selectionMoved { publishSelections() } }
         for zone in stacks.occupiedZones {
             let members = stacks.members(in: zone).filter { !$0.isResized && !pendingRecovery.contains($0.id) }
-            guard members.count >= 2, let display = displays.first(where: { $0.id == zone.display }),
-                  let frame = layout.layout(for: display.id).region(zone, in: display.usableBounds)?.frame else { continue }
+            guard members.count >= 2, displays.contains(where: { $0.id == zone.display }) else { continue }
             func isMember(_ window: (pid: pid_t, frame: CGRect, layer: Int)) -> [WindowStacks.Member] {
                 members.filter { self.windows[$0.id]?.pid == window.pid && $0.frame.matchesWindowFrame(window.frame, tolerance: 4) }
             }
-            guard let frontIndex = onScreen.firstIndex(where: { !isMember($0).isEmpty }) else { continue }
-            let front = onScreen[frontIndex]
-            // The window in front is the one the tabs should mark, however it got there. Two windows of
-            // one app at the same frame can't be told apart here.
+            guard let front = onScreen.first(where: { !isMember($0).isEmpty }) else { continue }
+            shown.insert(zone)
+            // Two windows of one app at the same frame can't be told apart here.
             let matching = isMember(front)
-            if matching.count == 1, stacks.selectedWindow(in: zone) != matching[0].id,
+            let comingForward = coverGuard.map { guardian in
+                ProcessInfo.processInfo.systemUptime < guardian.until && windows[matching.first?.id ?? WindowID()]?.pid == guardian.pid
+                    && matching.first?.id != guardian.focused
+            } ?? false
+            if matching.count == 1, stacks.selectedWindow(in: zone) != matching[0].id, !comingForward,
                pendingFocus.map({ $0.zone != zone || ProcessInfo.processInfo.systemUptime > $0.until }) ?? true,
                dragTarget == nil, nativeDrag == nil {
+                log.notice("Exposure: the front window of \(zone.keys.joined(separator: "+"), privacy: .public) is pid \(front.pid, privacy: .public)'s; marking it selected")
+                if let previous = stacks.selectedWindow(in: zone) {
+                    exposureAdoptions[zone] = StackCover.Adoption(previous: previous, adopted: matching[0].id, pid: front.pid,
+                                                                  at: ProcessInfo.processInfo.systemUptime)
+                }
                 stacks.select(matching[0].id, in: zone)
                 selectionMoved = true
             }
-            let windowFrame = stackFrame(zone, zoneFrame: frame)
-            let tabs = windowFrame.minY > frame.minY ? StackFrames.tabBarFrame(zone: frame)
-                : pills[zone] ?? CGRect(x: frame.midX - 60, y: frame.minY + 6, width: 120, height: 30)
-            let inFront = onScreen[..<frontIndex].map { (pid: $0.pid, frame: $0.frame) }
-            if !StackFrames.tabsCovered(tabs, front: (front.pid, front.frame), inFront: inFront) { exposed.insert(zone) }
         }
-        return exposed
+        return shown
+    }
+
+    /// The window server number of each stack's selected window that is on screen, for ordering the tabs
+    /// just above it. Reads only the window list.
+    func selectedWindowNumbers(completion: @escaping @MainActor @Sendable ([ZoneID: CGWindowID]) -> Void) {
+        queue.async {
+            let numbers = self.selectedWindowNumbers()
+            DispatchQueue.main.async { completion(numbers) }
+        }
+    }
+
+    func selectedWindowNumbers() -> [ZoneID: CGWindowID] {
+        let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []).compactMap { info -> (pid: pid_t, frame: CGRect, number: CGWindowID)? in
+                guard let window = Self.serverWindow(info), window.layer == 0,
+                      let number = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value else { return nil }
+                return (window.pid, window.frame, number)
+            }
+        var numbers: [ZoneID: CGWindowID] = [:]
+        for zone in stacks.occupiedZones {
+            guard let id = stacks.selectedWindow(in: zone), let member = stacks.member(id),
+                  let pid = windows[id]?.pid else { continue }
+            let matches = onScreen.filter { $0.pid == pid && $0.frame.matchesWindowFrame(member.frame, tolerance: 4) }
+            if let first = matches.first { numbers[zone] = first.number }
+        }
+        return numbers
     }
 
     func captureMenuTarget(_ token: UUID, pid: pid_t?) {
@@ -524,6 +572,7 @@ final class WindowController: @unchecked Sendable {
     }
 
     func selectStackWindow(_ id: WindowID, in zone: ZoneID, origin: pid_t?) {
+        let started = DispatchTime.now()
         let revision = displayState.withLock {
             $0.inputRevision += 1
             return $0.revision
@@ -542,7 +591,8 @@ final class WindowController: @unchecked Sendable {
                 self.report("That window is no longer available in this stack.")
                 return
             }
-            self.focus(window, id: id, in: zone, generation: self.focusGeneration, origin: origin, attempt: 0)
+            self.focus(window, id: id, in: zone, generation: self.focusGeneration, origin: origin, attempt: 0,
+                       started: started)
         }
     }
 }

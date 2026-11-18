@@ -14,12 +14,16 @@ struct CoreChecks {
         checkStackPill()
         checkStackFrames()
         checkKeptSizeFrames()
-        checkTabsCovered()
         checkIsPlaced()
         checkFills()
         checkTabStrip()
         checkZoneSplit()
         checkCombineZones()
+        checkStackCover()
+        checkStackParking()
+        checkTabLift()
+        checkDisplayLayouts()
+        checkAudioOwners()
         checkScreenLock()
         checkPointerResize()
         checkHoldKeys()
@@ -462,6 +466,250 @@ struct CoreChecks {
         precondition(state.apply("com.apple.screenIsUnlocked") == nil)
     }
 
+    static func checkDisplayLayouts() {
+        // The user's two displays: each keeps its own layout by UUID. With the external display unplugged,
+        // the laptop still resolves to its own layout; the external display's assignment stays stored and
+        // comes back with it. A display Multisway hasn't seen uses the selected layout.
+        let laptop = "37D8832A-2D66-02CA-B9F7-8F30A301B230", external = "738AE299-1D5F-4E6D-A189-EC3BA1529632"
+        let library = LayoutLibrary(selectedID: "wide-right")
+        let workspaces = WorkspaceLibrary(assignments: [external: "wide-right", laptop: "wide-left"])
+        let layouts = workspaces.layouts(in: library)
+        precondition(layouts.layout(for: laptop).id == "wide-left")
+        precondition(layouts.layout(for: external).id == "wide-right")
+        precondition(layouts.layout(for: "unknown").id == "wide-right")
+        // Only the laptop connected: its zones are its own layout's, and nothing of the other's.
+        let usable = CGRect(x: 0, y: 39, width: 1800, height: 1073)
+        let laptopLayout = layouts.layout(for: laptop)
+        let frames = laptopLayout.zones.compactMap { laptopLayout.region(ZoneID(display: laptop, key: $0.id), in: usable)?.frame }
+        precondition(frames.count == laptopLayout.zones.count && frames.allSatisfy { usable.contains($0) })
+        // Wide Left / Narrow Right: two zones side by side, and only those.
+        precondition(frames.count == 2 && frames[0].minX == 0 && frames[0].maxX == frames[1].minX && frames[1].maxX == 1800)
+        // Reconnecting changes nothing stored: the same UUID resolves to the same layout.
+        precondition(WorkspaceLibrary(assignments: workspaces.assignments).layouts(in: library).layout(for: external).id == "wide-right")
+    }
+
+    static func checkTabLift() {
+        let press = CGPoint(x: 1100, y: 52)
+
+        // An app entry (a tab bar tab or a pill cell): under 24 pt is a click, in any direction.
+        var entry = TabLiftGesture(source: .entry, press: press)
+        precondition(entry.update(pointer: CGPoint(x: 1110, y: 60)) == .pending)
+        precondition(entry.update(pointer: CGPoint(x: 1123.9, y: 52)) == .pending)
+        precondition(entry.release == .click)
+        // 24 pt lifts; the pill never moves first, and a lift stays a lift back over the press point.
+        precondition(entry.update(pointer: CGPoint(x: 1124, y: 52)) == .lifted)
+        precondition(entry.update(pointer: press) == .lifted)
+        precondition(entry.release == .drop)
+        var down = TabLiftGesture(source: .entry, press: press)
+        precondition(down.update(pointer: CGPoint(x: 1100, y: 76)) == .lifted)
+        var diagonal = TabLiftGesture(source: .entry, press: press)
+        precondition(diagonal.update(pointer: CGPoint(x: 1116, y: 68)) == .pending)     // 22.6 pt
+        precondition(diagonal.update(pointer: CGPoint(x: 1117, y: 69)) == .lifted)      // 24.04 pt
+
+        // The grip (buttons, edges, padding): 4 pt moves the pill, which then never lifts, however far.
+        var grip = TabLiftGesture(source: .grip, press: press)
+        precondition(grip.update(pointer: CGPoint(x: 1102, y: 53)) == .pending)
+        precondition(grip.update(pointer: CGPoint(x: 1104, y: 52)) == .movingPill)
+        precondition(grip.update(pointer: CGPoint(x: -500, y: 3000)) == .movingPill)
+        precondition(grip.release == .pillMoved)
+        // A click on a button (no movement, or a twitch under 4 pt) stays a click.
+        var button = TabLiftGesture(source: .grip, press: press)
+        precondition(button.release == .click)
+        precondition(button.update(pointer: CGPoint(x: 1101, y: 54)) == .pending)
+        precondition(button.release == .click)
+
+        // The pill's end without the buttons: 3 % of its length, at least 8 pt, moves the pill even over an
+        // icon's cell. Past it the cell lifts; padding and buttons are the grip anyway.
+        precondition(TabLiftGesture.endGrip(length: 128) == 8)              // a short, collapsed pill
+        precondition(TabLiftGesture.endGrip(length: 600) == 18)
+        precondition(TabLiftGesture.pillSource(along: 7.9, length: 128, onEntry: true) == .grip)
+        precondition(TabLiftGesture.pillSource(along: 8, length: 128, onEntry: true) == .entry)
+        precondition(TabLiftGesture.pillSource(along: 17.9, length: 600, onEntry: true) == .grip)
+        precondition(TabLiftGesture.pillSource(along: 18, length: 600, onEntry: true) == .entry)
+        precondition(TabLiftGesture.pillSource(along: 300, length: 600, onEntry: true) == .entry)
+        precondition(TabLiftGesture.pillSource(along: 300, length: 600, onEntry: false) == .grip)
+        precondition(TabLiftGesture.pillSource(along: 0, length: 600, onEntry: false) == .grip)
+        var endGrip = TabLiftGesture(source: TabLiftGesture.pillSource(along: 3, length: 400, onEntry: true), press: press)
+        precondition(endGrip.update(pointer: CGPoint(x: 1100, y: 100)) == .movingPill)
+
+        // Escape cancels a lift, a pending press and a pill move; nothing happens on release and later
+        // movement doesn't start anything.
+        for source in [TabLiftGesture.Source.entry, .grip] {
+            for travel: CGFloat in [0, 10, 40] {
+                var cancelled = TabLiftGesture(source: source, press: press)
+                cancelled.update(pointer: CGPoint(x: press.x + travel, y: press.y))
+                cancelled.cancel()
+                precondition(cancelled.update(pointer: CGPoint(x: 2000, y: 2000)) == .cancelled)
+                precondition(cancelled.release == .nothing)
+            }
+        }
+
+        // Where the drop goes: another zone (or a span) yes; no zone, or the window's own zone, cancels.
+        let source = ZoneID(display: "a", key: "left")
+        let other = ZoneID(display: "a", key: "right")
+        let span = ZoneID(display: "a", keys: ["left", "right"])
+        precondition(TabLiftGesture.destination(other, source: source) == other)
+        precondition(TabLiftGesture.destination(span, source: source) == span)
+        precondition(TabLiftGesture.destination(source, source: source) == nil)
+        precondition(TabLiftGesture.destination(nil, source: source) == nil)
+        precondition(TabLiftGesture.destination(ZoneID(display: "b", key: "left"), source: source)
+                     == ZoneID(display: "b", key: "left"))
+    }
+
+    static func checkStackParking() {
+        // The user's two displays: a wide main display, a laptop display below it, offset to the right.
+        let main = CGRect(x: 0, y: 0, width: 3008, height: 1692)
+        let laptop = CGRect(x: 602, y: 1692, width: 1800, height: 1169)
+        let size = CGSize(width: 1504, height: 1632)
+        // Bottom right of the main display reaches past the laptop's right edge: nothing shows there.
+        let mainSpots = StackParking.spots(size: size, display: main, others: [laptop])
+        precondition(mainSpots[0] == CGRect(x: 3007, y: 1691, width: 1504, height: 1632))
+        precondition(laptop.intersection(mainSpots[0]).isNull)
+        // A taller display to its right: the right-hand corners would show there, so a left one wins.
+        let right = CGRect(x: 3008, y: 0, width: 1920, height: 2400)
+        // A shorter one only reaches the top corner's height: the bottom right is still free.
+        precondition(StackParking.spots(size: size, display: main, others: [CGRect(x: 3008, y: 0, width: 1920, height: 1080)])[0]
+                        == StackParking.frame(at: .bottomRight, size: size, display: main))
+        let spots = StackParking.spots(size: size, display: main, others: [right])
+        precondition(spots[0] == StackParking.frame(at: .bottomLeft, size: size, display: main))
+        precondition(right.intersection(spots[0]).isNull && main.intersection(spots[0]).width == 1)
+        // The laptop below: its bottom right is free.
+        precondition(StackParking.spots(size: CGSize(width: 624, height: 1073), display: laptop, others: [main])[0]
+                        == CGRect(x: 2401, y: 2860, width: 624, height: 1073))
+        // Parked: no more than a thin strip on any display; macOS nudging it a little still counts.
+        precondition(StackParking.isParked(CGRect(x: 3007, y: 1660, width: 1504, height: 1632), displays: [main, laptop]))
+        precondition(StackParking.isParked(CGRect(x: 2401, y: 2772, width: 624, height: 1073), displays: [main, laptop]))
+        precondition(!StackParking.isParked(CGRect(x: 0, y: 30, width: 1504, height: 1662), displays: [main, laptop]))
+        precondition(!StackParking.isParked(CGRect(x: 2900, y: 1600, width: 800, height: 600), displays: [main]))
+        precondition(!StackParking.isParked(CGRect(x: 3007, y: 1660, width: 1504, height: 1632), displays: []))
+
+        // Plans: the selected window stays (or comes in), the others go out; ineligible ones come back.
+        let a = WindowID(), b = WindowID(), c = WindowID()
+        let all: Set<WindowID> = [a, b, c]
+        var plan = StackParking.plan(members: [a, b, c], selected: b, fallback: nil, eligible: all, parked: [])
+        precondition(plan == StackParking.Plan(select: nil, bringIn: nil, park: [a, c], release: []))
+        // Switching to a parked window: it comes in, the one shown before goes out.
+        plan = StackParking.plan(members: [a, b, c], selected: a, fallback: nil, eligible: all, parked: [a, c])
+        precondition(plan == StackParking.Plan(select: nil, bringIn: a, park: [b], release: []))
+        // The selected window left (a gap): the next in line is selected and comes in.
+        plan = StackParking.plan(members: [a, c], selected: nil, fallback: c, eligible: [a, c], parked: [a, c])
+        precondition(plan == StackParking.Plan(select: c, bringIn: c, park: [], release: []))
+        // A window that may no longer be parked (its app is left alone, or it was resized) comes back.
+        plan = StackParking.plan(members: [a, b, c], selected: b, fallback: nil, eligible: [a, b], parked: [a, c])
+        precondition(plan == StackParking.Plan(select: nil, bringIn: nil, park: [], release: [c]))
+        // Nothing can be shown (the selected window is out of rotation, no gap): everything comes back.
+        plan = StackParking.plan(members: [a, b], selected: a, fallback: nil, eligible: [b], parked: [b])
+        precondition(plan == StackParking.Plan(select: nil, bringIn: nil, park: [], release: [b]))
+        // A single window is never parked.
+        plan = StackParking.plan(members: [a], selected: a, fallback: nil, eligible: [a], parked: [])
+        precondition(plan == StackParking.Plan())
+
+        // A parked window moved by its app stays in its stack: a nudge or another off-screen place keeps it
+        // parked; moved on screen it is parked again once; moved again, or when it is the app's focused
+        // window in front, it comes in as the selection. Never dropped from the stack.
+        let spot = CGRect(x: 3007, y: 1640, width: 999, height: 861)
+        let shows = [main, laptop]
+        precondition(StackParking.externalMove(observed: spot.offsetBy(dx: 0, dy: -2), parkedAt: spot, displays: shows,
+                                               focusedInFront: false, recentMoves: 0) == .stillParked)
+        precondition(StackParking.externalMove(observed: spot.offsetBy(dx: 0, dy: -50), parkedAt: spot, displays: shows,
+                                               focusedInFront: false, recentMoves: 0) == .stillParked)
+        let onScreen = CGRect(x: 2101, y: 987, width: 900, height: 700)
+        precondition(StackParking.externalMove(observed: onScreen, parkedAt: spot, displays: shows,
+                                               focusedInFront: false, recentMoves: 0) == .repark)
+        precondition(StackParking.externalMove(observed: onScreen, parkedAt: spot, displays: shows,
+                                               focusedInFront: false, recentMoves: 1) == .bringIn)
+        precondition(StackParking.externalMove(observed: onScreen, parkedAt: spot, displays: shows,
+                                               focusedInFront: true, recentMoves: 0) == .bringIn)
+        // Stranded: at a parking place but not held as parked (the window the user lost after a crash).
+        precondition(StackParking.isStranded(spot, displays: shows, tracked: false))
+        precondition(!StackParking.isStranded(spot, displays: shows, tracked: true))
+        precondition(!StackParking.isStranded(onScreen, displays: shows, tracked: false))
+        // An app's tiny helper window far off-screen is left alone.
+        precondition(!StackParking.isStranded(CGRect(x: -10000, y: 11691, width: 1, height: 1), displays: shows, tracked: false))
+        precondition(!StackParking.isStranded(CGRect(x: -10000, y: 11691, width: 500, height: 400), displays: shows, tracked: false))
+        // It comes back centred on its display, no larger than the display.
+        precondition(StackParking.rescueFrame(size: CGSize(width: 999, height: 861), display: main)
+                        == CGRect(x: 1005, y: 416, width: 999, height: 861))
+        precondition(StackParking.rescueFrame(size: CGSize(width: 4000, height: 3000), display: laptop) == laptop)
+    }
+
+    static func checkAudioOwners() {
+        // Edge (pid 10) plays from its audio helper (pid 13), a child of a child; Claude (20) plays from a
+        // helper whose parent is launchd but whose bundle identifier starts with Claude's; Music (30)
+        // plays itself; a stray process (40) of an app without tabs plays too.
+        let apps: [Int32: String?] = [10: "com.microsoft.edgemac", 20: "com.anthropic.claudefordesktop",
+                                      30: "com.apple.Music", 50: "com.microsoft.edgemac.beta"]
+        let parents: [Int32: Int32] = [13: 12, 12: 10, 10: 1, 21: 1, 30: 1, 40: 1]
+        func parent(_ pid: Int32) -> Int32? { parents[pid] }
+        let processes = [
+            AudioOwners.Process(pid: 13, bundleID: "com.microsoft.edgemac.helper", isPlaying: true),
+            AudioOwners.Process(pid: 21, bundleID: "com.anthropic.claudefordesktop.helper", isPlaying: true),
+            AudioOwners.Process(pid: 30, bundleID: "com.apple.Music", isPlaying: true),
+            AudioOwners.Process(pid: 40, bundleID: "com.example.other", isPlaying: true),
+            AudioOwners.Process(pid: 50, bundleID: "com.microsoft.edgemac.beta", isPlaying: false),
+        ]
+        precondition(AudioOwners.playingApps(processes, apps: apps, parent: parent) == [10, 20, 30])
+        // Not playing: nothing.
+        precondition(AudioOwners.playingApps(processes.map { .init(pid: $0.pid, bundleID: $0.bundleID, isPlaying: false) },
+                                             apps: apps, parent: parent).isEmpty)
+        // The longest matching identifier wins: a helper of the beta goes to the beta, not to Edge.
+        precondition(AudioOwners.owner(of: .init(pid: 60, bundleID: "com.microsoft.edgemac.beta.helper", isPlaying: true),
+                                       apps: apps, parent: parent) == 50)
+        // A prefix must end at a dot: "com.apple.Musical" isn't Music's.
+        precondition(AudioOwners.owner(of: .init(pid: 61, bundleID: "com.apple.Musical", isPlaying: true),
+                                       apps: apps, parent: parent) == nil)
+        // A parent loop or launchd stops the walk.
+        precondition(AudioOwners.owner(of: .init(pid: 70, bundleID: nil, isPlaying: true), apps: apps,
+                                       parent: { $0 == 70 ? 71 : 70 }) == nil)
+    }
+
+    static func checkStackCover() {
+        // Zone A: Notes (selected, pid 1) in front of a hidden Finder window (pid 2). Zone B: another Finder.
+        let zoneA = CGRect(x: 0, y: 30, width: 1504, height: 1604), zoneB = CGRect(x: 1504, y: 30, width: 1504, height: 1604)
+        let notes = WindowID(), hiddenFinder = WindowID(), finderB = WindowID()
+        let a = StackCover.Stack(selected: notes, members: [.init(id: notes, pid: 1, frame: zoneA),
+                                                             .init(id: hiddenFinder, pid: 2, frame: zoneA)])
+        let b = StackCover.Stack(selected: finderB, members: [.init(id: finderB, pid: 2, frame: zoneB)])
+        // Finder came forward with both its windows: the hidden one is now in front of Notes → raise Notes.
+        let finderFront: [(pid: Int32, frame: CGRect)] = [(2, zoneB), (2, zoneA), (1, zoneA)]
+        precondition(StackCover.selectionsToRaise([a, b], onScreen: finderFront, activated: 2, focused: finderB) == [notes])
+        // Already right: Notes in front of the hidden window.
+        let fine: [(pid: Int32, frame: CGRect)] = [(2, zoneB), (1, zoneA), (2, zoneA)]
+        precondition(StackCover.selectionsToRaise([a, b], onScreen: fine, activated: 2, focused: finderB).isEmpty)
+        // A real switch to the hidden Finder's tab: its window is the focused one, so the stack is left alone.
+        precondition(StackCover.selectionsToRaise([a, b], onScreen: finderFront, activated: 2, focused: hiddenFinder).isEmpty)
+        // Another app came forward: nothing of Finder's moved.
+        precondition(StackCover.selectionsToRaise([a, b], onScreen: finderFront, activated: 3, focused: nil).isEmpty)
+        // The selected window is of the activated app itself: nothing to do.
+        precondition(StackCover.selectionsToRaise([b], onScreen: finderFront, activated: 2, focused: nil).isEmpty)
+        // Out of rotation (resized) windows are ignored, and a selected window that isn't on screen.
+        let resized = StackCover.Stack(selected: notes, members: [.init(id: notes, pid: 1, frame: zoneA),
+                                                                   .init(id: hiddenFinder, pid: 2, frame: zoneA, isResized: true)])
+        precondition(StackCover.selectionsToRaise([resized], onScreen: finderFront, activated: 2, focused: finderB).isEmpty)
+        precondition(StackCover.selectionsToRaise([a], onScreen: [(2, zoneA)], activated: 2, focused: finderB).isEmpty)
+        // Each decision has its reason (for the log).
+        precondition(StackCover.decide(a, onScreen: finderFront, activated: 2, focused: finderB) == .raise(notes))
+        precondition(StackCover.decide(a, onScreen: fine, activated: 2, focused: finderB) == .alreadyCovered)
+        precondition(StackCover.decide(a, onScreen: finderFront, activated: 2, focused: hiddenFinder) == .holdsFocused)
+        precondition(StackCover.decide(a, onScreen: finderFront, activated: 3, focused: nil) == .noHiddenWindowOfApp)
+        precondition(StackCover.decide(b, onScreen: finderFront, activated: 2, focused: nil) == .selectedIsActivatedApp)
+        precondition(StackCover.decide(a, onScreen: [(2, zoneA)], activated: 2, focused: finderB) == .selectedNotOnScreen)
+        precondition(StackCover.decide(a, onScreen: [(1, zoneA)], activated: 2, focused: finderB) == .hiddenNotOnScreen)
+        precondition(StackCover.reason(a, onScreen: finderFront, activated: 2, focused: finderB).hasSuffix(": raise]"))
+
+        // The visibility check marked the hidden Finder as selected just before Finder's activation was
+        // handled: put Notes back, so the pass raises it.
+        let adoption = StackCover.Adoption(previous: notes, adopted: hiddenFinder, pid: 2, at: 100)
+        precondition(StackCover.selectionToRestore(adoption, current: hiddenFinder, activated: 2, focused: finderB, now: 100.2) == notes)
+        // Not when the adopted window is the one the app focused (a real switch), when another app was
+        // activated, when the selection has moved on since, or when it is too old.
+        precondition(StackCover.selectionToRestore(adoption, current: hiddenFinder, activated: 2, focused: hiddenFinder, now: 100.2) == nil)
+        precondition(StackCover.selectionToRestore(adoption, current: hiddenFinder, activated: 1, focused: nil, now: 100.2) == nil)
+        precondition(StackCover.selectionToRestore(adoption, current: notes, activated: 2, focused: finderB, now: 100.2) == nil)
+        precondition(StackCover.selectionToRestore(adoption, current: hiddenFinder, activated: 2, focused: finderB, now: 101.5) == nil)
+        precondition(StackCover.selectionToRestore(nil, current: hiddenFinder, activated: 2, focused: finderB, now: 100.2) == nil)
+    }
+
     static func checkCombineZones() {
         let bounds = CGRect(x: 0, y: 30, width: 3008, height: 1604)
         // Two single zones: the left one keeps its key and fills the screen.
@@ -627,25 +875,6 @@ struct CoreChecks {
         precondition(!StackFrames.fills(CGRect(x: 0, y: 30, width: 1504, height: 1700), zone: zone))
     }
 
-    static func checkTabsCovered() {
-        let zone = CGRect(x: 0, y: 30, width: 1368, height: 1604)
-        let strip = StackFrames.tabBarFrame(zone: zone)
-        let front = (pid: Int32(1), frame: StackFrames.windowFrame(zone: zone, style: .tabBar, members: 2))
-        // Nothing in front, or a window over the middle of the zone only: the tabs stay.
-        precondition(!StackFrames.tabsCovered(strip, front: front, inFront: []))
-        precondition(!StackFrames.tabsCovered(strip, front: front, inFront: [(2, CGRect(x: 600, y: 300, width: 640, height: 452))]))
-        // A window lying on the strip hides them.
-        precondition(StackFrames.tabsCovered(strip, front: front, inFront: [(2, CGRect(x: 200, y: 35, width: 640, height: 452))]))
-        // A window that only grazes the strip (under 6 pt) doesn't.
-        precondition(!StackFrames.tabsCovered(strip, front: front, inFront: [(2, CGRect(x: 200, y: 56, width: 640, height: 452))]))
-        // The front app's own popup inside its window doesn't, even near the top; another app's does.
-        let popup = CGRect(x: 300, y: 62, width: 600, height: 400)
-        precondition(!StackFrames.tabsCovered(strip, front: front, inFront: [(1, popup)]))
-        precondition(!StackFrames.tabsCovered(CGRect(x: 600, y: 70, width: 120, height: 30), front: front, inFront: [(1, popup)]))
-        precondition(StackFrames.tabsCovered(CGRect(x: 600, y: 70, width: 120, height: 30), front: front, inFront: [(3, popup)]))
-        // A window of the same app that reaches outside the front window (another browser window) does.
-        precondition(StackFrames.tabsCovered(strip, front: front, inFront: [(1, CGRect(x: 100, y: 20, width: 500, height: 400))]))
-    }
 
     static func checkKeptSizeFrames() {
         // Right half of a 3008 × 1634 display below a 30 pt menu bar, holding two windows in Tab bar style.

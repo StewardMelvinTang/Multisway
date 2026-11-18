@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 extension DebugSnapshots {
     /// Debug builds print session events for the scripted lock and screen saver tests; Release does nothing.
@@ -32,7 +33,10 @@ enum DebugSnapshots {
     ///     Multisway -MultiswayDebugSnapZone 1 -MultiswayDebugPID 1234 [-MultiswayDebugDelay 3]
     static func scheduleCommands(app: MultiswayApp) {
         let defaults = UserDefaults.standard
+        // A scripted run never saves layouts or display assignments: with its own stack key (relaunch tests)
+        // either, so `-MultiswayDebugLayout` can't change the layout the user's display uses.
         persistenceDisabled = defaults.bool(forKey: "MultiswayDebugNoPersist")
+            || defaults.string(forKey: "MultiswayDebugStackKey") != nil
         // Apply the test layout before the launch's display recovery (and stack restore) runs.
         if let layout = defaults.string(forKey: "MultiswayDebugLayout") { app.chooseLayout(layout) }
         scheduleSweep(app: app)
@@ -42,6 +46,27 @@ enum DebugSnapshots {
                 try? await Task.sleep(for: .seconds(1.5))
                 if let layout = defaults.string(forKey: "MultiswayDebugLayout") { app.chooseLayout(layout) }
                 let second = defaults.integer(forKey: "MultiswayDebugPID2")
+                // Real presses only land on Multisway's own panels or the test apps' windows. The user may
+                // bring their own window over a test zone at any time; then the press is skipped.
+                let testPIDs = Set([target] + (2...4).map { defaults.integer(forKey: "MultiswayDebugPID\($0)") }.filter { $0 > 0 })
+                    .map { pid_t($0) }
+                @MainActor func refusesPress(at point: CGPoint) -> Bool {
+                    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                        as? [[String: Any]] ?? []
+                    let hit = list.first { info in
+                        let layer = info[kCGWindowLayer as String] as? Int ?? 0
+                        return (0...8).contains(layer) && (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.01
+                            && (info[kCGWindowBounds as String] as? NSDictionary)
+                                .flatMap { CGRect(dictionaryRepresentation: $0) }?.contains(point) == true
+                    }
+                    let owner = hit?[kCGWindowOwnerPID as String] as? pid_t
+                    guard let owner, owner == getpid() || testPIDs.contains(owner) else {
+                        print("PRESS REFUSED at (\(Int(point.x)),\(Int(point.y))): the window there belongs to \(hit?[kCGWindowOwnerName as String] ?? "nothing")")
+                        fflush(stdout)
+                        return true
+                    }
+                    return false
+                }
                 for raw in script.split(separator: ",").map(String.init) {
                     try? await Task.sleep(for: .seconds(0.9))
                     // "step@2", "step@3", "step@4" send the step to the second, third or fourth app.
@@ -282,6 +307,7 @@ enum DebugSnapshots {
                         }
                         try? await Task.sleep(for: .milliseconds(900))
                         print("GRIP panels after hover: \(gripPanels())"); fflush(stdout)
+                        if refusesPress(at: point) { continue }
                         mouse(.leftMouseDown, point)
                         var at = point
                         for _ in 0..<12 {
@@ -299,12 +325,30 @@ enum DebugSnapshots {
                         // 60 pt right and 40 down (towards the menu), report whether Multisway's menu is still on
                         // screen, then close it: Escape, a click outside, or Return on its first item. Runs off the
                         // main thread, which the open menu holds.
-                        let fields = step.dropFirst(11).split(separator: ";").map(String.init)
-                        let n = fields.prefix(2).compactMap { Double($0) }
-                        let closing = fields.count > 2 ? fields[2] : "esc"
+                        // "rightclick:tab;right;0;wiggle": on tab 0 of the stack in zone "right" instead of a point;
+                        // "wiggle" sweeps the pointer over the menu's items for 4 s (every 8 ms), then Escape.
+                        var fields = step.dropFirst(11).split(separator: ";").map(String.init)
+                        var aimed: CGPoint?
+                        if fields.first == "tab", fields.count >= 3, let display = app.layoutDisplay, let index = Int(fields[2]) {
+                            let zone = ZoneID(display: display, key: fields[1])
+                            let top = NSScreen.screens.first?.frame.maxY ?? 0
+                            if let first = app.stackBar.debugTabCenter(zone, index: index) {
+                                CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: first.x, y: top - first.y),
+                                        mouseButton: .left)?.post(tap: .cghidEventTap)
+                                try? await Task.sleep(for: .milliseconds(600))
+                            }
+                            aimed = app.stackBar.debugTabCenter(zone, index: index).map { CGPoint(x: $0.x, y: top - $0.y) }
+                            fields = Array(fields.dropFirst(3))
+                            if aimed == nil { print("RIGHTCLICK no tab"); fflush(stdout); continue }
+                        }
+                        let n = aimed.map { [Double($0.x), Double($0.y)] } ?? fields.prefix(2).compactMap { Double($0) }
+                        let closing = aimed != nil ? (fields.first ?? "esc") : fields.count > 2 ? fields[2] : "esc"
                         guard n.count == 2 else { continue }
                         let point = CGPoint(x: n[0], y: n[1])
+                        let onTab = aimed != nil
+                        MenuProbe.enabled = true
                         print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        if refusesPress(at: point) { continue }
                         let own = ProcessInfo.processInfo.processIdentifier
                         DispatchQueue.global().async {
                             let source = CGEventSource(stateID: .hidSystemState)
@@ -317,7 +361,7 @@ enum DebugSnapshots {
                                     ($0[kCGWindowOwnerPID as String] as? pid_t) == own && (($0[kCGWindowLayer as String] as? Int) ?? 0) >= 100
                                 }
                             }
-                            for dx in stride(from: -20.0, through: 0, by: 4) {
+                            for dx in stride(from: onTab ? 0 : -20.0, through: 0, by: 4) {
                                 mouse(.mouseMoved, CGPoint(x: point.x + dx, y: point.y)); usleep(40_000)
                             }
                             usleep(700_000)
@@ -333,6 +377,44 @@ enum DebugSnapshots {
                                 CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)?.post(tap: .cghidEventTap)
                                 CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)?.post(tap: .cghidEventTap)
                                 usleep(80_000)
+                            }
+                            if closing == "wiggle" {
+                                // Back and forth between the first two items every 150 ms (a few small moves each
+                                // time, as a hand makes); each arrival is printed, and the menu's highlight callback
+                                // (`MenuProbe`) prints when the item lights up.
+                                let menuFrame = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
+                                    .first { ($0[kCGWindowOwnerPID as String] as? pid_t) == own && (($0[kCGWindowLayer as String] as? Int) ?? 0) >= 100 }
+                                    .flatMap { ($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } }
+                                    ?? CGRect(x: point.x, y: point.y, width: 160, height: 120)
+                                print("WIGGLE menu frame \(menuFrame)"); fflush(stdout)
+                                print(String(format: "WIGGLE start %.3f", ProcessInfo.processInfo.systemUptime)); fflush(stdout)
+                                // Main-queue probes every 50 ms while the menu is open: how late each one runs.
+                                let probes = DispatchQueue(label: "menu-probe")
+                                let lateness = OSAllocatedUnfairLock(initialState: [Double]())
+                                let probing = OSAllocatedUnfairLock(initialState: true)
+                                probes.async {
+                                    while probing.withLock({ $0 }) {
+                                        let posted = ProcessInfo.processInfo.systemUptime
+                                        DispatchQueue.main.async {
+                                            let late = (ProcessInfo.processInfo.systemUptime - posted) * 1000
+                                            lateness.withLock { $0.append(late) }
+                                        }
+                                        usleep(50_000)
+                                    }
+                                }
+                                // A hand's glide: 2 pt every 16 ms from 30 to 130 pt below the click and back, three times.
+                                for _ in 0..<3 {
+                                    for dy in Array(stride(from: 30.0, through: 130, by: 2)) + Array(stride(from: 130.0, through: 30, by: -2)) {
+                                        mouse(.mouseMoved, CGPoint(x: point.x + 60, y: point.y + dy))
+                                        print(String(format: "GLIDE %.4f %.0f", ProcessInfo.processInfo.systemUptime, dy)); fflush(stdout)
+                                        usleep(16_000)
+                                    }
+                                }
+                                print(String(format: "WIGGLE end %.3f", ProcessInfo.processInfo.systemUptime)); fflush(stdout)
+                                probing.withLock { $0 = false }
+                                let ran = lateness.withLock { $0 }
+                                print(String(format: "MAINQUEUE while the menu was open: %d probes ran, max %.0f ms late",
+                                             ran.count, ran.max() ?? -1)); fflush(stdout)
                             }
                             switch closing {
                             case "outside":
@@ -350,7 +432,7 @@ enum DebugSnapshots {
                             usleep(500_000)
                             print("RIGHTCLICK closed by \(closing): menu open \(menuOnScreen())"); fflush(stdout)
                         }
-                        try? await Task.sleep(for: .seconds(4))
+                        try? await Task.sleep(for: .seconds(closing == "wiggle" ? 9 : 4))
                         continue
                     }
                     if step == "fakesaver" {
@@ -367,8 +449,390 @@ enum DebugSnapshots {
                         try? await Task.sleep(for: .milliseconds(500))
                         continue
                     }
+                    if step.hasPrefix("click:") {
+                        // "click:x;y": a real left click at that point (global, top-left origin); the pointer goes back.
+                        let parts = step.dropFirst(6).split(separator: ";").compactMap { Double($0) }
+                        guard parts.count == 2 else { continue }
+                        let point = CGPoint(x: parts[0], y: parts[1])
+                        let back = CGEvent(source: nil)?.location
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        if refusesPress(at: point) { continue }
+                        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+                            try? await Task.sleep(for: .milliseconds(60))
+                        }
+                        if let back { CGWarpMouseCursorPosition(back) }
+                        try? await Task.sleep(for: .milliseconds(300))
+                        continue
+                    }
+                    if step.hasPrefix("pressactivate:") {
+                        // "pressactivate:x;y": holds the mouse down at that point (a title bar), activates the app
+                        // with all its windows meanwhile, and lets go 300 ms later.
+                        let parts = step.dropFirst(14).split(separator: ";").compactMap { Double($0) }
+                        guard parts.count == 2 else { continue }
+                        let point = CGPoint(x: parts[0], y: parts[1])
+                        let back = CGEvent(source: nil)?.location
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        if refusesPress(at: point) { continue }
+                        CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+                        try? await Task.sleep(for: .milliseconds(40))
+                        NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateAllWindows])
+                        try? await Task.sleep(for: .milliseconds(300))
+                        CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+                        if let back { CGWarpMouseCursorPosition(back) }
+                        try? await Task.sleep(for: .milliseconds(300))
+                        continue
+                    }
+                    if step == "activateall" {
+                        // Brings the app forward with all its windows, as the Dock and ⌘-Tab do.
+                        print(String(format: "CMD %.4f activateall %d", ProcessInfo.processInfo.systemUptime, pid)); fflush(stdout)
+                        NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateAllWindows])
+                        try? await Task.sleep(for: .milliseconds(500))
+                        continue
+                    }
                     if step == "lockstate" {
                         print("LOCKSTATE believed locked: \(app.screenLock.isLocked)"); fflush(stdout)
+                        continue
+                    }
+                    if step.hasPrefix("snaptitle:"), var display = app.layoutDisplay {
+                        // "snaptitle:2:X-2": snaps the app's window with that title into zone 2.
+                        // "snaptitle:1:X-2:1": into zone 1 of the second connected display (its own layout).
+                        let parts = step.split(separator: ":").map(String.init)
+                        guard parts.count >= 3, let slot = Int(parts[1]) else { continue }
+                        if parts.count == 4, let index = Int(parts[3]), WindowDisplay.connected.indices.contains(index) {
+                            display = WindowDisplay.connected[index].id
+                        }
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        app.windows.debugSnap(pid: pid, title: parts[2], slot: slot - 1, layout: app.displayLayouts,
+                                              display: display)
+                        try? await Task.sleep(for: .milliseconds(600))
+                        continue
+                    }
+                    if step == "zones" {
+                        // Every connected display's layout and zone frames, from the same per-display source the
+                        // previews, grips and drags use.
+                        for display in WindowDisplay.connected {
+                            let layout = app.displayLayouts.layout(for: display.id)
+                            let zones = layout.zones.compactMap { zone in
+                                layout.region(ZoneID(display: display.id, key: zone.id), in: display.usableBounds)
+                            }.map { String(format: "%@=(%.0f,%.0f,%.0f,%.0f)", $0.title, $0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height) }
+                            print("ZONES \(display.id.prefix(4)) \(layout.id) \(zones.joined(separator: " "))"); fflush(stdout)
+                        }
+                        continue
+                    }
+                    if step.hasPrefix("pwatch:") {
+                        // "pwatch:4": for that long, in the background, prints each stack panel's drawn frame
+                        // whenever it changes, next to the frame of the window it sits above (Accessibility
+                        // coordinates), sampled every 4 ms. Later steps run alongside.
+                        let seconds = Double(step.dropFirst(7)) ?? 4
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        Task { @MainActor in
+                            let end = ProcessInfo.processInfo.systemUptime + seconds
+                            let top = NSScreen.screens.first?.frame.maxY ?? 0
+                            var last: [String: String] = [:]
+                            func text(_ r: CGRect?) -> String {
+                                r.map { String(format: "(%.0f,%.0f,%.0f,%.0f)", $0.minX, $0.minY, $0.width, $0.height) } ?? "nil"
+                            }
+                            while ProcessInfo.processInfo.systemUptime < end {
+                                let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+                                for (zone, panel) in app.stackBar.debugWindows {
+                                    let key = zone.keys.joined(separator: "+")
+                                    let drawn = CGRect(x: panel.frame.minX, y: top - panel.frame.maxY, width: panel.frame.width, height: panel.frame.height)
+                                    let window = panel.above.flatMap { number in
+                                        list.first { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == number }
+                                    }.flatMap { ($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } }
+                                    let line = "panel=\(text(drawn)) window=\(text(window))"
+                                    if last[key] != line {
+                                        print(String(format: "PWATCH %.3f %@ %@", ProcessInfo.processInfo.systemUptime, key, line)); fflush(stdout)
+                                        last[key] = line
+                                    }
+                                }
+                                try? await Task.sleep(for: .milliseconds(4))
+                            }
+                            print("PWATCH end"); fflush(stdout)
+                        }
+                        continue
+                    }
+                    if step.hasPrefix("zwatch:") {
+                        // "zwatch:6": for that long, in the background, samples the window list every 4 ms and
+                        // prints each change in whether every stack panel is on screen and uncovered (any
+                        // other window in front of it that overlaps where it draws), with each panel order,
+                        // hide and fade made meanwhile (PANELTRACE). Later steps run alongside.
+                        let seconds = Double(step.dropFirst(7)) ?? 5
+                        StackPanelTrace.enabled = true
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        Task { @MainActor in
+                            let end = ProcessInfo.processInfo.systemUptime + seconds
+                            let top = NSScreen.screens.first?.frame.maxY ?? 0
+                            var last: [String: String] = [:]
+                            var samples = 0
+                            while ProcessInfo.processInfo.systemUptime < end {
+                                samples += 1
+                                let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+                                for (zone, panel) in app.stackBar.debugWindows {
+                                    let key = zone.keys.joined(separator: "+")
+                                    let drawn = CGRect(x: panel.frame.minX, y: top - panel.frame.maxY,
+                                                       width: panel.frame.width, height: panel.frame.height)
+                                    let state: String
+                                    if let index = list.firstIndex(where: { ($0[kCGWindowNumber as String] as? Int) == panel.number }) {
+                                        let cover = list[..<index].first { info in
+                                            (info[kCGWindowLayer as String] as? Int ?? 0) <= 0
+                                                && (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.05
+                                                && (info[kCGWindowBounds as String] as? NSDictionary)
+                                                    .flatMap { CGRect(dictionaryRepresentation: $0) }
+                                                    .map { $0.intersection(drawn).width * $0.intersection(drawn).height
+                                                           > drawn.width * drawn.height * 0.2 } == true
+                                        }
+                                        state = cover.map { "COVERED by \($0[kCGWindowOwnerName as String] ?? "?") #\($0[kCGWindowNumber as String] ?? "?")" } ?? "visible"
+                                    } else {
+                                        state = "MISSING from the window list"
+                                    }
+                                    if last[key] != state {
+                                        print(String(format: "ZWATCH %.3f %@ %@", ProcessInfo.processInfo.systemUptime, key, state)); fflush(stdout)
+                                        last[key] = state
+                                    }
+                                }
+                                try? await Task.sleep(for: .milliseconds(4))
+                            }
+                            StackPanelTrace.enabled = false
+                            print("ZWATCH end samples=\(samples)"); fflush(stdout)
+                        }
+                        continue
+                    }
+                    if step.hasPrefix("tabdrag:"), let display = app.layoutDisplay,
+                       let screen = WindowDisplay.connected.first(where: { $0.id == display }) {
+                        // "tabdrag:right:1:left": presses tab 1 of the stack in zone "right" ("u" is the first
+                        // unselected tab) and drags it with real mouse events to the middle of zone "left",
+                        // then lets go. Instead of a zone: "same" (the middle of its own zone), "nowhere"
+                        // (the menu bar), "esc" (to the middle of the display's other half, Escape, then let go),
+                        // "twitch" (10 pt, a click) and "inside" (200 pt down within the zone: a pill move). Tab
+                        // "bg" presses the pill's leading padding, "edge" 6 pt in from its end without buttons (the
+                        // end grip, over the first cell), "close" and "style" its buttons, instead of a
+                        // tab. Target "click" lets go where it pressed.
+                        let parts = step.split(separator: ":").map(String.init)
+                        guard parts.count == 4 else { continue }
+                        let zone = ZoneID(display: display, key: parts[1])
+                        let top = NSScreen.screens.first?.frame.maxY ?? 0
+                        let layout = app.displayLayouts.layout(for: display)
+                        func middle(_ key: String) -> CGPoint? {
+                            layout.region(ZoneID(display: display, key: key), in: screen.usableBounds)
+                                .map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
+                        }
+                        let index = parts[2] == "u" ? app.stackBar.debugUnselectedTab(zone)
+                            : ["bg": -1, "close": -2, "style": -3, "edge": -4][parts[2]] ?? Int(parts[2])
+                        @MainActor func aim(_ index: Int) -> CGPoint? {
+                            switch index {
+                            case -1: app.stackBar.debugPillBackground(zone)
+                            case -4: app.stackBar.debugPillEdge(zone)
+                            case -2, -3: app.stackBar.debugPillButton(zone, close: index == -2)
+                            default: app.stackBar.debugTabCenter(zone, index: index)
+                            }
+                        }
+                        if let index, index <= -2, let pill = app.stackBar.debugPillBackground(zone) {
+                            // The buttons show only on the expanded pill: hover it first.
+                            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: pill.x + 6, y: top - pill.y),
+                                    mouseButton: .left)?.post(tap: .cghidEventTap)
+                            try? await Task.sleep(for: .milliseconds(500))
+                        }
+                        guard let index, let tab = aim(index),
+                              let own = middle(parts[1]) else {
+                            print("TABDRAG no tab \(parts[2]) in \(parts[1])"); fflush(stdout); continue
+                        }
+                        let source = CGEventSource(stateID: .hidSystemState)
+                        func post(_ type: CGEventType, _ point: CGPoint) {
+                            CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?
+                                .post(tap: .cghidEventTap)
+                        }
+                        let back = CGEvent(source: nil)?.location
+                        // Hover first: a pill grows under the pointer, so aim again once it has.
+                        var start = CGPoint(x: tab.x, y: top - tab.y)
+                        post(.mouseMoved, start)
+                        try? await Task.sleep(for: .milliseconds(500))
+                        if let grown = aim(index) {
+                            start = CGPoint(x: grown.x, y: top - grown.y)
+                            post(.mouseMoved, start)
+                            try? await Task.sleep(for: .milliseconds(150))
+                        }
+                        let otherHalf = CGPoint(x: own.x < screen.usableBounds.midX ? screen.usableBounds.maxX - 200
+                                                    : screen.usableBounds.minX + 200, y: screen.usableBounds.midY)
+                        let end: CGPoint
+                        switch parts[3] {
+                        case "same": end = own
+                        case "nowhere": end = CGPoint(x: screen.bounds.midX, y: screen.bounds.minY + 4)
+                        case "esc": end = otherHalf
+                        case "twitch": end = CGPoint(x: start.x + 10, y: start.y)
+                        case "click": end = start
+                        case "inside": end = CGPoint(x: start.x - 80, y: start.y + 200)
+                        default:
+                            guard let target = middle(parts[3]) else { print("TABDRAG no zone \(parts[3])"); fflush(stdout); continue }
+                            end = target
+                        }
+                        print(String(format: "CMD %.4f %@ from (%.0f,%.0f) to (%.0f,%.0f)", ProcessInfo.processInfo.systemUptime,
+                                     step, start.x, start.y, end.x, end.y)); fflush(stdout)
+                        if refusesPress(at: start) { if let back { CGWarpMouseCursorPosition(back) }; continue }
+                        post(.leftMouseDown, start)
+                        try? await Task.sleep(for: .milliseconds(120))
+                        let steps = parts[3] == "twitch" ? 4 : parts[3] == "click" ? 0 : 40
+                        for i in stride(from: 1, through: steps, by: 1) {
+                            let t = CGFloat(i) / CGFloat(steps)
+                            post(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
+                            try? await Task.sleep(for: .milliseconds(16))
+                            if i == steps / 2 || i == steps {
+                                print("TABDRAG at \(i)/\(steps) ghost=\(app.stackBar.lift.isActive) preview=\(app.showingDragPreview)")
+                                fflush(stdout)
+                            }
+                        }
+                        try? await Task.sleep(for: .milliseconds(250))
+                        if parts[3] == "esc" {
+                            CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: true)?.post(tap: .cghidEventTap)
+                            CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: false)?.post(tap: .cghidEventTap)
+                            try? await Task.sleep(for: .milliseconds(150))
+                            print("TABDRAG after Escape ghost=\(app.stackBar.lift.isActive) preview=\(app.showingDragPreview)")
+                            fflush(stdout)
+                        }
+                        post(.leftMouseUp, end)
+                        try? await Task.sleep(for: .milliseconds(150))
+                        print("TABDRAG released ghost=\(app.stackBar.lift.isActive) preview=\(app.showingDragPreview)"); fflush(stdout)
+                        if let back { CGWarpMouseCursorPosition(back) }
+                        try? await Task.sleep(for: .milliseconds(900))
+                        // Which window has the focus now (the test app's), and whether its app is in front.
+                        var focused: AnyObject?
+                        AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute as CFString, &focused)
+                        var title: AnyObject?
+                        if let focused { AXUIElementCopyAttributeValue(focused as! AXUIElement, kAXTitleAttribute as CFString, &title) }
+                        print("TABDRAG focus front=\(NSWorkspace.shared.frontmostApplication?.processIdentifier == pid) window=\(title as? String ?? "none")")
+                        fflush(stdout)
+                        continue
+                    }
+                    if step.hasPrefix("drag:") {
+                        // "drag:x1;y1;x2;y2": a real mouse drag (files in Finder, say); the pointer goes back.
+                        let n = step.dropFirst(5).split(separator: ";").compactMap { Double($0) }
+                        guard n.count == 4 else { continue }
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        let from = CGPoint(x: n[0], y: n[1]), to = CGPoint(x: n[2], y: n[3])
+                        let back = CGEvent(source: nil)?.location
+                        let source = CGEventSource(stateID: .hidSystemState)
+                        func post(_ type: CGEventType, _ point: CGPoint) {
+                            CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+                        }
+                        if refusesPress(at: from) { continue }
+                        post(.mouseMoved, from)
+                        try? await Task.sleep(for: .milliseconds(100))
+                        post(.leftMouseDown, from)
+                        try? await Task.sleep(for: .milliseconds(200))
+                        for i in 1...30 {
+                            let t = CGFloat(i) / 30
+                            post(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t))
+                            try? await Task.sleep(for: .milliseconds(20))
+                        }
+                        try? await Task.sleep(for: .milliseconds(300))
+                        post(.leftMouseUp, to)
+                        try? await Task.sleep(for: .milliseconds(100))
+                        if let back { CGWarpMouseCursorPosition(back) }
+                        try? await Task.sleep(for: .milliseconds(400))
+                        continue
+                    }
+                    if step.hasPrefix("appmove:") {
+                        // "appmove:x;y": the app moves its own parked window there (as Finder or an Electron app
+                        // might), without Multisway.
+                        let n = step.dropFirst(8).split(separator: ";").compactMap { Double($0) }
+                        guard n.count == 2 else { continue }
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        let bounds = WindowDisplay.connected.map(\.bounds)
+                        var value: CFTypeRef?
+                        let element = AXUIElementCreateApplication(pid)
+                        if AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
+                           let list = value as? [AXUIElement] {
+                            for window in list {
+                                var position: CFTypeRef?, size: CFTypeRef?
+                                var point = CGPoint.zero, dimensions = CGSize.zero
+                                guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &position) == .success,
+                                      AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &size) == .success,
+                                      AXValueGetValue(position as! AXValue, .cgPoint, &point),
+                                      AXValueGetValue(size as! AXValue, .cgSize, &dimensions),
+                                      StackParking.isParked(CGRect(origin: point, size: dimensions), displays: bounds) else { continue }
+                                var target = CGPoint(x: n[0], y: n[1])
+                                if let moved = AXValueCreate(.cgPoint, &target) {
+                                    _ = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, moved)
+                                }
+                                break
+                            }
+                        }
+                        try? await Task.sleep(for: .milliseconds(500))
+                        continue
+                    }
+                    if step.hasPrefix("axfocus:") {
+                        // "axfocus:X-2": focuses that window from outside Multisway (as App Exposé or the app's
+                        // Window menu would): makes it main and focused, raises it and activates its app.
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        let title = String(step.dropFirst(8))
+                        let element = AXUIElementCreateApplication(pid)
+                        var value: CFTypeRef?
+                        if AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
+                           let list = value as? [AXUIElement],
+                           let window = list.first(where: { item in
+                               var name: CFTypeRef?
+                               return AXUIElementCopyAttributeValue(item, kAXTitleAttribute as CFString, &name) == .success
+                                   && (name as? String) == title
+                           }) {
+                            _ = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+                            _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                            NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+                            _ = AXUIElementSetAttributeValue(window, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                        }
+                        try? await Task.sleep(for: .milliseconds(400))
+                        continue
+                    }
+                    if step.hasPrefix("choosetab:") {
+                        // "choosetab:X-1": clicks the tab of the app's window with that title (the tab click path).
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        app.windows.debugChooseTab(pid: pid, title: String(step.dropFirst(10)), origin: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+                        try? await Task.sleep(for: .milliseconds(400))
+                        continue
+                    }
+                    if step.hasPrefix("playing:") {
+                        // "playing:6": for that long, every change in which apps' tabs show the sound badge.
+                        let end = ProcessInfo.processInfo.systemUptime + (Double(step.dropFirst(8)) ?? 1)
+                        var last: [pid_t]?
+                        while ProcessInfo.processInfo.systemUptime < end {
+                            let now = app.stackBar.debugPlaying
+                            if now != last {
+                                print(String(format: "PLAYING %.2f %@", ProcessInfo.processInfo.systemUptime,
+                                             now.map(String.init).joined(separator: ","))); fflush(stdout)
+                                last = now
+                            }
+                            try? await Task.sleep(for: .milliseconds(50))
+                        }
+                        continue
+                    }
+                    if step.hasPrefix("order:") {
+                        // "order:5": every half second for that long, the front-to-back order of the test apps' windows
+                        // (pid@x), the front app, and each stack's selection.
+                        let seconds = Double(step.dropFirst(6)) ?? 1
+                        let pids = Set([pid, ProcessInfo.processInfo.processIdentifier]
+                                       + ["MultiswayDebugPID2", "MultiswayDebugPID3"].map { pid_t(defaults.integer(forKey: $0)) })
+                        let end = ProcessInfo.processInfo.systemUptime + seconds
+                        var last = ""
+                        while ProcessInfo.processInfo.systemUptime < end {
+                            let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                                as? [[String: Any]] ?? []).compactMap { info -> String? in
+                                    guard (info[kCGWindowLayer as String] as? Int) == 0,
+                                          let owner = info[kCGWindowOwnerPID as String] as? pid_t, pids.contains(owner),
+                                          let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                                          let frame = CGRect(dictionaryRepresentation: bounds) else { return nil }
+                                    if owner == ProcessInfo.processInfo.processIdentifier { return "TABS@\(Int(frame.minX))" }
+                                    return "\(owner)@\(Int(frame.minX))w\(Int(frame.width))"
+                                }
+                            let selections: [String] = await withCheckedContinuation { done in
+                                app.windows.debugSelections { done.resume(returning: $0) }
+                            }
+                            let line = "front-to-back \(list.joined(separator: " ")) | active \(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0) | \(selections.joined(separator: " "))"
+                            if line != last {
+                                print(String(format: "ORDER %.2f %@", ProcessInfo.processInfo.systemUptime, line)); fflush(stdout)
+                                last = line
+                            }
+                            try? await Task.sleep(for: .milliseconds(100))
+                        }
                         continue
                     }
                     if step == "seams" {
@@ -614,7 +1078,7 @@ enum DebugSnapshots {
                 }
                 for _ in 0..<14 {
                     try? await Task.sleep(for: .seconds(0.5))
-                    app.windows.exposedStacks { zones in
+                    app.windows.stacksOnScreen { zones in
                         print(String(format: "EXPOSED %.2f %d", ProcessInfo.processInfo.systemUptime, zones.count))
                         fflush(stdout)
                     }
