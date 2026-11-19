@@ -83,7 +83,30 @@ Hold Command during a Shift drag to span zones on one display. The anchor and th
 
 Physical three-finger tests on the development Mac captured a 676–759 ms gap between the last drag event and mouse-up on slow drops. During Move from Anywhere, Return with Shift held confirms the highlighted region without waiting for mouse-up. The event filter keeps ownership of the mouse sequence through the eventual release.
 
-Full app and document restoration is separate from workspace profiles. Always-on-top and a global Alt-Tab replacement remain candidates.
+Full app and document restoration is separate from workspace profiles. A global Alt-Tab replacement remains a candidate.
+
+### M7 — Pin on Top and tab previews (deferred)
+
+Deferred on November 19, 2026. Both features need the Screen Recording permission, and the product owner must approve that permission before work starts. Offer it as an opt-in: Multisway works fully without it and asks only when the user turns one of these features on in Settings.
+
+- **Tab previews:** hovering a tab or pill entry for about 0.4 s shows a small snapshot of that window below it.
+  - Many apps stop drawing while their window is parked, so take one snapshot as a window is switched away from and show it on hover.
+  - Refresh live while the window is visible, using ScreenCaptureKit (`SCScreenshotManager`, macOS 14).
+  - No work at idle, and no preview while dragging.
+- **Pin on Top:** like PowerToys Always On Top, a hotkey keeps the focused window above everything and marks it with an accent-colored outline.
+  - **Ruled out:** macOS has no public way to change another app's window layer, and private window-server calls need SIP off.
+  - **Tested and failed (November 19, 2026):** keeping the window raised with Accessibility alone. With two test apps and the window order sampled every 2 ms:
+    - `AXRaise` never put the background app's window above the active app's.
+    - Briefly activating the pinned app put its window on top for about 25 ms. Handing activation back covered it again by about 50 ms, flashed, and dropped the active app's key focus for 20–40 ms.
+  - **Remaining design, a floating copy:** Multisway streams the window into its own floating panel and brings the real window forward when the pointer reaches it.
+    - Costs: a live stream while pinned (CPU and battery), the system recording indicator, and a frame or two of lag in the copy.
+    - Build previews first, since they add the permission check and the capture that the copy reuses.
+- Recent macOS versions periodically ask users to re-confirm Screen Recording for apps that capture outside the system picker. Check this on the target macOS version before settling the design.
+
+**Done when:**
+- With the permission granted, previews appear on hover and a pinned window stays visible above other apps.
+- Without the permission, Multisway behaves exactly as it does today.
+- Idle CPU and wakeups with nothing pinned match the current Release baseline.
 
 ## Prototype and provenance
 
