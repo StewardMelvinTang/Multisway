@@ -554,8 +554,38 @@ struct StackPillPlacement {
         return abs(remaining) <= 0.001 ? target : target + remaining
     }
 
-    var anchor = CGPoint(x: 0.5, y: 1)
+    /// Where a pill sits along the top of its zone until it is dragged (Settings → Window Stacks → Pill →
+    /// Position). Its top gap and side insets are the zone's (`StackPill.pillTopInset`, `pillSideInset`).
+    enum Position: String, CaseIterable, Sendable {
+        case left, center, right
+
+        var anchorX: CGFloat {
+            switch self {
+            case .left: 0
+            case .center: 0.5
+            case .right: 1
+            }
+        }
+    }
+
+    /// The setting this placement started from. A drag (`remember`) and a dock win until it changes.
+    private(set) var position: Position
+    var anchor: CGPoint
     var dock: ZoneSide?
+
+    init(position: Position = .center) {
+        self.position = position
+        anchor = CGPoint(x: position.anchorX, y: 1)
+    }
+
+    /// The Position setting changed: the pill goes to the new spot, forgetting where it was dragged and
+    /// any dock. Returns true when that happened.
+    @discardableResult
+    mutating func apply(_ position: Position) -> Bool {
+        guard position != self.position else { return false }
+        self = StackPillPlacement(position: position)
+        return true
+    }
 
     func center(in bounds: CGRect) -> CGPoint {
         CGPoint(x: bounds.minX + anchor.x * bounds.width,

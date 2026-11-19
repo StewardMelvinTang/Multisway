@@ -520,6 +520,73 @@ enum DebugSnapshots {
                         }
                         continue
                     }
+                    if step.hasPrefix("closetab:"), let display = app.layoutDisplay {
+                        // "closetab:right:1": hovers tab 1 of the stack in zone "right" until its × shows, then
+                        // clicks the × with real mouse events (only if the window on top there is Multisway's).
+                        let parts = step.split(separator: ":").map(String.init)
+                        guard parts.count == 3, let index = Int(parts[2]) else { continue }
+                        let zone = ZoneID(display: display, keys: parts[1].split(separator: "+").map(String.init))
+                        let top = NSScreen.screens.first?.frame.maxY ?? 0
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        let back = CGEvent(source: nil)?.location
+                        func move(_ p: CGPoint) {
+                            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+                        }
+                        guard let tab = app.stackBar.debugTabCenter(zone, index: index) else { print("CLOSETAB no tab"); fflush(stdout); continue }
+                        move(CGPoint(x: tab.x, y: top - tab.y))
+                        try? await Task.sleep(for: .milliseconds(500))
+                        if let grown = app.stackBar.debugTabCenter(zone, index: index) { move(CGPoint(x: grown.x, y: top - grown.y)) }
+                        try? await Task.sleep(for: .milliseconds(300))
+                        guard let x = app.stackBar.debugCloseCenter(zone, index: index) else { print("CLOSETAB no ×"); fflush(stdout); continue }
+                        let point = CGPoint(x: x.x, y: top - x.y)
+                        for i in 1...6 {
+                            move(CGPoint(x: grown(i), y: point.y))
+                            try? await Task.sleep(for: .milliseconds(30))
+                        }
+                        func grown(_ i: Int) -> CGFloat { point.x - CGFloat(6 - i) * 3 }
+                        try? await Task.sleep(for: .milliseconds(200))
+                        if refusesPress(at: point) { continue }
+                        print(String(format: "CLOSETAB click at (%.0f,%.0f) ", point.x, point.y) + app.stackBar.debugHoveringClose(zone)); fflush(stdout)
+                        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+                            try? await Task.sleep(for: .milliseconds(60))
+                        }
+                        if let back { CGWarpMouseCursorPosition(back) }
+                        try? await Task.sleep(for: .milliseconds(1200))
+                        continue
+                    }
+                    if step.hasPrefix("owatch:") {
+                        // "owatch:6": for that long, in the background, prints each change in the front-to-back order of
+                        // Multisway's stack panels (P<zone>, with "hidden" when one is kept out of sight) and the test
+                        // apps' windows (#number), every 5 ms. Later steps run alongside.
+                        let seconds = Double(step.dropFirst(7)) ?? 5
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        Task { @MainActor in
+                            let end = ProcessInfo.processInfo.systemUptime + seconds
+                            var last = ""
+                            while ProcessInfo.processInfo.systemUptime < end {
+                                let panels = app.stackBar.debugWindows
+                                let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+                                let order = list.compactMap { info -> String? in
+                                    guard (info[kCGWindowLayer as String] as? Int ?? 0) <= 3,
+                                          let number = info[kCGWindowNumber as String] as? Int,
+                                          let owner = info[kCGWindowOwnerPID as String] as? pid_t else { return nil }
+                                    if let (zone, panel) = panels.first(where: { $0.value.number == number }) {
+                                        let alpha = (info[kCGWindowAlpha as String] as? Double) ?? 1
+                                        return "P\(zone.keys.joined(separator: "+"))\(alpha < 0.05 ? "(hidden)" : "")\(panel.above.map { "^\($0)" } ?? "")"
+                                    }
+                                    return testPIDs.contains(owner) ? "#\(number)" : nil
+                                }.joined(separator: " ")
+                                if order != last {
+                                    print(String(format: "OWATCH %.3f %@", ProcessInfo.processInfo.systemUptime, order)); fflush(stdout)
+                                    last = order
+                                }
+                                try? await Task.sleep(for: .milliseconds(5))
+                            }
+                            print("OWATCH end"); fflush(stdout)
+                        }
+                        continue
+                    }
                     if step.hasPrefix("pwatch:") {
                         // "pwatch:4": for that long, in the background, prints each stack panel's drawn frame
                         // whenever it changes, next to the frame of the window it sits above (Accessibility
@@ -670,6 +737,7 @@ enum DebugSnapshots {
                         print(String(format: "CMD %.4f %@ from (%.0f,%.0f) to (%.0f,%.0f)", ProcessInfo.processInfo.systemUptime,
                                      step, start.x, start.y, end.x, end.y)); fflush(stdout)
                         if refusesPress(at: start) { if let back { CGWarpMouseCursorPosition(back) }; continue }
+                        print("TABDRAG before press: " + app.stackBar.debugHoveringClose(zone)); fflush(stdout)
                         post(.leftMouseDown, start)
                         try? await Task.sleep(for: .milliseconds(120))
                         let steps = parts[3] == "twitch" ? 4 : parts[3] == "click" ? 0 : 40
@@ -946,7 +1014,7 @@ enum DebugSnapshots {
                                to: folder.appendingPathComponent("settings-\(pane.rawValue).png"))
             }
             // The long panes in full, to check sections below the fold (not a real window size).
-            for pane in [SettingsPane.movement, .shortcuts] {
+            for pane in [SettingsPane.movement, .shortcuts, .stacks, .general, .appearance, .permissions] {
                 model.pane = pane
                 await snapshot(SettingsView(model: model, shortcuts: app.settings, actions: SettingsActions()),
                                size: CGSize(width: SettingsView.windowSize.width, height: 2000), titled: false,
@@ -984,6 +1052,14 @@ enum DebugSnapshots {
                 let preview = StackBarPreview.view(kind)
                 await snapshot(preview.view, size: preview.size, titled: false, report: &report,
                                to: folder.appendingPathComponent("stack-\(kind.rawValue).png"))
+            }
+            for position in StackPillPlacement.Position.allCases {
+                let bar = StackBarPreview.tabBar(aligned: position)
+                await snapshot(bar.view, size: bar.size, titled: false, report: &report,
+                               to: folder.appendingPathComponent("stack-tab-bar-labels-\(position.rawValue).png"))
+                let pill = StackBarPreview.pill(at: position)
+                await snapshot(pill.view, size: pill.size, titled: false, report: &report,
+                               to: folder.appendingPathComponent("stack-pill-position-\(position.rawValue).png"))
             }
             try? await Task.sleep(for: .seconds(1))
             report.append("idle again: \(footprint())")

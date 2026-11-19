@@ -190,6 +190,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         #endif
         rememberExternalApp(NSWorkspace.shared.frontmostApplication)
         LaunchAtLogin.claimForThisCopy()
+        StackAppearance.seedTabBarOpacity()
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(activated(_:)),
                               name: NSWorkspace.didActivateApplicationNotification, object: nil)
@@ -298,6 +299,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         stackBar.onTabMenu = { [weak self] zone, id, view, point in
             self?.showTabMenu(for: id, in: zone, view: view, at: point)
         }
+        stackBar.onCloseWindow = { [weak self] zone, id in self?.windows.closeStackWindow(id, in: zone) }
         // A tab dragged out of its stack: the same zone picker as a Shift drag, and Send to Stack's move.
         stackBar.lift.layout = { [weak self] in self?.displayLayouts ?? DisplayLayouts() }
         stackBar.lift.preview = { [weak self] region in self?.updatePreview(region) }

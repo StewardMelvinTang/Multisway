@@ -24,6 +24,8 @@ final class StackBar {
     var onToggleStyle: () -> Void = {}
     /// Right-click on a tab: the window, and where to show the menu (view and point in it).
     var onTabMenu: ((ZoneID, WindowID, NSView, NSPoint) -> Void)?
+    /// The × on a tab: close that window.
+    var onCloseWindow: ((ZoneID, WindowID) -> Void)?
     /// A tab's right-click menu is open: pills keep their size and the panels are left as they are, so
     /// the menu isn't taken away while the pointer moves to it.
     var isShowingMenu = false {
@@ -50,6 +52,48 @@ final class StackBar {
         for (zone, pill) in pills where visible[zone] != nil && zone != pickingZone {
             pill.order(above: numbers[zone])
         }
+        resolveOverlaps()
+    }
+
+    /// Stacks whose tab bars or pills overlap show only the one whose selected window is in front; the
+    /// others are hidden (in place, see-through to clicks) until their window comes forward or they no
+    /// longer overlap. A stack spanning two zones and a stack in one of them both put their tab bar along
+    /// the same top edge, where no window covers either: ordering alone left the one behind showing
+    /// through the translucent one in front. Runs after every re-order and refresh; reads the window list
+    /// only when two shown panels overlap.
+    func resolveOverlaps() {
+        let shown = visible.keys.compactMap { zone -> (pill: StackPill, frame: CGRect)? in
+            guard let pill = pills[zone], pill.isVisible, zone != pickingZone else { return nil }
+            return (pill, pill.drawnFrame)
+        }
+        let overlapping = shown.indices.contains { i in
+            shown.indices.contains { j in
+                j > i && { let o = shown[i].frame.intersection(shown[j].frame); return !o.isNull && o.width > 1 && o.height > 1 }()
+            }
+        }
+        guard overlapping else {
+            for item in shown { item.pill.setCovered(false) }
+            return
+        }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        var rank: [CGWindowID: Int] = [:]
+        for (index, info) in list.enumerated() {
+            if let number = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value { rank[number] = index }
+        }
+        // Front to back by selected window; a panel whose window isn't on screen counts as furthest back.
+        let ordered = shown.sorted {
+            ($0.pill.orderedAbove.flatMap { rank[$0] } ?? .max) < ($1.pill.orderedAbove.flatMap { rank[$0] } ?? .max)
+        }
+        var kept: [CGRect] = []
+        for item in ordered {
+            let hidden = kept.contains { frame in
+                let o = frame.intersection(item.frame)
+                return !o.isNull && o.width > 1 && o.height > 1
+            }
+            item.pill.setCovered(hidden)
+            if !hidden { kept.append(item.frame) }
+        }
     }
 
     /// Re-orders the panels after something may have raised a window over them: an app coming forward,
@@ -73,11 +117,12 @@ final class StackBar {
         // For measuring what the listener costs at rest.
         if UserDefaults.standard.bool(forKey: "MultiswayDebugNoAudio") { return }
         #endif
-        if visible.isEmpty {
+        if visible.isEmpty || !SoundBadgePreference.enabled {
             (audio as? AudioActivity)?.stop()
             audio = nil
             audioProcesses = []
             playing = []
+            for zone in visible.keys { pills[zone]?.setPlaying([]) }
             return
         }
         if audio == nil {
@@ -161,11 +206,13 @@ final class StackBar {
             }
             pill.onTabMenu = { [weak self] id, view, point in self?.onTabMenu?(snapshot.zone, id, view, point) }
             pill.onNeedsOrder = { [weak self] in self?.orderSoon() }
+            pill.onClose = { [weak self] id in self?.onCloseWindow?(snapshot.zone, id) }
             pill.lift = lift
             pill.setBadges(badges)
             pill.setPlaying(playing)
             if pill.isVisible { visible[snapshot.zone] = snapshot }
         }
+        resolveOverlaps()
         updateBadgeMonitoring()
         updateMouseUpMonitor()
         updateAudioMonitoring()
@@ -280,6 +327,15 @@ final class StackBar {
         pills.compactMapValues { $0.debugWindow }
     }
 
+    /// For the Debug command runner: the centre of tab `index`'s × (AppKit coordinates), when it can show.
+    func debugCloseCenter(_ zone: ZoneID, index: Int) -> CGPoint? {
+        pills[zone]?.debugCloseCenter(index)
+    }
+
+    func debugHoveringClose(_ zone: ZoneID) -> String {
+        pills[zone]?.debugHoverState ?? "no pill"
+    }
+
     /// For the Debug command runner: the first tab that isn't selected.
     func debugUnselectedTab(_ zone: ZoneID) -> Int? {
         visible[zone].flatMap { snapshot in snapshot.choices.firstIndex { $0.id != snapshot.selected } }
@@ -298,6 +354,7 @@ final class StackBar {
 
     func applyPreferences() {
         for zone in visible.keys { pills[zone]?.applyPreferences() }
+        updateAudioMonitoring()
         // Start or stop Dock badge polling when its preference changes.
         if !BadgePreference.enabled, !badges.isEmpty {
             badges.removeAll()
@@ -372,7 +429,7 @@ private final class StackPill: NSObject {
     private var onPickingEnded: (() -> Void)?
     private var onSelect: ((WindowID) -> Void)?
     private var dismissed: (members: Set<WindowID>, snapRevision: UUID?)?
-    private var placement = StackPillPlacement()
+    private var placement = StackPillPlacement(position: PillPositionPreference.current)
     private var drag: Drag?
     private var dragCenter: CGPoint?
     private var suppressClick = false
@@ -397,6 +454,22 @@ private final class StackPill: NSObject {
     var isVisible: Bool { panel?.isVisible == true }
     /// The window this panel was last ordered directly above: the stack's selected window.
     private(set) var orderedAbove: CGWindowID?
+    /// Where the strip or pill is drawn (AppKit coordinates).
+    var drawnFrame: CGRect { tabBar ? (panel?.frame ?? .zero) : pillFrame }
+    /// Hidden because another stack's bar or pill, whose window is in front, overlaps it
+    /// (`StackBar.resolveOverlaps`).
+    private(set) var covered = false
+
+    func setCovered(_ hidden: Bool) {
+        guard covered != hidden, let panel else { return }
+        covered = hidden
+        panel.alphaValue = hidden ? 0 : 1
+        if !hidden { fadeStarted = nil }
+        updateMousePassThrough()
+        #if DEBUG
+        StackPanelTrace.note(hidden ? "hidden under another stack's bar" : "shown again")
+        #endif
+    }
 
     /// True when `point` (AppKit coordinates) is in this stack's zone.
     func zoneContains(_ point: CGPoint) -> Bool {
@@ -415,6 +488,24 @@ private final class StackPill: NSObject {
         let along = tabs.start + tabs.step * (CGFloat(index) + 0.5)
         return vertical ? CGPoint(x: pillFrame.midX, y: pillFrame.maxY - along)
             : CGPoint(x: pillFrame.minX + along, y: pillFrame.midY)
+    }
+
+    var debugHoverState: String {
+        "hoveringClose=\(model.hoveringClose != nil) expansion=\(String(format: "%.2f", model.expansion)) ignores=\(panel?.ignoresMouseEvents == true) covered=\(covered) closeMode=\(model.closeButtons.rawValue) pointerInPill=\(pillFrame.contains(NSEvent.mouseLocation)) pill=\(pillFrame) mouse=\(NSEvent.mouseLocation)"
+    }
+
+    func debugCloseCenter(_ index: Int) -> CGPoint? {
+        guard let panel, panel.isVisible else { return nil }
+        if model.tabBar {
+            let tabs = model.tabBarTabs()
+            return CGPoint(x: panel.frame.minX + tabs.start + tabs.step * CGFloat(index + 1) - 16,
+                           y: panel.frame.maxY - tabs.height / 2)
+        }
+        guard model.expansion > 0.9, model.docking < 0.5 else { return nil }
+        let s = model.scale
+        let tabs = model.pillTabs(vertical: false)
+        let iconMaxX = pillFrame.minX + tabs.start + tabs.step * CGFloat(index) + 2 * s + 7 * s + 16 * s
+        return CGPoint(x: iconMaxX + 4 * s - 5.5 * s, y: pillFrame.midY + 6.5 * s)
     }
 
     var debugBackground: CGPoint? {
@@ -501,7 +592,7 @@ private final class StackPill: NSObject {
         if showing {
             if !MotionPreference.reduce {
                 fadeStarted = CACurrentMediaTime()
-                window.alphaValue = 0.70
+                if !covered { window.alphaValue = 0.70 }
                 #if DEBUG
                 StackPanelTrace.note("fade-in from 0.70")
                 #endif
@@ -639,6 +730,7 @@ private final class StackPill: NSObject {
         endPress()
         switchHold = nil
         orderedAbove = nil
+        covered = false
         springWork?.cancel()
         springWork = nil
         dropSession = nil
@@ -672,14 +764,20 @@ private final class StackPill: NSObject {
         let defaults = UserDefaults.standard
         model.scale = CGFloat(StackAppearance.limit(defaults.object(forKey: StackAppearance.sizeKey) as? Double ?? 1,
                                                    to: StackAppearance.sizeRange))
-        let opacity = StackAppearance.limit(defaults.object(forKey: StackAppearance.opacityKey) as? Double
-                                            ?? StackAppearance.defaultOpacity, to: StackAppearance.opacityRange)
-        // The tab bar sits over the top of the zone like a title bar, so it is 20 points more opaque
-        // than the opacity setting (which is the pill's).
+        // The pill and the tab bar each have their own opacity.
         model.opacity = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1
-            : model.tabBar ? min(1, opacity + StackAppearance.tabBarExtraOpacity) : opacity
+            : model.tabBar ? StackAppearance.tabBarOpacity : StackAppearance.pillOpacity
+        let labelAlignment = TabLabelAlignmentPreference.current.alignment
+        if model.tabLabelAlignment != labelAlignment { model.tabLabelAlignment = labelAlignment }
+        // A new Position setting moves the pill there, forgetting where it was dragged and its dock.
+        if placement.apply(PillPositionPreference.current) {
+            dragCenter = nil
+            startMotion()
+        }
         panel?.appearance = AppAppearance.current.native
         hoverTimeScale = StackAppearance.hoverTimeScale
+        let closeButtons = CloseButtonsPreference.current
+        if model.closeButtons != closeButtons { model.closeButtons = closeButtons }
         model.reduceMotion = MotionPreference.reduce
         if model.reduceMotion {
             finishSelectionSlide()
@@ -720,6 +818,15 @@ private final class StackPill: NSObject {
     var lift: TabLift?
     /// Right-click on a tab (Split Right, Split Below, Merge).
     var onTabMenu: ((WindowID, NSView, NSPoint) -> Void)?
+    /// The × on a tab was clicked.
+    var onClose: ((WindowID) -> Void)?
+    /// The press began on a ×: it neither selects, lifts nor moves anything; the button acts on release.
+    private var pressOnClose = false
+
+    private func close(_ id: WindowID) {
+        guard drag?.moving != true, !suppressClick else { return }
+        onClose?(id)
+    }
     var menuOpen = false
 
     /// A right-click at `point` (panel coordinates, top-left origin). True when it was on a tab.
@@ -852,6 +959,19 @@ private final class StackPill: NSObject {
         }
     }
 
+    /// The × of pill tab `index`, in panel coordinates (top-left origin), when the pill can show it.
+    private func pillCloseRect(_ index: Int) -> CGRect? {
+        guard !tabBar, model.expansion >= 0.75, model.closeButtons != .off else { return nil }
+        let vertical = model.docking >= 0.5
+        let tabs = model.pillTabs(vertical: vertical)
+        let rowHeight = vertical ? tabs.step : model.row
+        let cell = vertical ? CGPoint(x: model.origin.x, y: model.origin.y + tabs.start + tabs.step * CGFloat(index))
+            : CGPoint(x: model.origin.x + tabs.start + tabs.step * CGFloat(index), y: model.origin.y)
+        let origin = StackBarModel.pillCloseOrigin(rowHeight: rowHeight, scale: model.scale, expansion: model.expansion)
+        let size = StackBarModel.pillCloseSize * model.scale
+        return CGRect(x: cell.x + origin.x, y: cell.y + origin.y, width: size, height: size).insetBy(dx: -1, dy: -1)
+    }
+
     /// Starts classifying a press at `location` (panel coordinates, top-left origin); `pointer` on screen.
     /// An app entry (its whole cell) can be lifted; on the pill, anything else is the grip that moves it.
     /// The tab bar has no grip: its style button stays a plain button.
@@ -859,10 +979,13 @@ private final class StackPill: NSObject {
         gesture = nil
         pressedChoice = nil
         pressOnEndGrip = false
-        guard let snapshot = model.snapshot, !picking, dropSession == nil else { return }
+        pressOnClose = model.hoveringClose != nil
+            || (tabIndex(at: location).flatMap(pillCloseRect)?.contains(location) ?? false)
+        guard !pressOnClose, let snapshot = model.snapshot, !picking, dropSession == nil else { return }
         pressedChoice = tabIndex(at: location).flatMap { snapshot.choices[safe: $0] }
+        let dragsOut = TabDragPreference.enabled
         if tabBar {
-            guard pressedChoice != nil else { return }
+            guard pressedChoice != nil, dragsOut else { return }
             gesture = TabLiftGesture(source: .entry, press: pointer)
             return
         }
@@ -870,8 +993,8 @@ private final class StackPill: NSObject {
         let vertical = model.docking >= 0.5
         let along = vertical ? location.y - model.origin.y : location.x - model.origin.x
         let source = TabLiftGesture.pillSource(along: along, length: vertical ? model.size.height : model.size.width,
-                                               onEntry: pressedChoice != nil)
-        if source == .grip, pressedChoice != nil {
+                                               onEntry: pressedChoice != nil && dragsOut)
+        if source == .grip, pressedChoice != nil, dragsOut {
             // A click there is a click on the pill, not on that app.
             pressedChoice = nil
             pressOnEndGrip = true
@@ -1074,8 +1197,13 @@ private final class StackPill: NSObject {
         window.collectionBehavior = [.moveToActiveSpace, .transient, .ignoresCycle]
         window.isReleasedWhenClosed = false
         let host = StackBarHost(rootView: StackBarContent(model: model, onSelect: { [weak self] id in
+            #if DEBUG
+            StackPanelTrace.note("tab clicked: moving=\(self?.drag?.moving == true) suppressClick=\(self?.suppressClick == true)")
+            #endif
             guard let self, self.drag?.moving != true, !self.suppressClick else { return }
             self.activate(id)
+        }, onClose: { [weak self] id in
+            self?.close(id)
         }, onDismiss: { [weak self] in
             self?.dismiss()
         }, onToggleStyle: { [weak self] in
@@ -1135,14 +1263,15 @@ private final class StackPill: NSObject {
             suppressClick = false
             beginPress(at: CGPoint(x: event.locationInWindow.x, y: panel.frame.height - event.locationInWindow.y),
                        pointer: pointer)
-        case .leftMouseDragged where drag != nil:
+        case .leftMouseDragged where drag != nil && !pressOnClose:
             // Only the grip moves the pill; an app entry waits for its lift (no press is tracked while
-            // the stack picker is open, and then the pill moves as before).
+            // the stack picker is open, and then the pill moves as before). A press on a × moves nothing.
             switch pressMoved(to: pointer) {
             case .movingPill?, nil: moveDrag(to: pointer)
             case .pending?, .lifted?, .cancelled?: break
             }
         case .leftMouseUp:
+            pressOnClose = false
             if pressOnEndGrip {
                 pressOnEndGrip = false
                 suppressClick = true
@@ -1212,7 +1341,7 @@ private final class StackPill: NSObject {
     /// The panel is larger than the pill. Clicks outside the pill go to the window below.
     private func updateMousePassThrough(at pointer: CGPoint = NSEvent.mouseLocation) {
         guard let panel else { return }
-        let ignores = !tabBar && drag == nil && !picking && !pillFrame.contains(pointer)
+        let ignores = covered || (!tabBar && drag == nil && !picking && !pillFrame.contains(pointer))
         if panel.ignoresMouseEvents != ignores { panel.ignoresMouseEvents = ignores }
     }
 
@@ -1220,6 +1349,9 @@ private final class StackPill: NSObject {
         guard !menuOpen else { return }
         updateMousePassThrough(at: pointer)
         guard let panel, panel.isVisible, drag == nil, !tabBar else { return }
+        let local = CGPoint(x: pointer.x - panel.frame.minX, y: panel.frame.maxY - pointer.y)
+        let under = pillFrame.contains(pointer) ? tabIndex(at: local).flatMap { model.snapshot?.choices[safe: $0]?.id } : nil
+        if model.pointerTab != under { model.pointerTab = under }
         let expanded = expansionTarget == 1
         // Hold the expanded state through the entire motion, including while
         // the pill grows inward from a screen edge.
@@ -1287,7 +1419,7 @@ private final class StackPill: NSObject {
         model.docking = abs(dockProgress)
         if let fadeStarted {
             let t = min(max((time - fadeStarted) / 0.20, 0), 1)
-            panel?.alphaValue = 0.70 + 0.30 * t * t * (3 - 2 * t)
+            if !covered { panel?.alphaValue = 0.70 + 0.30 * t * t * (3 - 2 * t) }
             if t == 1 { finishFade() }
         }
         if previousExpansion != model.expansion || previousDock != dockProgress { layoutPanel() }
@@ -1301,7 +1433,7 @@ private final class StackPill: NSObject {
 
     private func finishFade() {
         fadeStarted = nil
-        panel?.alphaValue = 1
+        if !covered { panel?.alphaValue = 1 }
     }
 
     private func stopMotion() {
@@ -1491,6 +1623,30 @@ private final class StackBarModel {
     var dropTarget: DropTarget?
     /// The tab whose window is being dragged to another zone: dimmed.
     var lifted: WindowID?
+    /// When each tab shows its ×, and the tab whose × is under the pointer.
+    var closeButtons = CloseButtonsPreference.Mode.hover
+    var hoveringClose: WindowID?
+    /// Where the icon and title sit in each tab of the tab bar.
+    var tabLabelAlignment = Alignment.center
+    /// The pill's tab under the pointer, worked out from the pointer's position: the pill's panel lets the
+    /// mouse through until the pointer is over the pill, so SwiftUI's own hover tracking misses it.
+    var pointerTab: WindowID?
+
+    static let pillCloseSize: CGFloat = 11
+    /// Where a pill tab's × sits in its tab (top-left, tab coordinates): at the icon's top-right corner.
+    static func pillCloseOrigin(rowHeight: CGFloat, scale: CGFloat, expansion: CGFloat) -> CGPoint {
+        let iconMinX = 2 * scale + (5 + 2 * expansion) * scale
+        return CGPoint(x: iconMinX + 16 * scale + 4 * scale - pillCloseSize * scale,
+                       y: rowHeight / 2 - 8 * scale - 4 * scale)
+    }
+
+    func showsClose(_ id: WindowID, hovered: WindowID?) -> Bool {
+        switch closeButtons {
+        case .off: false
+        case .hover: hovered == id || hoveringClose == id
+        case .always: true
+        }
+    }
 
     struct DropTarget: Equatable {
         let index: Int
@@ -1532,6 +1688,7 @@ private final class StackBarModel {
 private struct StackBarContent: View {
     let model: StackBarModel
     let onSelect: (WindowID) -> Void
+    let onClose: (WindowID) -> Void
     let onDismiss: () -> Void
     let onToggleStyle: () -> Void
     @State private var hovered: WindowID?
@@ -1539,7 +1696,7 @@ private struct StackBarContent: View {
 
     var body: some View {
         if model.tabBar {
-            TabBarContent(model: model, onSelect: onSelect, onToggleStyle: onToggleStyle)
+            TabBarContent(model: model, onSelect: onSelect, onClose: onClose, onToggleStyle: onToggleStyle)
         } else {
             pill
                 .offset(x: model.origin.x, y: model.origin.y)
@@ -1708,6 +1865,9 @@ private struct StackBarContent: View {
         // title's weight, so the text thickens and thins smoothly instead of jumping.
         let index = CGFloat(model.snapshot?.choices.firstIndex { $0.id == choice.id } ?? 0)
         let emphasis = model.selectionPosition.map { max(0, 1 - abs($0 - index)) } ?? (selected ? 1 : 0)
+        // Only on the expanded pill: collapsed, the icons are too small to share with a button.
+        let closeShown = model.expansion >= 0.75 && model.showsClose(choice.id, hovered: model.pointerTab ?? hovered)
+        let closeOrigin = StackBarModel.pillCloseOrigin(rowHeight: rowHeight, scale: scale, expansion: model.expansion)
         return Button {
             onSelect(choice.id)
         } label: {
@@ -1726,7 +1886,7 @@ private struct StackBarContent: View {
                 }
                 .frame(width: 16 * scale, height: 16 * scale)
                 .overlay(alignment: .topTrailing) {
-                    if model.badges.contains(choice.pid) {
+                    if !closeShown, model.badges.contains(choice.pid) {
                         Circle()
                             .fill(Color(nsColor: .systemRed))
                             .overlay { Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1) }
@@ -1767,6 +1927,15 @@ private struct StackBarContent: View {
         }
         .buttonStyle(.plain)
         .frame(width: width, height: rowHeight)
+        .overlay(alignment: .topLeading) {
+            // Beside the tab's button, not inside it, at the icon's top-right corner.
+            if closeShown {
+                CloseButton(model: model, id: choice.id, title: choice.title, size: StackBarModel.pillCloseSize * scale) {
+                    onClose(choice.id)
+                }
+                .offset(x: closeOrigin.x, y: closeOrigin.y)
+            }
+        }
         .onHover { inside in
             if inside { hovered = choice.id }
             else if hovered == choice.id { hovered = nil }
@@ -1787,6 +1956,7 @@ private struct StackBarContent: View {
 private struct TabBarContent: View {
     let model: StackBarModel
     let onSelect: (WindowID) -> Void
+    let onClose: (WindowID) -> Void
     let onToggleStyle: () -> Void
     @State private var hovered: WindowID?
 
@@ -1870,6 +2040,7 @@ private struct TabBarContent: View {
         let weight = emphasis(index, selected: selected)
         // A divider between neighbours fades out where the highlight is.
         let dividerOpacity = hasNext ? 1 - max(weight, emphasis(index + 1, selected: false)) : 0
+        let closeShown = width >= 70 && model.showsClose(choice.id, hovered: hovered)
         return Button {
             onSelect(choice.id)
         } label: {
@@ -1897,8 +2068,10 @@ private struct TabBarContent: View {
                 TabTitle(text: choice.title, size: 12, emphasis: weight)
                     .foregroundStyle(Color.primary.opacity(0.6 + 0.4 * weight))
             }
-            .padding(.horizontal, 10)
-            .frame(width: max(0, width - 4), height: height)
+            .padding(.leading, 10)
+            // Room for the × whenever it can show, so the label never runs under it or shifts on hover.
+            .padding(.trailing, model.closeButtons != .off && width >= 70 ? 26 : 10)
+            .frame(width: max(0, width - 4), height: height, alignment: model.tabLabelAlignment)
             .background {
                 if hovered == choice.id || model.dropTarget?.index == index, weight < 0.5 {
                     shape.fill(Color.primary.opacity(model.dropTarget?.index == index ? 0.1 : 0.06))
@@ -1932,6 +2105,13 @@ private struct TabBarContent: View {
         }
         .buttonStyle(.plain)
         .frame(width: width, height: barHeight)
+        .overlay(alignment: .trailing) {
+            // Beside the tab's button, not inside it, at the tab's right end.
+            if closeShown {
+                CloseButton(model: model, id: choice.id, title: choice.title, size: 16) { onClose(choice.id) }
+                    .padding(.trailing, 8)
+            }
+        }
         .onHover { inside in
             if inside { hovered = choice.id } else if hovered == choice.id { hovered = nil }
         }
@@ -1955,6 +2135,36 @@ private struct TabBarContent: View {
 /// ran past its tab and was cut off at the right instead of being shortened.
 /// A small speaker over the top left of an app's icon while the app plays sound: the glyph alone, in the
 /// text colour, with a thin halo in the background colour so it reads over the icon on light and dark tabs.
+/// The × that closes a tab's window. Hovering it tells the panel, so a press there neither selects the
+/// tab, lifts it, nor moves the pill.
+private struct CloseButton: View {
+    let model: StackBarModel
+    let id: WindowID
+    let title: String
+    let size: CGFloat
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: size * 0.5, weight: .bold))
+                .foregroundStyle(hovering ? Color.primary : Color.secondary)
+                .frame(width: size, height: size)
+                .background(Circle().fill(Color.primary.opacity(hovering ? 0.16 : 0.08)))
+                .background(Circle().fill(.regularMaterial))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            hovering = inside
+            if inside { model.hoveringClose = id } else if model.hoveringClose == id { model.hoveringClose = nil }
+        }
+        .help("Close Window")
+        .accessibilityLabel("Close \(title)")
+    }
+}
+
 private struct SoundBadge: View {
     let size: CGFloat
 
@@ -2070,7 +2280,60 @@ enum StackBarPreview {
         }
         model.size = size
         model.canvas = size
-        return (AnyView(StackBarContent(model: model, onSelect: { _ in }, onDismiss: {}, onToggleStyle: {})), size)
+        return (AnyView(StackBarContent(model: model, onSelect: { _ in }, onClose: { _ in }, onDismiss: {}, onToggleStyle: {})), size)
+    }
+
+    /// A tab bar with its labels aligned as `alignment`, close buttons always shown (the room kept for them).
+    static func tabBar(aligned alignment: StackPillPlacement.Position, width: CGFloat = 900) -> (view: AnyView, size: CGSize) {
+        let model = StackBarModel()
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let choices = ["Notes", "Mail", "README.md"].map { StackChoice(id: WindowID(), title: $0, appName: "App", pid: pid) }
+        model.snapshot = StackSnapshot(zone: ZoneID(display: "a", key: "right"),
+                                       frame: CGRect(x: 0, y: 0, width: width, height: 600), title: "Right",
+                                       dockEdges: Set(ZoneSide.allCases), choices: choices,
+                                       memberIDs: Set(choices.map(\.id)), snapRevision: nil, selected: choices[1].id)
+        model.selectionPosition = 1
+        model.badges = [pid]
+        model.playing = [pid]
+        model.icons = [pid: NSApplication.shared.applicationIconImage]
+        model.tabBar = true
+        model.closeButtons = .always
+        model.tabLabelAlignment = alignment.alignment
+        let size = CGSize(width: width, height: StackFrames.tabBarHeight + TabStripShape.windowCornerRadius)
+        model.size = size
+        model.canvas = size
+        return (AnyView(StackBarContent(model: model, onSelect: { _ in }, onClose: { _ in }, onDismiss: {}, onToggleStyle: {})
+            .background(Color(nsColor: .windowBackgroundColor))), size)
+    }
+
+    /// A zone (grey) with its pill where the Position setting `position` puts it: 6 pt side insets and the
+    /// 7 pt top gap, as `StackPill.panelBounds` and `StackPillPlacement` place it.
+    static func pill(at position: StackPillPlacement.Position, zone: CGSize = CGSize(width: 700, height: 140)) -> (view: AnyView, size: CGSize) {
+        let model = StackBarModel()
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let choices = ["Notes", "Mail", "README.md"].map { StackChoice(id: WindowID(), title: $0, appName: "App", pid: pid) }
+        model.snapshot = StackSnapshot(zone: ZoneID(display: "a", key: "right"),
+                                       frame: CGRect(origin: .zero, size: zone), title: "Right",
+                                       dockEdges: Set(ZoneSide.allCases), choices: choices,
+                                       memberIDs: Set(choices.map(\.id)), snapRevision: nil, selected: choices[1].id)
+        model.selectionPosition = 1
+        model.icons = [pid: NSApplication.shared.applicationIconImage]
+        model.horizontal = CGSize(width: 3 * model.tab + 8 * model.scale, height: model.row)
+        model.size = model.horizontal
+        model.canvas = model.horizontal
+        // Bounds with y up, as AppKit: the pill's top at bounds.maxY.
+        let side = StackPill.pillSideInset, top = StackPill.pillTopInset
+        let bounds = CGRect(x: side, y: side, width: zone.width - 2 * side, height: zone.height - side - top)
+        let placement = StackPillPlacement(position: position)
+        let frame = StackPillPlacement.frame(size: model.horizontal, near: placement.center(in: bounds), in: bounds)
+        let pill = StackBarContent(model: model, onSelect: { _ in }, onClose: { _ in }, onDismiss: {}, onToggleStyle: {})
+        return (AnyView(ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 10).fill(Color.gray.opacity(0.25))
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.gray.opacity(0.5)) }
+            pill.offset(x: frame.minX, y: zone.height - frame.maxY)
+        }
+        .frame(width: zone.width, height: zone.height)
+        .background(Color(nsColor: .windowBackgroundColor))), zone)
     }
 }
 #endif

@@ -12,6 +12,7 @@ struct CoreChecks {
         checkZoneNavigation()
         checkStacks()
         checkStackPill()
+        checkPillPosition()
         checkStackFrames()
         checkKeptSizeFrames()
         checkIsPlaced()
@@ -1023,6 +1024,43 @@ struct CoreChecks {
         let usable = CGRect(x: 0, y: 25, width: 900, height: 600)
         let clamped = right.resizedFrame(at: CGPoint(x: 5000, y: 250), within: usable)
         precondition(clamped.maxX == usable.maxX && clamped.minX == frame.minX)
+    }
+
+    static func checkPillPosition() {
+        // A zone's pill area (insets already applied), y up as in AppKit; the pill's top is at bounds.maxY.
+        let bounds = CGRect(x: 636, y: 6, width: 1158, height: 1093)
+        let size = CGSize(width: 115, height: 27)
+        func frame(_ placement: StackPillPlacement, in area: CGRect = bounds) -> CGRect {
+            StackPillPlacement.frame(size: size, near: placement.center(in: area), dock: placement.dock, in: area)
+        }
+        let left = frame(StackPillPlacement(position: .left))
+        let center = frame(StackPillPlacement(position: .center))
+        let right = frame(StackPillPlacement(position: .right))
+        precondition(left.minX == bounds.minX && left.maxY == bounds.maxY)
+        precondition(center.midX == bounds.midX && center.maxY == bounds.maxY)
+        precondition(right.maxX == bounds.maxX && right.maxY == bounds.maxY)
+        precondition(StackPillPlacement().position == .center)
+
+        // A zone narrower than the pill: every position fills the zone from its left edge, never past it.
+        let narrow = CGRect(x: 100, y: 6, width: 80, height: 500)
+        for position in StackPillPlacement.Position.allCases {
+            let f = frame(StackPillPlacement(position: position), in: narrow)
+            precondition(f.minX == narrow.minX && f.width == narrow.width && f.maxY == narrow.maxY)
+        }
+        // Just wider than the pill: left and right stay inside.
+        let snug = CGRect(x: 100, y: 6, width: 130, height: 500)
+        precondition(frame(StackPillPlacement(position: .left), in: snug).minX == 100)
+        precondition(frame(StackPillPlacement(position: .right), in: snug).maxX == 230)
+
+        // A drag wins until the setting changes; the same setting again keeps it.
+        var placement = StackPillPlacement(position: .center)
+        placement.remember(CGPoint(x: bounds.minX + 300, y: bounds.minY + 400), in: bounds)
+        placement.dock = .left
+        let dragged = placement.anchor
+        precondition(placement.apply(.center) == false && placement.anchor == dragged && placement.dock == .left)
+        precondition(placement.apply(.right) == true)
+        precondition(placement.anchor == CGPoint(x: 1, y: 1) && placement.dock == nil && placement.position == .right)
+        precondition(frame(placement).maxX == bounds.maxX)
     }
 
     static func checkStackPill() {

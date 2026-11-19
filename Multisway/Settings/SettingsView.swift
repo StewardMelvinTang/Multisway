@@ -207,10 +207,10 @@ private struct GeneralPane: View {
     var body: some View {
         Form {
             Section("Startup") {
-                Toggle("Open Multisway at login", isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
+                Toggle("Open at login", isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
                 if loginNeedsApproval {
                     HStack {
-                        Footnote("Allow Multisway in Login Items to finish turning this on.")
+                        Footnote("Allow Multisway in Login Items to finish.")
                         Spacer()
                         Button("Open Login Items") { LaunchAtLogin.openSystemSettings() }
                     }
@@ -218,11 +218,11 @@ private struct GeneralPane: View {
                 if let loginError { Footnote(loginError) }
             }
             Section("Menu Bar") {
-                Toggle("Show Multisway in the menu bar", isOn: $showMenuBarIcon)
-                Footnote("Shortcuts, snapping and stacks keep working while the icon is hidden. To get back here, open Multisway again from Finder, Spotlight or Launchpad.")
+                Toggle("Show in menu bar", isOn: $showMenuBarIcon)
+                Footnote("When hidden, open Multisway again to get back here.")
             }
             Section("Welcome") {
-                LabeledContent("Take the tour again") {
+                LabeledContent("Tour") {
                     Button("Show Welcome Screen…", action: actions.showWelcome)
                 }
             }
@@ -264,7 +264,7 @@ private struct AppearancePane: View {
     var body: some View {
         Form {
             Section("Theme") {
-                Picker("Menus and windows", selection: $appearance) {
+                Picker("Theme", selection: $appearance) {
                     ForEach(AppAppearance.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
@@ -296,14 +296,13 @@ private struct AppearancePane: View {
                                 .monospacedDigit()
                                 .frame(width: 40, alignment: .trailing)
                         }
-                        Toggle("Show the zone name", isOn: $showLabel)
+                        Toggle("Show zone name", isOn: $showLabel)
                     }
                 }
-                Footnote("Shown while you drag a window with ⇧ held, and on the line between two snapped windows.")
+                Footnote("Shown while you drag a window with ⇧ held.")
             }
             Section("Motion") {
                 Toggle("Reduce motion", isOn: $reduceMotion)
-                Footnote("Turns off Multisway’s slide and fade animations. The macOS Reduce Motion setting also applies.")
             }
         }
         .formStyle(.grouped)
@@ -367,14 +366,14 @@ private struct LayoutsPane: View {
                         }
                         .labelsHidden()
                         .fixedSize()
-                        .help("Each display keeps its own layout, also while it is disconnected.")
+                        .help("Each display has its own layout.")
                     }
                     Spacer()
                     Button("Edit Layouts…", action: actions.editLayouts)
-                        .help("Split, merge and rename zones, and set a snap shortcut for each zone.")
+                        .help("Change zones and their shortcuts.")
                 }
             } footer: {
-                Footnote("Click a layout to apply it. Edit Layouts changes zones, names and each zone’s snap shortcut. Each display keeps its own layout, and gets it back when it is reconnected.")
+                Footnote("Click a layout to use it on this display.")
             }
         }
         .formStyle(.grouped)
@@ -395,49 +394,56 @@ private struct StacksPane: View {
     @AppStorage(StackAppearance.hoverSpeedKey) private var hoverSpeed = 1.0
     @AppStorage(AlwaysShowPillsPreference.key) private var alwaysShow = false
     @AppStorage(StackStylePreference.key) private var stackStyle = StackStyle.pill
+    @AppStorage(CloseButtonsPreference.key) private var closeButtons = CloseButtonsPreference.Mode.hover.rawValue
+    @AppStorage(TabDragPreference.key) private var dragTabs = true
+    @AppStorage(SoundBadgePreference.key) private var soundBadge = true
+    @AppStorage(StackAppearance.tabBarOpacityKey) private var tabBarOpacity = StackAppearance.tabBarOpacity
+    @AppStorage(PillPositionPreference.key) private var pillPosition = StackPillPlacement.Position.center.rawValue
+    @AppStorage(TabLabelAlignmentPreference.key) private var tabLabelAlignment = StackPillPlacement.Position.center.rawValue
 
     var body: some View {
         Form {
             Section("Style") {
-                Picker("Stack style", selection: $stackStyle) {
+                Picker("Style", selection: $stackStyle) {
                     ForEach(StackStyle.allCases, id: \.self) { style in Text(style.label).tag(style) }
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
                 Footnote(stackStyle == .pill
-                    ? "A pill floats near the top of a zone that holds two or more windows. The windows fill the zone."
-                    : "A strip of tabs runs along the top of every zone that holds two or more windows, and the windows sit just below it, so it never covers a title bar. When only one window is left, the strip goes and the window fills the zone again. Every stack with a window on screen shows its strip; a window lying over the stack covers the strip too.")
+                    ? "A small bar of app icons floats near the top of the zone."
+                    : "Tabs run along the top of the zone, above its windows.")
             }
             Section("Stacks") {
-                Toggle("Keep hidden stack windows off-screen", isOn: $parkHidden)
-                Footnote("Only the selected window of a stack sits in its zone; the others wait just past a corner of their display. Then an app that brings all its windows forward (⌘-Tab, the Dock) can’t show a hidden one over your stack. Mission Control and App Exposé show those windows at the screen’s corner. They keep running (video, audio). Turned off, Multisway raises the selected window back instead, which can show the other window for a moment.")
-                Toggle("Restore stacks when Multisway opens", isOn: $restoreStacks)
-                Footnote("Multisway remembers which windows are in each stack, in which order and which one is selected. When it opens again it finds the same windows and rebuilds the stacks; windows of apps that open within a few minutes join as their app starts. Apps that were quit are not reopened.")
-                Toggle("Add windows that already fill a zone to its stack", isOn: $autoJoinStacks)
-                Footnote("When an app opens or restores a window at exactly a zone’s position and size, Multisway adds it to that zone’s stack without moving it.")
+                Toggle("Move hidden windows off-screen", isOn: $parkHidden)
+                Footnote("Stops a stack’s other windows from popping up when you switch apps.")
+                Toggle("Restore stacks on launch", isOn: $restoreStacks)
+                Toggle("Add windows that fill a zone", isOn: $autoJoinStacks)
+                Footnote("A window that opens exactly in a zone joins its stack.")
             }
             Section("Tabs") {
-                Toggle("Show tabs when windows share a zone", isOn: $showAutomaticStackBar)
+                Toggle("Show tabs", isOn: $showAutomaticStackBar)
                     .disabled(stackStyle == .tabBar)
-                Toggle("Also show tabs for stacks in the background", isOn: $alwaysShow)
+                Toggle("Show tabs on every stack", isOn: $alwaysShow)
                     .disabled(!showAutomaticStackBar || stackStyle == .tabBar)
-                Footnote("Normally tabs appear only over the stack you’re working in. With this on, every stack with a window on screen shows its tabs. Tabs sit just above their stack’s window, so a window lying over the stack covers them too. A speaker on an app’s icon means the app is playing sound.")
-                Toggle("Show unread badges on tabs", isOn: $showBadges)
+                Footnote("Off: only the stack you’re using shows tabs.")
+                Picker("Close buttons", selection: $closeButtons) {
+                    ForEach(CloseButtonsPreference.Mode.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                }
+                Toggle("Drag tabs to other zones", isOn: $dragTabs)
+                Toggle("Unread badges", isOn: $showBadges)
                     .disabled(!showAutomaticStackBar && stackStyle != .tabBar)
-                Footnote("Badges mirror each app’s Dock badge. Multisway checks the Dock every few seconds while tabs are visible; turn this off for the least background activity.")
-                LabeledContent("Size") {
-                    Slider(value: $pillSize, in: StackAppearance.sizeRange, step: 0.05) { Text("Size") }
-                        .labelsHidden()
-                    Text(pillSize, format: .percent.precision(.fractionLength(0)))
-                        .monospacedDigit()
-                        .frame(width: 45, alignment: .trailing)
+                Toggle("Sound badge", isOn: $soundBadge)
+                    .disabled(!showAutomaticStackBar && stackStyle != .tabBar)
+                Footnote("A speaker shows on apps playing sound.")
+            }
+            Section("Pill") {
+                Picker("Position", selection: $pillPosition) {
+                    ForEach(StackPillPlacement.Position.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
                 }
-                LabeledContent("Opacity") {
-                    Slider(value: $pillOpacity, in: StackAppearance.opacityRange, step: 0.05) { Text("Opacity") }
-                        .labelsHidden()
-                    Text(pillOpacity, format: .percent.precision(.fractionLength(0)))
-                        .monospacedDigit()
-                        .frame(width: 45, alignment: .trailing)
-                }
+                .pickerStyle(.segmented)
+                Footnote("Moves every pill. You can still drag one elsewhere.")
+                percentSlider("Size", value: $pillSize, in: StackAppearance.sizeRange)
+                percentSlider("Opacity", value: $pillOpacity, in: StackAppearance.opacityRange)
                 Picker("Hover animation", selection: $hoverSpeed) {
                     Text("Relaxed").tag(1.4)
                     Text("Standard").tag(1.0)
@@ -445,17 +451,42 @@ private struct StacksPane: View {
                     Text("Instant").tag(0.4)
                 }
             }
+            Section("Tab Bar") {
+                Picker("Tab label alignment", selection: $tabLabelAlignment) {
+                    ForEach(StackPillPlacement.Position.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+                percentSlider("Opacity", value: $tabBarOpacity, in: StackAppearance.opacityRange)
+            }
         }
         .formStyle(.grouped)
         .onChange(of: showAutomaticStackBar) { _, _ in actions.stackBarChanged() }
         .onChange(of: autoJoinStacks) { _, _ in actions.autoJoinChanged() }
         .onChange(of: showBadges) { _, _ in actions.stackAppearanceChanged() }
+        .onChange(of: soundBadge) { _, _ in actions.stackAppearanceChanged() }
+        .onChange(of: closeButtons) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: pillSize) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: pillOpacity) { _, _ in actions.stackAppearanceChanged() }
+        .onChange(of: tabBarOpacity) { _, _ in actions.stackAppearanceChanged() }
+        .onChange(of: pillPosition) { _, _ in actions.stackAppearanceChanged() }
+        .onChange(of: tabLabelAlignment) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: hoverSpeed) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: alwaysShow) { _, _ in actions.pillModeChanged() }
         .onChange(of: stackStyle) { _, _ in actions.stackStyleChanged() }
         .onChange(of: parkHidden) { _, _ in actions.parkingChanged() }
+    }
+}
+
+extension View {
+    /// A slider with its value as a percentage beside it.
+    func percentSlider(_ title: String, value: Binding<Double>, in range: ClosedRange<Double>) -> some View {
+        LabeledContent(title) {
+            Slider(value: value, in: range, step: 0.05) { Text(title) }
+                .labelsHidden()
+            Text(value.wrappedValue, format: .percent.precision(.fractionLength(0)))
+                .monospacedDigit()
+                .frame(width: 45, alignment: .trailing)
+        }
     }
 }
 
@@ -471,22 +502,21 @@ private struct MovementPane: View {
     var body: some View {
         Form {
             Section("Drag to Snap") {
-                gesture("⇧", "Hold Shift while dragging a window’s title bar, then drop it on the highlighted zone.")
-                gesture("⇧⌘", "Add Command over the first zone and drag to another to span several zones.")
-                gesture("esc", "Press Escape, or release Shift before dropping, to leave the window where it is.")
+                gesture("⇧", "Hold while dragging a window to snap it.")
+                gesture("⇧⌘", "Add ⌘ to span several zones.")
+                gesture("esc", "Press to cancel.")
             }
             if MacTiling.available { MacTilingSection() }
             AppExclusionsSection()
             Section("Drag Out of a Zone") {
-                Toggle("Restore a window’s size when you drag it out of its zone", isOn: $restoreSize)
-                Footnote("When you let go, the window returns to the size it had before it was snapped. Windows that joined a stack on their own keep the zone’s size, because their earlier size isn’t known.")
+                Toggle("Restore size when dragged out", isOn: $restoreSize)
             }
             Section("Move and Resize from Anywhere") {
-                Toggle("Move windows by dragging inside them", isOn: $pointerMoveEnabled)
-                Toggle("Resize windows by right-click dragging inside them", isOn: $pointerResizeEnabled)
+                Toggle("Move by dragging anywhere", isOn: $pointerMoveEnabled)
+                Toggle("Resize by right-dragging", isOn: $pointerResizeEnabled)
                 HoldKeysRow(chord: $pointerMoveChord)
                     .disabled(!pointerMoveEnabled && !pointerResizeEnabled)
-                Footnote("Hold the keys before pressing the mouse button. Drag with the left button to move; while moving, hold ⇧ to snap, press Return to drop on the highlighted zone, or Escape to cancel. Drag with the right button to resize: the edge or corner nearest where you grab follows the pointer (the middle resizes from the bottom-right corner), and Escape puts the window back.")
+                Footnote("Hold the keys, then drag inside a window. Escape cancels.")
             }
             PointerExclusionsSection()
         }
@@ -513,7 +543,7 @@ private struct HoldKeysRow: View {
     private var shown: PointerMoveChord.Keys { edited ?? chord.keys }
 
     var body: some View {
-        LabeledContent("Hold to move or resize") {
+        LabeledContent("Keys to hold") {
             HStack(spacing: 4) {
                 ForEach(PointerMoveChord.Key.allCases) { key in
                     Toggle(isOn: binding(for: key)) {
@@ -580,9 +610,7 @@ private struct AppExclusionsSection: View {
                 entries.append(AppExclusions.Entry(bundleID: bundleID, name: name, rule: .snapping))
             }
         } header: {
-            Text("Snapping and Stacks: Apps to Leave Alone")
-        } footer: {
-            Footnote("Never snap or stack: the app’s windows are ignored by drags, shortcuts and menu commands. Don’t add to stacks automatically: you can still snap the app’s windows yourself. Moving and resizing from anywhere has its own list.")
+            Text("Apps to Leave Alone")
         }
         .onChange(of: entries) { _, value in AppExclusions.save(value) }
     }
@@ -606,9 +634,9 @@ private struct PointerExclusionsSection: View {
                 entries.append(PointerExclusions.Entry(bundleID: bundleID, name: name))
             }
         } header: {
-            Text("Move and Resize from Anywhere: Apps to Leave Alone")
+            Text("Apps to Skip When Dragging")
         } footer: {
-            Footnote("Holding the keys and dragging inside these apps’ windows is left to the app, for apps that use those keys and clicks themselves. Snapping and stacks still work for them.")
+            Footnote("Dragging inside these apps works as usual.")
         }
         .onChange(of: entries) { _, value in PointerExclusions.save(value) }
     }
@@ -706,20 +734,20 @@ private struct MacTilingSection: View {
             row("Tiled windows have margins", state.margins)
             VStack(alignment: .leading, spacing: 6) {
                 if state.tilesAtEdges || state.tilesAtMenuBar {
-                    Label("macOS tiles a window that is dragged to a screen edge or to the menu bar. Multisway snaps only while you hold ⇧, but if a drag near an edge makes both react, turn the macOS options off.", systemImage: "exclamationmark.triangle")
+                    Label("If macOS also tiles your drags, turn these off.", systemImage: "exclamationmark.triangle")
                 }
                 if state.optionDrag == true {
-                    Label("⌥-drag tiles with macOS; Multisway uses ⇧, so the two don’t clash. Avoid choosing ⌥ alone for Move from Anywhere.", systemImage: "info.circle")
+                    Label("Don’t use ⌥ alone to move from anywhere.", systemImage: "info.circle")
                 }
                 if state.margins == false {
-                    Label("With margins off, a window macOS tiles to a half exactly fills an Equal Halves zone, so it can join that zone’s stack automatically.", systemImage: "info.circle")
+                    Label("With margins off, tiled halves can join a stack.", systemImage: "info.circle")
                 }
             }
             .font(.footnote)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Footnote("Multisway only reads these settings and never changes them.")
+                Footnote("Multisway never changes these.")
                 Spacer()
                 Button("Open Desktop & Dock…") { MacTiling.openSettings() }
             }
@@ -780,13 +808,13 @@ private struct ShortcutsPane: View {
         Form {
             Section("Stacks") {
                 ForEach([HotKeyAction.previous, .next, .stackPicker], id: \.self) { recorderRow($0) }
-                Footnote("Choose Window in Stack opens the stack’s tabs for the keyboard: ←/→ to move, 1–9 to pick, type to filter, Return to open, Escape to close. Click a shortcut, then press the new key combination; × or Escape stops listening.")
+                Footnote("Click a shortcut, then press the new keys.")
             }
             Section("Move and Resize") {
                 ForEach([HotKeyAction.move(.left), .move(.right), .move(.up), .move(.down), .maximize, .restore], id: \.self) {
                     recorderRow($0)
                 }
-                Footnote("Moving into a zone that already holds windows adds the window to that stack. At the edge of a display, the window moves to the nearest zone on the next display. Restore takes the window out of its stack and gives it back the size and place it had before it was snapped.")
+                Footnote("Restore puts a window back as it was before snapping.")
             }
             Section("Zones") {
                 let zones = shortcuts.zones.sorted { $0.key < $1.key }
@@ -805,7 +833,7 @@ private struct ShortcutsPane: View {
                         }
                     }
                 }
-                LabeledContent("Add, change or remove them under each zone’s number") {
+                LabeledContent("Zone shortcuts") {
                     Button("Edit in Layout Editor…", action: actions.editLayouts)
                 }
             }
@@ -835,7 +863,7 @@ private struct PermissionsPane: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(granted ? "Multisway can arrange your windows" : "Multisway needs Accessibility access")
                             .font(.headline)
-                        Text(granted ? "Access is granted." : "Without it, snapping, stacks and shortcuts can’t move other apps’ windows.")
+                        Text(granted ? "Access is granted." : "Needed to move other apps’ windows.")
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -854,10 +882,10 @@ private struct PermissionsPane: View {
                 }
             }
             Section("What it’s used for") {
-                Label("Moving and resizing windows into zones", systemImage: "rectangle.split.2x1")
-                Label("Bringing the window you pick to the front of a stack", systemImage: "square.stack")
-                Label("Reading window titles and positions to label tabs", systemImage: "textformat")
-                Footnote("Multisway works entirely on this Mac. It makes no network connections and collects nothing.")
+                Label("Moving windows into zones", systemImage: "rectangle.split.2x1")
+                Label("Showing the window you pick", systemImage: "square.stack")
+                Label("Reading window titles for tabs", systemImage: "textformat")
+                Footnote("Nothing leaves your Mac.")
             }
         }
         .formStyle(.grouped)

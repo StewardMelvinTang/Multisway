@@ -361,6 +361,34 @@ extension WindowController {
     }
     #endif
 
+    /// Closes one stack window as its own close button would (an Accessibility press on that button), from
+    /// the × on its tab or the tab's menu. Not Quit: only that window. The window leaves its stack through
+    /// the usual window-destroyed path. A hidden (off-screen) window that is still there a moment later has
+    /// most likely asked to save in a sheet: it is shown, so the user sees the question.
+    func closeStackWindow(_ id: WindowID, in zone: ZoneID) {
+        queue.async {
+            guard self.permissionAvailable() else {
+                self.report("Enable Accessibility in Settings to control windows.")
+                return
+            }
+            guard let window = self.windows[id], self.stacks.zone(of: id) == zone else { return }
+            guard let button = self.attribute(window.element, kAXCloseButtonAttribute, as: AXUIElement.self),
+                  AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else {
+                self.report("This window can’t be closed from Multisway.")
+                return
+            }
+            self.log.notice("Close: pressed the close button of a window in \(zone.keys.joined(separator: "+"), privacy: .public)")
+            guard self.offscreen[id] != nil else { return }
+            self.queue.asyncAfter(deadline: .now() + .milliseconds(300)) {
+                guard self.windows[id] != nil, self.stacks.zone(of: id) == zone, self.offscreen[id] != nil,
+                      self.attribute(window.element, kAXRoleAttribute, as: String.self) != nil else { return }
+                self.log.notice("Close: the hidden window is still open (a sheet, most likely); showing it")
+                self.focusGeneration += 1
+                self.focus(window, id: id, in: zone, generation: self.focusGeneration, origin: nil, attempt: 0)
+            }
+        }
+    }
+
     func refitStacks() {
         let zones = refitZones
         refitZones.removeAll()

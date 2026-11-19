@@ -10,8 +10,26 @@ enum StackAppearance {
     static let sizeRange = 0.8...1.35
     static let opacityRange = 0.20...1.0
     static let defaultOpacity = 0.85
-    /// The tab bar is this much more opaque than the opacity setting, which is the pill’s.
+    /// The tab bar has its own opacity (`tabBarOpacityKey`). Before it had, the tab bar was this much more
+    /// opaque than the pill's setting; its value is seeded from that once, so nothing changes on upgrade.
     static let tabBarExtraOpacity = 0.2
+    static let tabBarOpacityKey = "tabBarOpacity"
+
+    static var pillOpacity: Double {
+        limit(UserDefaults.standard.object(forKey: opacityKey) as? Double ?? defaultOpacity, to: opacityRange)
+    }
+
+    static var tabBarOpacity: Double {
+        let stored = UserDefaults.standard.object(forKey: tabBarOpacityKey) as? Double
+        return limit(stored ?? min(1, pillOpacity + tabBarExtraOpacity), to: opacityRange)
+    }
+
+    /// Stores the tab bar's opacity the first time this version runs: the pill's setting plus 20 points,
+    /// as the tab bar looked before it had its own.
+    static func seedTabBarOpacity() {
+        guard UserDefaults.standard.object(forKey: tabBarOpacityKey) == nil else { return }
+        UserDefaults.standard.set(tabBarOpacity, forKey: tabBarOpacityKey)
+    }
     /// Multiplies the pill's hover animation time: below 1 is quicker.
     static let hoverSpeedKey = "stackPillHoverSpeed"
 
@@ -90,6 +108,84 @@ enum BadgePreference {
 
     static var enabled: Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? true
+    }
+}
+
+/// The × on each tab (tab bar) or app icon (expanded pill) that closes that window: never, while the
+/// pointer is over that tab, or always. Default: on hover.
+enum CloseButtonsPreference {
+    static let key = "stackCloseButtons"
+
+    enum Mode: String, CaseIterable, Sendable {
+        case off, hover, always
+
+        var label: String {
+            switch self {
+            case .off: "Off"
+            case .hover: "On hover"
+            case .always: "Always"
+            }
+        }
+    }
+
+    static var current: Mode {
+        get { UserDefaults.standard.string(forKey: key).flatMap(Mode.init(rawValue:)) ?? .hover }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
+    }
+}
+
+/// Where a pill sits along the top of its zone until it is dragged. Changing it moves every pill there.
+enum PillPositionPreference {
+    static let key = "pillPosition"
+
+    static var current: StackPillPlacement.Position {
+        UserDefaults.standard.string(forKey: key).flatMap(StackPillPlacement.Position.init(rawValue:)) ?? .center
+    }
+}
+
+/// How the icon and title sit inside each tab of the tab bar. Default: centred.
+enum TabLabelAlignmentPreference {
+    static let key = "tabLabelAlignment"
+
+    static var current: StackPillPlacement.Position {
+        UserDefaults.standard.string(forKey: key).flatMap(StackPillPlacement.Position.init(rawValue:)) ?? .center
+    }
+}
+
+extension StackPillPlacement.Position {
+    var label: String {
+        switch self {
+        case .left: "Left"
+        case .center: "Center"
+        case .right: "Right"
+        }
+    }
+
+    var alignment: Alignment {
+        switch self {
+        case .left: .leading
+        case .center: .center
+        case .right: .trailing
+        }
+    }
+}
+
+/// The speaker on the icons of apps playing sound. Off stops listening to Core Audio altogether.
+enum SoundBadgePreference {
+    static let key = "showSoundBadge"
+
+    static var enabled: Bool {
+        UserDefaults.standard.object(forKey: key) == nil ? true : UserDefaults.standard.bool(forKey: key)
+    }
+}
+
+/// Dragging a tab, or an app on the pill, to another zone. Off: tabs are only clicked, and the pill's
+/// apps move the pill as the rest of it does.
+enum TabDragPreference {
+    static let key = "dragTabsToZones"
+
+    static var enabled: Bool {
+        UserDefaults.standard.object(forKey: key) == nil ? true : UserDefaults.standard.bool(forKey: key)
     }
 }
 
@@ -228,8 +324,8 @@ enum AppExclusions {
 
         var label: String {
             switch self {
-            case .snapping: "Never snap or stack"
-            case .autoJoin: "Don’t add to stacks automatically"
+            case .snapping: "Ignore completely"
+            case .autoJoin: "No automatic stacking"
             }
         }
     }

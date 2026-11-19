@@ -209,6 +209,12 @@ extension MultiswayApp {
                 menu.addItem(item)
             }
             menu.addItem(.separator())
+            let close = NSMenuItem(title: "Close Window", action: #selector(self.tabMenuClose(_:)), keyEquivalent: "")
+            close.target = self
+            close.representedObject = TabMenuChoice(id: id, zone: zone, side: nil)
+            close.image = Self.menuSymbol("xmark")
+            menu.addItem(close)
+            menu.addItem(.separator())
             let edit = NSMenuItem(title: "Edit Zones…", action: #selector(self.editZonesFromMenu(_:)), keyEquivalent: "")
             edit.target = self
             edit.representedObject = zone.display
@@ -319,6 +325,12 @@ extension MultiswayApp {
         edit.image = Self.menuSymbol("rectangle.split.3x1")
         menu.addItem(edit)
         menu.popUp(positioning: nil, at: point, in: view)
+    }
+
+    /// The tab menu's Close Window: the same action as the × on the tab.
+    @objc func tabMenuClose(_ item: NSMenuItem) {
+        guard let choice = item.representedObject as? TabMenuChoice else { return }
+        windows.closeStackWindow(choice.id, in: choice.zone)
     }
 
     @objc func dividerMenuCombine(_ item: NSMenuItem) {
