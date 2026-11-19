@@ -497,7 +497,8 @@ struct CoreChecks {
         precondition(entry.update(pointer: CGPoint(x: 1110, y: 60)) == .pending)
         precondition(entry.update(pointer: CGPoint(x: 1123.9, y: 52)) == .pending)
         precondition(entry.release == .click)
-        // 24 pt lifts; the pill never moves first, and a lift stays a lift back over the press point.
+        // 24 pt lifts; the pill never moves first, and with no tab bar or pill
+        // to drag back to, a lift stays a lift back over the press point.
         precondition(entry.update(pointer: CGPoint(x: 1124, y: 52)) == .lifted)
         precondition(entry.update(pointer: press) == .lifted)
         precondition(entry.release == .drop)
@@ -544,6 +545,36 @@ struct CoreChecks {
                 precondition(cancelled.release == .nothing)
             }
         }
+
+        // Dragging a lifted entry back over its tab bar or pill (6 pt around it counts) undoes the lift.
+        let bar = CGRect(x: 1000, y: 40, width: 600, height: 30)
+        var back = TabLiftGesture(source: .entry, press: press, home: bar)
+        precondition(back.update(pointer: CGPoint(x: 1100, y: 120)) == .lifted)
+        precondition(back.update(pointer: CGPoint(x: 1300, y: 300)) == .lifted)
+        precondition(back.update(pointer: CGPoint(x: 1300, y: 75.9)) == .docked)    // inside the tolerance
+        precondition(back.release == .nothing)                                       // not a click, nor a drop
+        precondition(back.update(pointer: CGPoint(x: 1450, y: 55)) == .docked)       // sliding along the bar
+        // Out again: 24 pt past the last point over the bar lifts it again.
+        precondition(back.update(pointer: CGPoint(x: 1450, y: 78.9)) == .docked)    // outside, 23.9 pt
+        precondition(back.update(pointer: CGPoint(x: 1450, y: 79)) == .lifted)       // 24 pt
+        precondition(back.release == .drop)
+        precondition(back.update(pointer: CGPoint(x: 1450, y: 50)) == .docked)       // and back once more
+        // A pull along the bar lifts as before; it docks only once it has been outside the bar.
+        var along = TabLiftGesture(source: .entry, press: press, home: bar)
+        precondition(along.update(pointer: CGPoint(x: 1130, y: 52)) == .lifted)
+        precondition(along.update(pointer: CGPoint(x: 1200, y: 60)) == .lifted)
+        precondition(along.update(pointer: CGPoint(x: 1200, y: 200)) == .lifted)
+        precondition(along.update(pointer: CGPoint(x: 1200, y: 60)) == .docked)
+        // Escape while out stays cancelled even back over the bar.
+        var escaped = TabLiftGesture(source: .entry, press: press, home: bar)
+        escaped.update(pointer: CGPoint(x: 1100, y: 200))
+        escaped.cancel()
+        precondition(escaped.update(pointer: CGPoint(x: 1100, y: 52)) == .cancelled)
+        // The grip moves the pill wherever it goes, over its old place too.
+        var gripHome = TabLiftGesture(source: .grip, press: press, home: bar)
+        precondition(gripHome.update(pointer: CGPoint(x: 1100, y: 200)) == .movingPill)
+        precondition(gripHome.update(pointer: press) == .movingPill)
+        precondition(gripHome.release == .pillMoved)
 
         // Where the drop goes: another zone (or a span) yes; no zone, or the window's own zone, cancels.
         let source = ZoneID(display: "a", key: "left")

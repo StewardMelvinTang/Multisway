@@ -984,9 +984,12 @@ private final class StackPill: NSObject {
         guard !pressOnClose, let snapshot = model.snapshot, !picking, dropSession == nil else { return }
         pressedChoice = tabIndex(at: location).flatMap { snapshot.choices[safe: $0] }
         let dragsOut = TabDragPreference.enabled
+        // Where a lifted entry can be dragged back to: the tab bar, or the pill as it is when expanded
+        // (it is, under the pointer), so it stays the same size if it collapses during the drag.
+        let home = tabBar ? panel?.frame : pillFrame.union(frame(expansion: 1, docking: dockTarget))
         if tabBar {
             guard pressedChoice != nil, dragsOut else { return }
-            gesture = TabLiftGesture(source: .entry, press: pointer)
+            gesture = TabLiftGesture(source: .entry, press: pointer, home: home)
             return
         }
         // The pill's end without the buttons (left, or top when docked) is a grip even over the first icon.
@@ -999,7 +1002,7 @@ private final class StackPill: NSObject {
             pressedChoice = nil
             pressOnEndGrip = true
         }
-        gesture = TabLiftGesture(source: source, press: pointer)
+        gesture = TabLiftGesture(source: source, press: pointer, home: home)
     }
 
     /// The pointer moved with the button down. Returns the press's phase (nil when no press is tracked).
@@ -1008,8 +1011,17 @@ private final class StackPill: NSObject {
         let before = gesture.phase
         let phase = gesture.update(pointer: pointer)
         self.gesture = gesture
-        if phase == .lifted {
-            if before != .lifted { liftPressedTab(at: pointer) } else { lift?.move(to: pointer) }
+        switch (before, phase) {
+        case (.lifted, .lifted):
+            lift?.move(to: pointer, overHome: gesture.isHome(pointer))
+        case (_, .lifted):
+            liftPressedTab(at: pointer)
+        case (.lifted, .docked):
+            // Dragged back over its tab bar or pill: the lift is undone at once; the press goes on.
+            if let id = pressedChoice?.id, lift?.window == id { lift?.putBack() }
+            model.lifted = nil
+        default:
+            break
         }
         return self.gesture?.phase
     }
@@ -1040,7 +1052,7 @@ private final class StackPill: NSObject {
         pressedChoice = nil
         switch release {
         case .drop:
-            let dropped = lift?.window == lifted && lift?.finish(at: pointer) == true
+            let dropped = lift?.window == lifted && lift?.finish(at: pointer, overHome: gesture.isHome(pointer)) == true
             if dropped, let lifted {
                 // The tab stays dimmed until its window has left this stack (`update`), or a moment passes.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
@@ -1268,7 +1280,7 @@ private final class StackPill: NSObject {
             // the stack picker is open, and then the pill moves as before). A press on a × moves nothing.
             switch pressMoved(to: pointer) {
             case .movingPill?, nil: moveDrag(to: pointer)
-            case .pending?, .lifted?, .cancelled?: break
+            case .pending?, .lifted?, .docked?, .cancelled?: break
             }
         case .leftMouseUp:
             pressOnClose = false
@@ -1928,11 +1940,13 @@ private struct StackBarContent: View {
         .buttonStyle(.plain)
         .frame(width: width, height: rowHeight)
         .overlay(alignment: .topLeading) {
-            // Beside the tab's button, not inside it, at the icon's top-right corner.
-            if closeShown {
+            // Beside the tab's button, not inside it, at the icon's top-right corner. It shows from three
+            // quarters of the pill's expansion and fades in over the rest of it, rather than popping.
+            FadingClose(shown: closeShown, animated: model.closeButtons == .hover) {
                 CloseButton(model: model, id: choice.id, title: choice.title, size: StackBarModel.pillCloseSize * scale) {
                     onClose(choice.id)
                 }
+                .opacity(min(1, max(0, (model.expansion - 0.75) / 0.25)))
                 .offset(x: closeOrigin.x, y: closeOrigin.y)
             }
         }
@@ -2107,7 +2121,7 @@ private struct TabBarContent: View {
         .frame(width: width, height: barHeight)
         .overlay(alignment: .trailing) {
             // Beside the tab's button, not inside it, at the tab's right end.
-            if closeShown {
+            FadingClose(shown: closeShown, animated: model.closeButtons == .hover) {
                 CloseButton(model: model, id: choice.id, title: choice.title, size: 16) { onClose(choice.id) }
                     .padding(.trailing, 8)
             }
@@ -2162,6 +2176,22 @@ private struct CloseButton: View {
         }
         .help("Close Window")
         .accessibilityLabel("Close \(title)")
+    }
+}
+
+/// A tab's ×, shown while `shown`. In On hover mode (`animated`) it fades in over 0.14 s and out over
+/// 0.1 s, opacity only; with Always it is simply there. It is in place, and can be clicked, from the
+/// moment it is shown: the fade only changes how it is drawn. Nothing runs once the fade is over.
+private struct FadingClose<Content: View>: View {
+    let shown: Bool
+    let animated: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ZStack {
+            if shown { content().transition(.opacity) }
+        }
+        .animation(animated ? .easeOut(duration: shown ? 0.14 : 0.1) : nil, value: shown)
     }
 }
 

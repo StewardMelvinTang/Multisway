@@ -8,7 +8,10 @@ import CoreGraphics
 /// - the rest of the pill (the end with the close and style buttons, the first few points at the other
 ///   end, its edges and padding) is its grip: it moves the pill once the pointer has gone `gripMove`,
 ///   and never lifts.
-/// A lift lasts until the button is released; Escape cancels it. Points share one coordinate space.
+/// A lift lasts until the button is released; Escape cancels it. Like a browser tab dragged back into its
+/// tab bar, bringing a lifted entry back over its own tab bar or pill (`home`) undoes the lift while the
+/// button is still down: it is docked, and letting go there does nothing. Pulling it out again lifts it
+/// again, `entryLift` past the last point over `home`. Points share one coordinate space.
 struct TabLiftGesture: Equatable, Sendable {
     enum Source: Equatable, Sendable {
         case entry
@@ -19,6 +22,8 @@ struct TabLiftGesture: Equatable, Sendable {
         case pending
         case movingPill
         case lifted
+        /// A lifted entry brought back over `home`: no lift, and no click.
+        case docked
         case cancelled
     }
 
@@ -30,7 +35,7 @@ struct TabLiftGesture: Equatable, Sendable {
         case pillMoved
         /// A lifted window: drop it where the pointer is (no zone there, or the source zone, cancels).
         case drop
-        /// Cancelled with Escape: nothing happens, and the click is suppressed.
+        /// Cancelled with Escape, or a lift brought back home: nothing happens, and the click is suppressed.
         case nothing
     }
 
@@ -41,6 +46,8 @@ struct TabLiftGesture: Equatable, Sendable {
     /// there. Nothing is drawn for it: the first icon keeps its place.
     static let endGripFraction: CGFloat = 0.03
     static let endGripMinimum: CGFloat = 8
+    /// How far around `home` still counts as over it.
+    static let homeTolerance: CGFloat = 6
 
     static func endGrip(length: CGFloat) -> CGFloat {
         max(endGripMinimum, length * endGripFraction)
@@ -54,20 +61,56 @@ struct TabLiftGesture: Equatable, Sendable {
 
     let source: Source
     let press: CGPoint
+    /// The tab bar or pill the entry belongs to, as it was when pressed (an expanded pill keeps that
+    /// frame even if it collapses during the drag). Nil: there is nothing to drag back to.
+    let home: CGRect?
     private(set) var phase: Phase = .pending
+    /// A lift is only undone over `home` after the pointer has been outside it, so a pull along the tab
+    /// bar still lifts.
+    private var leftHome = false
+    /// While docked: the last point over `home`, from which a new pull is measured.
+    private var dockedAt: CGPoint?
 
-    init(source: Source, press: CGPoint) {
+    init(source: Source, press: CGPoint, home: CGRect? = nil) {
         self.source = source
         self.press = press
+        self.home = home
+    }
+
+    /// Whether `pointer` is over `home`, with `homeTolerance` around it.
+    func isHome(_ pointer: CGPoint) -> Bool {
+        home?.insetBy(dx: -Self.homeTolerance, dy: -Self.homeTolerance).contains(pointer) ?? false
     }
 
     @discardableResult
     mutating func update(pointer: CGPoint) -> Phase {
-        guard phase == .pending else { return phase }
-        let travel = hypot(pointer.x - press.x, pointer.y - press.y)
-        switch source {
-        case .entry: if travel >= Self.entryLift { phase = .lifted }
-        case .grip: if travel >= Self.gripMove { phase = .movingPill }
+        switch phase {
+        case .pending:
+            let travel = hypot(pointer.x - press.x, pointer.y - press.y)
+            switch source {
+            case .entry:
+                if travel >= Self.entryLift {
+                    phase = .lifted
+                    leftHome = !isHome(pointer)
+                }
+            case .grip: if travel >= Self.gripMove { phase = .movingPill }
+            }
+        case .lifted:
+            if !isHome(pointer) {
+                leftHome = true
+            } else if leftHome {
+                phase = .docked
+                dockedAt = pointer
+            }
+        case .docked:
+            if isHome(pointer) {
+                dockedAt = pointer
+            } else if let dockedAt, hypot(pointer.x - dockedAt.x, pointer.y - dockedAt.y) >= Self.entryLift {
+                phase = .lifted
+                self.dockedAt = nil
+            }
+        case .movingPill, .cancelled:
+            break
         }
         return phase
     }
@@ -82,7 +125,7 @@ struct TabLiftGesture: Equatable, Sendable {
         case .pending: return .click
         case .movingPill: return .pillMoved
         case .lifted: return .drop
-        case .cancelled: return .nothing
+        case .docked, .cancelled: return .nothing
         }
     }
 

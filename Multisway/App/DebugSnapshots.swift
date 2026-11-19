@@ -523,8 +523,10 @@ enum DebugSnapshots {
                     if step.hasPrefix("closetab:"), let display = app.layoutDisplay {
                         // "closetab:right:1": hovers tab 1 of the stack in zone "right" until its × shows, then
                         // clicks the × with real mouse events (only if the window on top there is Multisway's).
+                        // "closetab:right:1:fast" then hovers the next tab until that × has faded out, and clicks
+                        // tab 1's × 30 ms after the pointer reaches it, while it is still fading in.
                         let parts = step.split(separator: ":").map(String.init)
-                        guard parts.count == 3, let index = Int(parts[2]) else { continue }
+                        guard parts.count == 3 || parts.count == 4, let index = Int(parts[2]) else { continue }
                         let zone = ZoneID(display: display, keys: parts[1].split(separator: "+").map(String.init))
                         let top = NSScreen.screens.first?.frame.maxY ?? 0
                         print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
@@ -545,6 +547,13 @@ enum DebugSnapshots {
                         }
                         func grown(_ i: Int) -> CGFloat { point.x - CGFloat(6 - i) * 3 }
                         try? await Task.sleep(for: .milliseconds(200))
+                        if parts.count == 4, let other = app.stackBar.debugTabCenter(zone, index: index == 0 ? 1 : index - 1) {
+                            move(CGPoint(x: other.x, y: top - other.y))
+                            try? await Task.sleep(for: .milliseconds(400))
+                            print("CLOSETAB away " + app.stackBar.debugHoveringClose(zone)); fflush(stdout)
+                            move(point)
+                            try? await Task.sleep(for: .milliseconds(30))
+                        }
                         if refusesPress(at: point) { continue }
                         print(String(format: "CLOSETAB click at (%.0f,%.0f) ", point.x, point.y) + app.stackBar.debugHoveringClose(zone)); fflush(stdout)
                         for type in [CGEventType.leftMouseDown, .leftMouseUp] {
@@ -671,7 +680,8 @@ enum DebugSnapshots {
                         // "tabdrag:right:1:left": presses tab 1 of the stack in zone "right" ("u" is the first
                         // unselected tab) and drags it with real mouse events to the middle of zone "left",
                         // then lets go. Instead of a zone: "same" (the middle of its own zone), "nowhere"
-                        // (the menu bar), "esc" (to the middle of the display's other half, Escape, then let go),
+                        // (the menu bar), "esc" (to the middle of the display's other half, Escape, then let go), "back"
+                        // and "backout" (out to the other half and back onto the tab; and out again),
                         // "twitch" (10 pt, a click) and "inside" (200 pt down within the zone: a pill move). Tab
                         // "bg" presses the pill's leading padding, "edge" 6 pt in from its end without buttons (the
                         // end grip, over the first cell), "close" and "style" its buttons, instead of a
@@ -723,7 +733,12 @@ enum DebugSnapshots {
                         let otherHalf = CGPoint(x: own.x < screen.usableBounds.midX ? screen.usableBounds.maxX - 200
                                                     : screen.usableBounds.minX + 200, y: screen.usableBounds.midY)
                         let end: CGPoint
+                        // "back" drags out to the display's other half and back onto the tab, then lets go;
+                        // "backout" goes out, back, and out again before letting go.
+                        var waypoints: [CGPoint] = []
                         switch parts[3] {
+                        case "back": waypoints = [otherHalf]; end = start
+                        case "backout": waypoints = [otherHalf, start]; end = otherHalf
                         case "same": end = own
                         case "nowhere": end = CGPoint(x: screen.bounds.midX, y: screen.bounds.minY + 4)
                         case "esc": end = otherHalf
@@ -741,14 +756,19 @@ enum DebugSnapshots {
                         post(.leftMouseDown, start)
                         try? await Task.sleep(for: .milliseconds(120))
                         let steps = parts[3] == "twitch" ? 4 : parts[3] == "click" ? 0 : 40
-                        for i in stride(from: 1, through: steps, by: 1) {
-                            let t = CGFloat(i) / CGFloat(steps)
-                            post(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
-                            try? await Task.sleep(for: .milliseconds(16))
-                            if i == steps / 2 || i == steps {
-                                print("TABDRAG at \(i)/\(steps) ghost=\(app.stackBar.lift.isActive) preview=\(app.showingDragPreview)")
-                                fflush(stdout)
+                        var from = start
+                        for (leg, to) in (waypoints + [end]).enumerated() {
+                            for i in stride(from: 1, through: steps, by: 1) {
+                                let t = CGFloat(i) / CGFloat(steps)
+                                post(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t))
+                                try? await Task.sleep(for: .milliseconds(16))
+                                if i == steps / 2 || i == steps {
+                                    print("TABDRAG leg \(leg) at \(i)/\(steps) ghost=\(app.stackBar.lift.isActive) preview=\(app.showingDragPreview)")
+                                    fflush(stdout)
+                                }
                             }
+                            from = to
+                            if !waypoints.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
                         }
                         try? await Task.sleep(for: .milliseconds(250))
                         if parts[3] == "esc" {

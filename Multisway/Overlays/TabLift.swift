@@ -8,6 +8,7 @@ import SwiftUI
 /// Shift drag shows, chosen by the same selection (`DragSnapSelection`: ⌘ spans zones, other displays
 /// use their own layouts). Dropping there sends the window through Send to Stack's path; dropping on the
 /// window's own zone, where there is no zone, or pressing Escape puts the ghost back and changes nothing.
+/// So does bringing it back over its own tab bar or pill while the button is down (`putBack`).
 /// Nothing runs between lifts: the panel and the Escape monitors exist only while one is in progress.
 @MainActor
 final class TabLift {
@@ -65,7 +66,8 @@ final class TabLift {
         move(to: pointer)
     }
 
-    func move(to pointer: CGPoint) {
+    /// `overHome`: the pointer is over the window's own tab bar or pill, where no zone is picked.
+    func move(to pointer: CGPoint, overHome: Bool = false) {
         guard let item else { return }
         if CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(kVK_Escape)) {
             cancel()
@@ -77,16 +79,16 @@ final class TabLift {
         // The zone picker of a Shift drag, without having to hold Shift; ⌘ still spans zones.
         let flags = CGEventSource.flagsState(.combinedSessionState).union(.maskShift)
         let region = selection.update(at: point, flags: flags, layout: layouts, displays: displays, moving: true)
-        target = TabLiftGesture.destination(region?.id, source: item.zone)
+        target = overHome ? nil : TabLiftGesture.destination(region?.id, source: item.zone)
         preview(target == nil ? nil : region)
     }
 
     /// The button was released at `pointer`: drops the window on the zone under it (true), or puts it
     /// back (false).
     @discardableResult
-    func finish(at pointer: CGPoint) -> Bool {
+    func finish(at pointer: CGPoint, overHome: Bool = false) -> Bool {
         guard let item else { return false }
-        move(to: pointer)
+        move(to: pointer, overHome: overHome)
         guard self.item != nil else { return false }    // Escape was down at the release.
         guard let target else {
             end(cancelled: true, notify: false)
@@ -95,6 +97,13 @@ final class TabLift {
         end(cancelled: false, notify: false)
         drop(item.zone, item.window, target)
         return true
+    }
+
+    /// The window was dragged back over its own tab bar or pill: the ghost flies back into its tab, the
+    /// zone picker hides, and the press goes on (a pull out again starts a new lift).
+    func putBack() {
+        guard item != nil else { return }
+        end(cancelled: true, notify: false)
     }
 
     /// Escape, or the stack went away: nothing moves.
