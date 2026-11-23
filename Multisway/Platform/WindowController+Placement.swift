@@ -40,11 +40,20 @@ extension WindowController {
                                 interactive: interactive, rollback: false)
         guard displaysAreCurrent else { return }
         var keptOwnSize = false
+        if placedFrame == nil, !interactive, displaysAreCurrent {
+            // A slow app may apply the size a moment later; that isn't a refusal.
+            placedFrame = awaitFrame(of: focused, at: target)
+        }
         if placedFrame == nil, interactive, let current = readFrame(of: focused, timeout: 0.25) {
             // A drop checks the frame within a few milliseconds. A slow app (Electron apps, for one)
             // may still be resizing then, which is not a refusal. Ask once more and wait properly
             // before deciding that the window keeps its own size.
             placedFrame = place(focused, from: current, at: target, rollback: false)
+            guard displaysAreCurrent else { return }
+        }
+        if placedFrame == nil, !interactive, let current = readFrame(of: focused, timeout: 0.25) {
+            // An app that sizes in steps may have rounded up past the usable area (under the Dock).
+            placedFrame = stepDown(focused, from: current, asked: target, before: original.size, usable: display.usableBounds)
             guard displaysAreCurrent else { return }
         }
         if placedFrame == nil {
@@ -282,9 +291,24 @@ extension WindowController {
         return .applied
     }
 
+    /// `summary`: log one line for this pass (a display recovery): the usable area used and what each window did.
     func reflow(_ layout: DisplayLayouts, displays: [WindowDisplay], all: Bool = false,
-                        pendingOnly: Bool = false, pid: pid_t? = nil) {
+                        pendingOnly: Bool = false, pid: pid_t? = nil, summary: Bool = false) {
         guard let primary = displays.first, displaysAreCurrent else { return }
+        // After an interrupted recovery, member frames and `settledDisplays` no longer agree: place them all.
+        let everyWindow = all || (!pendingOnly && reflowInterrupted)
+        var placedCount = 0, inPlace = 0, keptOwnSize = 0, waiting = 0
+        defer {
+            if !displaysAreCurrent {
+                if !pendingOnly { reflowInterrupted = true }
+                if summary {
+                    log.notice("Recovery: interrupted by a newer display change after placing \(placedCount, privacy: .public) window(s); the next recovery places every window")
+                }
+            } else if summary {
+                let usable = displays.map { Self.text($0.usableBounds) }.joined(separator: "; ")
+                log.notice("Recovery: usable \(usable, privacy: .public)\(everyWindow ? " (every window)" : "", privacy: .public): placed \(placedCount, privacy: .public), already in place \(inPlace, privacy: .public), kept their own size \(keptOwnSize, privacy: .public), waiting \(waiting, privacy: .public)")
+            }
+        }
         var constrained = false
         var changed = false
         if !pendingOnly {
@@ -301,8 +325,11 @@ extension WindowController {
             }
         }
 
+        // Each stack's selection first: the windows that can be seen settle first.
         let placements = stacks.occupiedZones.flatMap { zone in
             stacks.members(in: zone).map { (zone, $0) }
+        }.sorted { first, second in
+            (stacks.selectedWindow(in: first.0) == first.1.id) && (stacks.selectedWindow(in: second.0) != second.1.id)
         }
         for (source, member) in placements {
             guard displaysAreCurrent else { return }
@@ -329,47 +356,53 @@ extension WindowController {
                    let openWindows = attribute(application(window.pid), kAXWindowsAttribute, as: [AXUIElement].self),
                    !openWindows.contains(where: { CFEqual($0, window.element) }) {
                     trace("reflow: pid \(window.pid) closed and not in its app's windows → removed")
-                    remove(member.id)
+                    remove(member.id, reason: "closed")
                 } else {
                     trace("reflow: pid \(window.pid) reads as closed → pending (locked=\(screenLocked))")
                     pendingRecovery.insert(member.id)
+                    waiting += 1
                 }
                 continue
             case .parked, .unavailable:
                 pendingRecovery.insert(member.id)
+                waiting += 1
                 continue
             }
             if member.isResized {
-                stacks.reconcile(member.id, observedFrame: observed)
-                if stacks.member(member.id) == nil { remove(member.id) }
+                let zoneFrame = layout.layout(for: source.display).region(source, in: destination.usableBounds)?.frame
+                stacks.reconcile(member.id, observedFrame: observed, zoneFrame: zoneFrame, movedByUser: false)
                 if stacks.member(member.id)?.isResized != false {
                     if geometryChanged || layoutChanged, stacks.member(member.id) != nil { pendingRecovery.insert(member.id) }
+                    waiting += 1
                     continue
                 }
                 changed = true
             }
-            guard all || geometryChanged || layoutChanged || pendingRecovery.contains(member.id)
-                    || !observed.matchesWindowFrame(member.frame) else { continue }
+            guard everyWindow || geometryChanged || layoutChanged || pendingRecovery.contains(member.id)
+                    || !observed.matchesWindowFrame(member.frame) else { inPlace += 1; continue }
             guard let zoneFrame = selected.region(source, in: destination.usableBounds)?.frame, !zoneFrame.isEmpty else { continue }
             // A window that keeps its own size is asked for that size, so it is not nudged on every reflow.
             let target = fittedFrame(for: member.id, zone: stackFrame(source, zoneFrame: zoneFrame),
                                      within: zoneFrame, on: destination)
-            let placed = place(window, from: observed, at: target, rollback: false)
+            // A slow app gets a moment before its size counts as refused (`placeConfirmed`).
+            let result = placeConfirmed(window, from: observed, at: target, usable: destination.usableBounds, context: "reflow")
             guard displaysAreCurrent else { return }
-            if let placed {
+            if let placed = result.placed {
                 stacks.updateFrame(of: member.id, in: source, to: placed)
                 pendingRecovery.remove(member.id)
                 changed = true
+                placedCount += 1
                 continue
             }
 
             // An app may enforce a larger minimum than the zone. Keep its real size and
             // prioritize an accessible title bar if the system left it offscreen.
-            guard case .frame(let current) = frame(of: window) else {
+            guard let current = result.obtained ?? readFrame(of: window) else {
                 pendingRecovery.insert(member.id)
+                waiting += 1
                 continue
             }
-            learnLimit(member.id, requested: target.size, actual: current.size)
+            learnLimit(member.id, requested: target.size, actual: current.size, minimumOnly: true)
             let reachable = StackFrames.keptSizeFrame(size: current.size, target: target, zone: zoneFrame, on: destination)
             let rescued = place(window, from: current, at: reachable)
                 ?? (destination.hasReachableTitleBar(current) ? current : nil)
@@ -379,14 +412,17 @@ extension WindowController {
                 pendingRecovery.remove(member.id)
                 constrained = true
                 changed = true
+                keptOwnSize += 1
             } else {
                 pendingRecovery.insert(member.id)
+                waiting += 1
             }
         }
         guard displaysAreCurrent else { return }
         if !pendingOnly {
             settledDisplays = displays
             settledLayouts = layout
+            reflowInterrupted = false
         }
         if changed { notifyStackChanged() }
         if constrained {

@@ -271,7 +271,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         stackBar.readWindowNumbers = { done in numbers.selectedWindowNumbers(completion: done) }
         if Self.persistsStacks {
             let key = Self.stackKey
-            windows.saveStackData = { data in UserDefaults.standard.set(data, forKey: key) }
+            windows.saveStackData = { data in MultiswayApp.stackDefaults.set(data, forKey: key) }
         }
 
         menu.addItem(.separator())
@@ -525,7 +525,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
 
     /// The stacks saved when Multisway last quit, or nil.
     func savedStacks() -> SavedStacks? {
-        guard Self.persistsStacks, let data = UserDefaults.standard.data(forKey: Self.stackKey) else { return nil }
+        guard Self.persistsStacks, let data = Self.stackDefaults.data(forKey: Self.stackKey) else { return nil }
         return try? JSONDecoder().decode(SavedStacks.self, from: data)
     }
 
@@ -537,6 +537,16 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         #endif
         return SavedStacks.key
     }
+
+    /// Where the stacks are saved: the app's own defaults, or, for the Debug runner with its own key, a
+    /// throwaway domain (`com.multisway.app.debug-runner`), so test stacks never land in the user's settings.
+    nonisolated(unsafe) static let stackDefaults: UserDefaults = {
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "MultiswayDebugStackKey") != nil,
+           let runner = UserDefaults(suiteName: "com.multisway.app.debug-runner") { return runner }
+        #endif
+        return UserDefaults.standard
+    }()
 
     /// False for the Debug runner when it is told not to save anything (unless it has its own key).
     static var persistsStacks: Bool {

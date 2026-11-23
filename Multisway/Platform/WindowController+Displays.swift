@@ -45,8 +45,15 @@ extension WindowController {
                 self.log.notice("Parking: displays changed; \(self.offscreen.count, privacy: .public) parked window(s) come back")
                 self.offscreen.removeAll()
             }
+            // What windows refused, and the limits they showed, belong to the old usable area: the Dock coming
+            // back gives a zone the frame it had before it hid, and a window that refused it once must be
+            // asked again.
+            self.refusals.removeAll()
+            self.lastRefit.removeAll()
+            self.overflowRefits.removeAll()
+            self.sizeLimits.removeAll()
             if self.permissionAvailable() {
-                self.reflow(layout, displays: displays)
+                self.reflow(layout, displays: displays, summary: true)
             } else if self.windows.isEmpty {
                 self.settledDisplays = displays
                 self.settledLayouts = layout
@@ -61,6 +68,8 @@ extension WindowController {
             if settled {
                 self.notifyStackChanged()
                 self.retryRecovery(layout, displays: displays, revision: revision)
+                // Windows that took their new frames late, or not at all, are fitted once things settle.
+                self.scheduleRefit(Set(self.stacks.occupiedZones), delay: 700)
             }
         }
     }
@@ -150,8 +159,9 @@ extension WindowController {
     func appTerminated(_ pid: pid_t) {
         queue.async {
             self.adoptionScans[pid] = nil
+            self.appsShowingParkedWindows.remove(pid)
             for id in self.windows.keys.filter({ self.windows[$0]?.pid == pid }) {
-                self.remove(id)
+                self.remove(id, reason: "its app quit")
             }
         }
     }

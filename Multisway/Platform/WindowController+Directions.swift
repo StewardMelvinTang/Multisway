@@ -144,7 +144,7 @@ extension WindowController {
             if let display, !display.hasReachableTitleBar(back) {
                 back = display.reachableFrame(size: back.size, near: back.origin)
             }
-            remove(id)
+            remove(id, reason: "restored to its own size (Restore)")
             _ = place(focused, from: current, at: back, rollback: false)
             return
         }

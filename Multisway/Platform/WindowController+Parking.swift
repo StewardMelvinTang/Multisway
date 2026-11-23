@@ -22,10 +22,12 @@ extension WindowController {
         var home: CGRect
         /// When its app last moved it from its parking place (uptime), to tell an app that insists.
         var movedByApp: [TimeInterval] = []
+        /// When it was parked (uptime): the most recent is the one its app shows when it comes forward.
+        var parkedAt = ProcessInfo.processInfo.systemUptime
     }
 
     var parkingAllowed: Bool {
-        parkingEnabled && !screenLocked && displaysAreReady
+        parkingEnabled && !screenLocked && !asleep && displaysAreReady
             && ProcessInfo.processInfo.systemUptime >= sessionSettlingUntil
     }
 
@@ -37,6 +39,67 @@ extension WindowController {
             if enabled { self.scheduleParking() } else { self.unparkAll(reason: "setting turned off") }
             self.sweepStranded(pids: nil, reason: "setting changed")
         }
+    }
+
+    /// The Mac or its displays are going to sleep, or woke: parked windows come back before the sleep
+    /// (nothing is left off-screen if the Mac doesn't wake the way it went to sleep) and go out again once
+    /// it has woken and settled.
+    /// Debug runner only: `-MultiswayDebugParkingFixOff YES` turns off `setAsleep` and `bringBackOnActivation`,
+    /// to show what happened without them.
+    var parkingFixOff: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: "MultiswayDebugParkingFixOff")
+        #else
+        false
+        #endif
+    }
+
+    func setAsleep(_ asleep: Bool) {
+        guard !parkingFixOff else { return }
+        queue.async {
+            guard self.asleep != asleep else { return }
+            self.asleep = asleep
+            if asleep { self.unparkAll(reason: "going to sleep") } else { self.scheduleParking(after: 1_700) }
+        }
+    }
+
+    /// An app came forward and its focused window isn't one of its stacked windows (`followFocus` found
+    /// nothing to select). When its stacked windows are all parked and it has no window of its own in focus,
+    /// the most recently parked one comes in as its stack's selection, with the focus.
+    func bringBackOnActivation(pid: pid_t) {
+        guard parkingEnabled, !parkingFixOff, !offscreen.isEmpty,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
+        let members = stacks.occupiedZones.flatMap { stacks.members(in: $0) }.filter { windows[$0.id]?.pid == pid }
+        guard !members.isEmpty else { return }
+        let focus = activatedFocus(pid: pid)
+        guard let id = StackParking.windowToBringBack(focus: focus, members: members.map { ($0.id, offscreen[$0.id]?.parkedAt) }),
+              let zone = stacks.zone(of: id), let window = windows[id] else { return }
+        let focuses = StackParking.focusesBroughtBack(focus)
+        log.notice("Outside focus: pid \(pid, privacy: .public) came forward with no stacked window in focus (\(String(describing: focus), privacy: .public)) and all of them parked; its last one comes in\(focuses ? " with the focus" : ", the dialog keeps the focus", privacy: .public)")
+        selectParked(id, in: zone)
+        guard focuses else { return }
+        _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
+        _ = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
+        _ = AXUIElementSetAttributeValue(window.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    }
+
+    /// What the app in front has focused, read from its focused window itself (not only standard ones).
+    func activatedFocus(pid: pid_t) -> StackParking.ActivatedFocus {
+        let app = application(pid)
+        _ = AXUIElementSetMessagingTimeout(app, 0.15)
+        var value: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value)
+        if result == .noValue || (result == .success && value == nil) { return .none }
+        guard result == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return .unknown }
+        let element = value as! AXUIElement
+        if let window = standardWindow(element, pid: pid) {
+            return id(for: window).flatMap { stacks.zone(of: $0) } != nil ? .member : .otherWindow
+        }
+        guard attribute(element, kAXRoleAttribute, as: String.self) == kAXWindowRole else { return .unknown }
+        let subrole = attribute(element, kAXSubroleAttribute, as: String.self)
+        if subrole == kAXStandardWindowSubrole { return .otherWindow }   // full screen or minimized
+        if subrole == kAXDialogSubrole || subrole == kAXSystemDialogSubrole { return .dialog }
+        return .panel
     }
 
     /// How long focus on a parked window must last before the window comes in.
@@ -164,6 +227,12 @@ extension WindowController {
             if let zone { repark(id, window: window, from: observed, in: zone) }
         case .bringIn:
             log.notice("Parking: pid \(window.pid, privacy: .public)'s parked window in \(place, privacy: .public) was moved by its app (\(focusedInFront ? "it is the window in use" : "again", privacy: .public)); it comes in as the selection")
+            // The app moves a focused window back on screen by itself, in a visible trip across the screen
+            // that starts before Multisway hears of it. Parking its windows would repeat that on every
+            // switch: they stay in their zones instead while the app runs.
+            if focusedInFront, !parkingFixOff, appsShowingParkedWindows.insert(window.pid).inserted {
+                log.notice("Parking: pid \(window.pid, privacy: .public) brings its focused window back on screen itself; its windows aren't parked while it runs")
+            }
             offscreen[id]?.frame = observed
             offscreen[id]?.movedByApp = recent + [now]
             if let zone {
@@ -286,7 +355,9 @@ extension WindowController {
             let members = stacks.members(in: zone)
             let eligible = Set(members.filter { member in
                 guard !member.isResized, !pendingRecovery.contains(member.id), let pid = windows[member.id]?.pid else { return false }
-                if excluded[pid] == nil { excluded[pid] = AppExclusions.excludes(pid: pid, .snapping) }
+                if excluded[pid] == nil {
+                    excluded[pid] = AppExclusions.excludes(pid: pid, .snapping) || appsShowingParkedWindows.contains(pid)
+                }
                 return excluded[pid] == false
             }.map(\.id))
             let selected = stacks.selectedWindow(in: zone)
@@ -326,6 +397,17 @@ extension WindowController {
         let current = readFrame(of: window, timeout: 0.25) ?? parked.frame
         // From here on its moves are its way into the zone, not the user's.
         offscreen[id] = nil
+        // Its zone is as it was: one position write puts it back where it was, at the size it kept. Asking
+        // again for a size (a terminal's rows, an app's minimum, an app that refuses) cost two settle waits
+        // before the switch could go on.
+        if !parkingFixOff, StackParking.returnsByPosition(home: parked.home, size: current.size, goal: target, zone: zoneFrame,
+                                                             usable: display.usableBounds),
+           setPosition(parked.home.origin, of: window) {
+            let landed = readFrame(of: window, timeout: 0.1) ?? CGRect(origin: parked.home.origin, size: current.size)
+            if StackFrames.isInZone(landed, zone: zoneFrame) { stacks.updateFrame(of: id, in: zone, to: landed) }
+            verifiedFrames[id] = nil
+            return true
+        }
         let placed = place(window, from: current, at: target, knownMovable: true, rollback: false)
             ?? readFrame(of: window, timeout: 0.25)
         guard let placed else { return false }

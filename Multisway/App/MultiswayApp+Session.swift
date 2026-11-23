@@ -115,6 +115,7 @@ extension MultiswayApp {
     @objc func screensSlept() {
         DebugSnapshots.event("screensSlept")
         screensAwake = false
+        windows.setAsleep(true)
         suspendSessionPresentation()
     }
 
@@ -122,6 +123,7 @@ extension MultiswayApp {
         DebugSnapshots.event("screensWoke")
         confirmScreenLock()
         screensAwake = true
+        windows.setAsleep(false)
         sessionNeedsRecovery = true
         if sessionActive { drag.refreshPermission() }
         displayChanged()

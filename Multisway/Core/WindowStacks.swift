@@ -94,19 +94,37 @@ struct WindowStacks {
         zones[zone] = stack.members.isEmpty ? nil : stack
     }
 
-    mutating func reconcile(_ id: WindowID, observedFrame: CGRect) {
+    /// Brings a member's record in line with where its window is (`observedFrame`).
+    /// - `zoneFrame`: the whole zone the member's stack is in, when known. A window still in it
+    ///   (`StackFrames.isInZone`) stays a member at the frame it has, whatever moved or sized it.
+    /// - `movedByUser`: the user dragged this window (by its title bar or with the move keys). Only then
+    ///   does a window that left its zone leave its stack; any other move (an app's own, a resize that
+    ///   came late or was refused, the system's) keeps it a member, out of rotation.
+    /// Without a zone frame, a window that kept its size but moved counts as moved out only when
+    /// `movedByUser` (the default, for callers that track drags themselves).
+    @discardableResult
+    mutating func reconcile(_ id: WindowID, observedFrame: CGRect, zoneFrame: CGRect? = nil,
+                            movedByUser: Bool = true) -> StackReconcile? {
         guard let zone = zone(of: id),
               let index = zones[zone]?.members.firstIndex(where: { $0.id == id }),
-              let member = zones[zone]?.members[index] else { return }
+              let member = zones[zone]?.members[index] else { return nil }
         if observedFrame.matchesWindowFrame(member.frame) {
             zones[zone]?.members[index].isResized = false
-        } else if abs(observedFrame.width - member.frame.width) > 2
-                    || abs(observedFrame.height - member.frame.height) > 2 {
-            // Keep the original slot dormant until the snapped frame returns.
-            zones[zone]?.members[index].isResized = true
-        } else {
-            remove(id)
+            return .inPlace
         }
+        if let zoneFrame, !movedByUser, StackFrames.isInZone(observedFrame, zone: zoneFrame) {
+            zones[zone]?.members[index] = Member(id: id, frame: observedFrame, restoreSize: member.restoreSize)
+            return .keptInZone
+        }
+        let sizeChanged = abs(observedFrame.width - member.frame.width) > 2
+            || abs(observedFrame.height - member.frame.height) > 2
+        if sizeChanged || !movedByUser {
+            // Keep the original slot dormant until the snapped frame returns, or the window is chosen.
+            zones[zone]?.members[index].isResized = true
+            return .outOfRotation
+        }
+        remove(id)
+        return .removed
     }
 
     func cycleZone(focused: WindowID?, display: String?) -> ZoneID? {

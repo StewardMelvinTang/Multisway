@@ -162,6 +162,114 @@ extension WindowController {
         return nil
     }
 
+    /// After a `place` that didn't land exactly: reads the window again for up to `patience` seconds and
+    /// returns its frame once it is at `target` (give or take an app's size steps), else nil. Chromium and
+    /// Electron apps can apply a size a few hundred milliseconds late; without this wait such a window
+    /// read as refusing the size, and the old size was learned as its minimum (a window that then stayed
+    /// under the Dock).
+    func awaitFrame(of window: Window, at target: CGRect, patience: TimeInterval = 0.35) -> CGRect? {
+        let started = ProcessInfo.processInfo.systemUptime
+        while displaysAreCurrent {
+            if let frame = readFrame(of: window, timeout: 0.1), frame.approximates(target) || frame.matchesWindowFrame(target) {
+                return frame
+            }
+            guard ProcessInfo.processInfo.systemUptime - started < patience else { return nil }
+            Thread.sleep(forTimeInterval: 0.07)
+        }
+        return nil
+    }
+
+    /// `place` for a move that isn't part of a drag, with `awaitFrame`'s patience before a window counts as
+    /// refusing. Returns the frame it took (nil when it didn't take `target`) and the frame it has now.
+    /// A refusal is logged with the frame asked for and the frame obtained.
+    ///
+    /// With `usable` (the usable area of the window's display): a window that would reach past it on its way
+    /// takes its new size inside it first (`fitFromInside`), before and, once more, after the usual attempt;
+    /// one that rounded its size up past it is asked once for a size that rounds down (`stepDown`). Only
+    /// what the window does after that counts as refusing.
+    func placeConfirmed(_ window: Window, from original: CGRect, at target: CGRect, usable: CGRect? = nil,
+                        context: String) -> (placed: CGRect?, obtained: CGRect?) {
+        var start = original
+        if let usable, let fitted = fitFromInside(window, from: original, at: target, usable: usable) {
+            if fitted.approximates(target) { return (fitted, fitted) }
+            start = fitted
+        }
+        guard displaysAreCurrent else { return (nil, nil) }
+        if let placed = place(window, from: start, at: target, rollback: false) { return (placed, placed) }
+        guard displaysAreCurrent else { return (nil, nil) }
+        // A window that answered at once with a size rounded to its steps isn't slow: no need to wait.
+        if let usable, let answered = readFrame(of: window, timeout: 0.1),
+           StackFrames.steppedDown(asked: target.size, obtained: answered.size, before: original.size,
+                                   stepTolerance: Self.stepTolerance) != nil,
+           let stepped = stepDown(window, from: answered, asked: target, before: original.size, usable: usable) {
+            return (stepped, stepped)
+        }
+        if let settled = awaitFrame(of: window, at: target) { return (settled, settled) }
+        var obtained = readFrame(of: window, timeout: 0.1)
+        if let usable, var current = obtained {
+            // The attempt itself may have left it reaching past (moved down before a slow shrink landed).
+            if let fitted = fitFromInside(window, from: current, at: target, usable: usable) {
+                if fitted.approximates(target) { return (fitted, fitted) }
+                current = fitted
+            }
+            if let stepped = stepDown(window, from: current, asked: target, before: original.size, usable: usable) {
+                return (stepped, stepped)
+            }
+            obtained = readFrame(of: window, timeout: 0.1) ?? current
+        }
+        if let obtained, !obtained.matchesWindowFrame(target) {
+            log.notice("Fit (\(context, privacy: .public)): pid \(window.pid, privacy: .public) asked for \(Self.text(target), privacy: .public), has \(Self.text(obtained), privacy: .public) (last size write: AX result \(self.lastSizeWrite.rawValue, privacy: .public))")
+        }
+        return (nil, obtained)
+    }
+
+    /// Takes `target` in three steps when taking it in place would leave the window reaching past `usable`
+    /// for a while (`StackFrames.stagingOrigin`): moved inside, given the new size there (waited for, as a
+    /// slow app applies it late), then moved to `target` once the size is in. A window that keeps its size
+    /// even inside stays there; the caller decides what follows. Returns the frame it has, or nil when no
+    /// such steps were needed.
+    func fitFromInside(_ window: Window, from observed: CGRect, at target: CGRect, usable: CGRect) -> CGRect? {
+        guard displaysAreCurrent, let stage = StackFrames.stagingOrigin(observed: observed, target: target, usable: usable)
+        else { return nil }
+        var current = observed
+        if abs(stage.x - current.minX) > 2 || abs(stage.y - current.minY) > 2 {
+            guard setPosition(stage, of: window) else { return nil }
+            current = settledFrame(of: window, matching: { abs($0.minX - stage.x) <= 2 && abs($0.minY - stage.y) <= 2 })
+                ?? current
+        }
+        guard displaysAreCurrent else { return nil }
+        if abs(current.width - target.width) > 2 || abs(current.height - target.height) > 2 {
+            _ = setSize(target.size, of: window)
+            current = awaitFrame(of: window, at: CGRect(origin: current.origin, size: target.size))
+                ?? readFrame(of: window, timeout: 0.1) ?? current
+        }
+        guard displaysAreCurrent else { return nil }
+        // Down to `target` only at a size that fits there; else it stays inside, at the size it kept.
+        let landing = CGRect(origin: target.origin, size: current.size)
+        if !StackFrames.overflows(landing, usable: usable),
+           abs(current.minX - target.minX) > 2 || abs(current.minY - target.minY) > 2, setPosition(target.origin, of: window) {
+            current = settledFrame(of: window, matching: { abs($0.minX - target.minX) <= 2 && abs($0.minY - target.minY) <= 2 })
+                ?? current
+        }
+        trace("fit: pid \(window.pid) from \(observed) through \(stage) to \(target): has \(current)")
+        return current
+    }
+
+    /// A window that sizes in steps and came out at `current`, a little larger than `asked` and past
+    /// `usable`, is asked once for a size that rounds down (`StackFrames.steppedDown`; `before` is its size
+    /// before it was asked). Returns its frame when it then lies inside `usable` at about `asked` (give or
+    /// take its steps), else nil.
+    func stepDown(_ window: Window, from current: CGRect, asked: CGRect, before: CGSize, usable: CGRect) -> CGRect? {
+        guard displaysAreCurrent, StackFrames.overflows(current, usable: usable),
+              let smaller = StackFrames.steppedDown(asked: asked.size, obtained: current.size, before: before,
+                                                    stepTolerance: Self.stepTolerance) else { return nil }
+        let ask = CGRect(origin: asked.origin, size: smaller)
+        guard let stepped = place(window, from: current, at: ask, rollback: false) ?? readFrame(of: window, timeout: 0.1),
+              !StackFrames.overflows(stepped, usable: usable), stepped.approximates(asked) else { return nil }
+        trace("fit: pid \(window.pid) rounded \(asked.size) up to \(current.size); asked for \(smaller), has \(stepped.size)")
+        return stepped
+    }
+
     /// For a window whose app refuses a zone's size (a minimum, maximum or fixed window size): keeps
     /// the size the app allows and lines the window up with the zone's top-left corner, shifted only
     /// as far as needed to stay on the display. Returns its frame, or nil if it could not be put there.
@@ -284,7 +392,8 @@ extension WindowController {
     func setSize(_ dimensions: CGSize, of window: Window) -> Bool {
         var size = dimensions
         guard let value = AXValueCreate(.cgSize, &size) else { return false }
-        return AXUIElementSetAttributeValue(window.element, kAXSizeAttribute as CFString, value) == .success
+        lastSizeWrite = AXUIElementSetAttributeValue(window.element, kAXSizeAttribute as CFString, value)
+        return lastSizeWrite == .success
     }
 
     func resize(_ window: Window, to target: CGSize, from original: CGRect) -> CGRect {

@@ -91,6 +91,50 @@ enum StackParking {
                       width: width, height: height)
     }
 
+    /// What an app that just came forward has focused, for `windowToBringBack`.
+    enum ActivatedFocus: Equatable, Sendable {
+        /// One of its stacked windows (parked or not): the usual focus handling brings it in.
+        case member
+        /// A standard window of its own outside the stacks, or one that is full screen or minimized: the
+        /// user is working there.
+        case otherWindow
+        /// A dialog or sheet: it keeps the focus.
+        case dialog
+        /// A panel (an inspector, a palette) that isn't a standard window.
+        case panel
+        /// No focused window at all (Finder showing the desktop).
+        case none
+        /// The app didn't answer: nothing is decided.
+        case unknown
+    }
+
+    /// When an app comes forward (the Dock, ⌘-Tab, a URL or script) without a stacked window in focus and
+    /// all its stacked windows are parked, the one parked most recently (`parkedAt`, uptime; nil when not
+    /// parked) comes back, so the app doesn't come forward with nothing to show. Nil when a member is in
+    /// its zone already, when the app focuses a window of its own (or a member), or didn't answer.
+    static func windowToBringBack<ID: Hashable>(focus: ActivatedFocus, members: [(id: ID, parkedAt: Double?)]) -> ID? {
+        guard [.none, .panel, .dialog].contains(focus), !members.isEmpty,
+              members.allSatisfy({ $0.parkedAt != nil }) else { return nil }
+        return members.max { ($0.parkedAt ?? 0) < ($1.parkedAt ?? 0) }?.id
+    }
+
+    /// Whether the window brought back by `windowToBringBack` also takes the focus: not from a dialog.
+    static func focusesBroughtBack(_ focus: ActivatedFocus) -> Bool {
+        focus == .none || focus == .panel
+    }
+
+    /// A parked window comes back by a position write alone when its zone frame hasn't changed while it was
+    /// parked: it kept its size there, so it lands where it was (`home`) without asking a slow, stepping or
+    /// refusing app for a size again. `goal` is the frame its zone gives it now.
+    /// A `home` that reaches past the usable area (`usable`, under the Dock) isn't returned to: the window is
+    /// placed in its zone as usual.
+    static func returnsByPosition(home: CGRect, size: CGSize, goal: CGRect, zone: CGRect,
+                                  usable: CGRect = .infinite) -> Bool {
+        abs(size.width - home.width) <= 2 && abs(size.height - home.height) <= 2
+            && StackFrames.isInZone(home, zone: zone) && !StackFrames.overflows(home, usable: usable)
+            && (home.approximates(goal) || (abs(home.minX - goal.minX) <= 2 && abs(home.minY - goal.minY) <= 2))
+    }
+
     /// What should happen to each member of one stack. `selected` is the stack's selection (nil after the
     /// selected window left: then `fallback`, the window next in line, takes its place). `eligible` are the
     /// members that can be parked or brought in (in place, not resized, not waiting for recovery, not of

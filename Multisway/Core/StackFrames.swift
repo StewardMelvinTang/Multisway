@@ -77,6 +77,121 @@ enum StackFrames {
         if frame.matchesWindowFrame(zone) { return true }
         return style == .tabBar && frame.matchesWindowFrame(windowFrame(zone: zone, style: style, members: 2))
     }
+
+    /// The share of a window's area that has to lie inside its zone for the window to count as in it.
+    static let inZoneShare: CGFloat = 0.7
+
+    /// True when a window at `frame` still belongs to the zone `zone` (the whole zone): at least
+    /// `inZoneShare` of it lies inside. A window a few points off the corner, a little wider than the zone
+    /// (an app's minimum width), or reaching under the Dock is still in it; a window maximized over the
+    /// display, or moved mostly somewhere else, is not.
+    static func isInZone(_ frame: CGRect, zone: CGRect) -> Bool {
+        guard frame.width > 0, frame.height > 0, !zone.isEmpty else { return false }
+        let overlap = frame.intersection(zone)
+        return !overlap.isNull && overlap.width * overlap.height >= inZoneShare * frame.width * frame.height
+    }
+
+    /// Whether a window in its zone at `frame` should be fitted again to `goal` (the frame Multisway asks
+    /// for): it isn't there, give or take an app's size steps, or it reaches past the usable area of its
+    /// display (under the Dock, or off its side).
+    static func needsRefit(_ frame: CGRect, goal: CGRect, usable: CGRect) -> Bool {
+        overflows(frame, usable: usable) || !frame.approximates(goal)
+    }
+
+    /// Whether a stack's refit should ask the window at `frame` for `goal`: it is in its zone (`zone`, the
+    /// whole zone), and not where it should be or past the usable area. Windows that drifted (a few points
+    /// off the corner, a size the app applied late) are fitted again; windows elsewhere are left alone.
+    static func shouldRefit(_ frame: CGRect, goal: CGRect, zone: CGRect, usable: CGRect) -> Bool {
+        isInZone(frame, zone: zone) && needsRefit(frame, goal: goal, usable: usable)
+    }
+
+    /// True when `frame` reaches more than 2 pt past the bottom or the right of `usable`.
+    static func overflows(_ frame: CGRect, usable: CGRect) -> Bool {
+        frame.maxY > usable.maxY + 2 || frame.maxX > usable.maxX + 2
+    }
+
+    /// Where a window at `observed` waits while it takes `target`'s size, when it should not take it in
+    /// place: it reaches past `usable` (under the Dock), or it would once moved to `target` at its present
+    /// size. Nil when neither is so, or when `target` itself reaches past.
+    ///
+    /// The waiting place is as close to `target` as it can be while the window lies inside `usable` both
+    /// at its present size and at the new one. Chromium windows that reach past the visible part of their
+    /// screen refuse to shrink where they are (Edge at 607,69 1193x1072 kept that size when asked for
+    /// 1043, with AX result 0) and take the size once inside; and a window moved down to below the tab bar
+    /// strip before its shrink has landed ends up reaching past.
+    static func stagingOrigin(observed: CGRect, target: CGRect, usable: CGRect) -> CGPoint? {
+        guard !overflows(target, usable: usable) else { return nil }
+        let atTarget = CGRect(origin: target.origin, size: observed.size)
+        guard overflows(observed, usable: usable) || overflows(atTarget, usable: usable) else { return nil }
+        let width = max(observed.width, target.width), height = max(observed.height, target.height)
+        return CGPoint(x: max(usable.minX, min(target.minX, usable.maxX - width)),
+                       y: max(usable.minY, min(target.minY, usable.maxY - height)))
+    }
+
+    /// A smaller size to ask for when an app that sizes its windows in steps rounded `asked` up to
+    /// `obtained` (Terminal rounds to the nearest row: 1073 gives 1078). Each dimension that came out
+    /// more than 2 pt and at most `stepTolerance` too large, and changed from `before` (its size before it
+    /// was asked: a window that hasn't applied the size yet isn't rounding), is asked for as much less
+    /// again, and 1 pt more, so the app rounds down instead. Nil when no dimension came out that way.
+    static func steppedDown(asked: CGSize, obtained: CGSize, before: CGSize, stepTolerance: CGFloat = 32) -> CGSize? {
+        func smaller(_ asked: CGFloat, _ obtained: CGFloat, _ before: CGFloat) -> CGFloat {
+            let over = obtained - asked
+            return over > 2 && over <= stepTolerance && abs(obtained - before) > 2 ? asked - over - 1 : asked
+        }
+        let size = CGSize(width: smaller(asked.width, obtained.width, before.width),
+                          height: smaller(asked.height, obtained.height, before.height))
+        return size == asked ? nil : size
+    }
+}
+
+/// What a size an app gave back teaches about its minimum, one dimension at a time.
+///
+/// A window that comes out much larger than asked has a minimum. One that comes out a little larger may
+/// only be rounding to its own size steps: Terminal rounds to the nearest row, up as often as down, so
+/// 1100 gives 1104 and 1043 gives 1039. Learning 1104 as a minimum kept that window at 1104 when the
+/// Dock came back, or when the tab bar strip moved it 30 pt down, and it reached under the Dock.
+enum SizeMinimum {
+    /// A small overshoot not yet known to be a minimum.
+    struct Overshoot: Equatable, Sendable {
+        var requested: CGFloat
+        var obtained: CGFloat
+    }
+
+    enum Lesson: Equatable, Sendable {
+        /// Nothing about a minimum (the window took the size, or came out smaller).
+        case none
+        /// The app's minimum in this dimension.
+        case minimum(CGFloat)
+        /// A small overshoot: remembered, never used as a minimum by itself.
+        case overshoot(Overshoot)
+    }
+
+    /// `obtained` for `requested`, with the small overshoot remembered from before (`earlier`). An
+    /// overshoot of more than `stepTolerance` is a minimum. A smaller one becomes a minimum only when the
+    /// app gives the same size again when asked for less, and more than half a step less than that size:
+    /// an app rounding to the nearest step (up to `stepTolerance`) would have gone down by then. Two asks
+    /// within one row (1101 and 1098 both give Terminal 1104) teach nothing.
+    static func learn(requested: CGFloat, obtained: CGFloat, earlier: Overshoot?, stepTolerance: CGFloat = 32) -> Lesson {
+        guard obtained > requested + 2 else { return .none }
+        if obtained - requested > stepTolerance { return .minimum(obtained) }
+        if let earlier, requested < earlier.requested - 2, abs(obtained - earlier.obtained) <= 2,
+           obtained - requested > stepTolerance / 2 { return .minimum(obtained) }
+        return .overshoot(Overshoot(requested: requested, obtained: obtained))
+    }
+}
+
+/// What a membership check made of a window it found somewhere other than its member frame.
+enum StackReconcile: Equatable, Sendable {
+    /// It is where its stack put it.
+    case inPlace
+    /// It sits in its zone at a frame of its own (an app's minimum or size steps, a nudge, a late or
+    /// refused resize): it stays a member, and its frame is taken as it is.
+    case keptInZone
+    /// It is mostly outside its zone, and nobody dragged it there: it stays a member, out of rotation
+    /// until it comes back or is chosen again.
+    case outOfRotation
+    /// The user dragged it out of its zone: it leaves its stack.
+    case removed
 }
 
 /// Resizing a window by dragging anywhere inside it (the "hold to move" keys plus the right mouse

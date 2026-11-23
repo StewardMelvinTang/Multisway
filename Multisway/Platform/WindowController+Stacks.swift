@@ -25,7 +25,12 @@ extension WindowController {
               let region = layout.layout(for: display.id).region(zone, in: display.usableBounds)
         else { return nil }
         let choices = members.enumerated().compactMap { index, member -> StackChoice? in
-            guard reconcile(member.id) != nil, let window = windows[member.id] else { return nil }
+            // A member stays a tab while its window is open and not minimized or hidden: also when it
+            // sits somewhere else for now (out of rotation; choosing it brings it back) or when its app is
+            // slow to answer. Dropping those made a stack of two vanish on a switch.
+            _ = reconcile(member.id)
+            guard stacks.zone(of: member.id) == zone, !pendingRecovery.contains(member.id),
+                  let window = windows[member.id] else { return nil }
             let title = attribute(window.element, kAXTitleAttribute, as: String.self)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let app = NSRunningApplication(processIdentifier: window.pid)?.localizedName ?? "Application"
@@ -152,6 +157,7 @@ extension WindowController {
                 log.notice("Switch: window in its zone after \(milliseconds, privacy: .public) ms")
             }
         }
+        if attempt == 0, offscreen[id] == nil { fitChosenWindow(window, id: id, in: zone) }
         if attempt == 0, stacks.selectedWindow(in: zone) != id {
             // Mark the new tab now; the app takes a moment to bring the window forward.
             stacks.select(id, in: zone)
@@ -172,6 +178,29 @@ extension WindowController {
             self.focus(window, id: id, in: zone, generation: generation, origin: origin, attempt: attempt + 1,
                        started: started)
         }
+    }
+}
+
+extension WindowController {
+    /// A member about to become its stack's selection takes its zone frame first, when it isn't there:
+    /// a window that drifted (a size applied late, under the Dock, a few points off) or one out of rotation
+    /// somewhere else. One attempt, without waiting; what the window does then is checked as usual.
+    func fitChosenWindow(_ window: Window, id: WindowID, in zone: ZoneID) {
+        guard let member = stacks.member(id), let place = zonePlace(zone),
+              case .frame(let observed) = frame(of: window, timeout: 0.1) else { return }
+        let target = stackFrame(zone, zoneFrame: place.frame)
+        let goal = fittedFrame(for: id, zone: target, within: place.frame, on: place.display)
+        guard member.isResized || StackFrames.isInZone(observed, zone: place.frame),
+              StackFrames.needsRefit(observed, goal: goal, usable: place.display.usableBounds),
+              !hasRefused(id, target: target, observed: observed) else { return }
+        let fitted = fitFromInside(window, from: observed, at: goal, usable: place.display.usableBounds)
+        let placed = fitted.flatMap { $0.approximates(goal) ? $0 : nil }
+            ?? self.place(window, from: fitted ?? observed, at: goal, rollback: false) ?? readFrame(of: window, timeout: 0.1)
+        guard let placed else { return }
+        if !placed.approximates(goal) {
+            log.notice("Fit (chosen): pid \(window.pid, privacy: .public) asked for \(Self.text(goal), privacy: .public), has \(Self.text(placed), privacy: .public)")
+        }
+        if StackFrames.isInZone(placed, zone: place.frame) { stacks.updateFrame(of: id, in: zone, to: placed) }
     }
 }
 
@@ -389,37 +418,77 @@ extension WindowController {
         }
     }
 
+    /// How long a window that wouldn't take its zone frame in a refit is left alone before it is asked
+    /// again (an app whose minimum is larger than the zone; a window under the Dock is asked again after
+    /// this, not on every event).
+    static let refitCooldown: TimeInterval = 10
+    static let overflowRetries = 2
+
+    /// Fits each member of the zones in `refitZones` to its zone, once: every window in its zone that isn't
+    /// at its frame or reaches past the usable area (under the Dock) is asked for it, hidden members
+    /// included. A window that is somewhere else, out of rotation, parked or waiting for recovery is left
+    /// alone. A size the app doesn't take is waited for briefly (`placeConfirmed`) before it counts as a
+    /// limit; then the window keeps the size it has at its zone's corner.
     func refitStacks() {
         let zones = refitZones
         refitZones.removeAll()
         guard displaysAreReady, displaysAreCurrent, permissionAvailable(), let layout = settledLayouts else { return }
         var changed = false
+        let now = ProcessInfo.processInfo.systemUptime
         for zone in zones {
             guard let display = settledDisplays.first(where: { $0.id == zone.display }),
                   let zoneFrame = layout.layout(for: display.id).region(zone, in: display.usableBounds)?.frame else { continue }
             let target = stackFrame(zone, zoneFrame: zoneFrame)
             for member in stacks.members(in: zone) {
                 guard displaysAreCurrent else { return }
-                let atCorner = abs(member.frame.minX - target.minX) <= 2 && abs(member.frame.minY - target.minY) <= 2
-                guard !member.isResized, !pendingRecovery.contains(member.id), let window = windows[member.id],
-                      !atCorner,
-                      // Only windows still where Multisway put them: filling the zone, or at its corner at a
-                      // size of their own (an app with a minimum size, or one that sizes in steps).
-                      StackFrames.isPlaced(member.frame, zone: zoneFrame),
-                      case .frame(let observed) = frame(of: window), observed.matchesWindowFrame(member.frame)
-                else { continue }
+                guard !member.isResized, !pendingRecovery.contains(member.id), offscreen[member.id] == nil,
+                      let window = windows[member.id], case .frame(let observed) = frame(of: window) else { continue }
                 let goal = fittedFrame(for: member.id, zone: target, within: zoneFrame, on: display)
-                if let placed = place(window, from: observed, at: goal, rollback: false) {
+                guard StackFrames.shouldRefit(observed, goal: goal, zone: zoneFrame, usable: display.usableBounds) else {
+                    if !observed.matchesWindowFrame(member.frame), StackFrames.isInZone(observed, zone: zoneFrame) {
+                        stacks.updateFrame(of: member.id, in: zone, to: observed)
+                        changed = true
+                    }
+                    continue
+                }
+                if let failed = lastRefit[member.id], now - failed < Self.refitCooldown { continue }
+                if hasRefused(member.id, target: target, observed: observed) { continue }
+                let result = placeConfirmed(window, from: observed, at: goal, usable: display.usableBounds, context: "refit")
+                if let placed = result.placed {
+                    lastRefit[member.id] = nil
+                    refusals[member.id] = nil
                     stacks.updateFrame(of: member.id, in: zone, to: placed)
-                } else if let current = readFrame(of: window) {
-                    // The app would not take that height. Keep what it allows, and do not ask again.
-                    learnLimit(member.id, requested: goal.size, actual: current.size)
-                    stacks.updateFrame(of: member.id, in: zone, to: current)
+                } else if let obtained = result.obtained {
+                    // The app keeps a size of its own (a minimum, or a size it won't change). Keep what it
+                    // allows, at the zone's corner, and don't ask again until its frame or the zone changes.
+                    lastRefit[member.id] = now
+                    learnLimit(member.id, requested: goal.size, actual: obtained.size, minimumOnly: true)
+                    let kept = StackFrames.keptSizeFrame(size: obtained.size, target: target, zone: zoneFrame, on: display)
+                    let settled = obtained.matchesWindowFrame(kept) ? obtained
+                        : place(window, from: obtained, at: kept, rollback: false) ?? readFrame(of: window) ?? obtained
+                    stacks.updateFrame(of: member.id, in: zone, to: settled)
+                    refusals[member.id] = (target, settled)
+                    if StackFrames.overflows(settled, usable: display.usableBounds) {
+                        log.notice("Fit: pid \(window.pid, privacy: .public)'s window in \(zone.keys.joined(separator: "+"), privacy: .public) is taller or wider than the room it has (\(Self.text(settled), privacy: .public)); its app kept that size")
+                    }
                 }
                 changed = true
             }
         }
         if changed { notifyStackChanged() }
+    }
+
+    /// True when the window already refused this zone frame and still has the frame it kept then.
+    func hasRefused(_ id: WindowID, target: CGRect, observed: CGRect) -> Bool {
+        guard let refusal = refusals[id] else { return false }
+        if refusal.target.matchesWindowFrame(target), refusal.kept.matchesWindowFrame(observed) { return true }
+        refusals[id] = nil
+        return false
+    }
+
+    /// Every stack is fitted to its zone again (a divider drag ended, the displays settled).
+    func refitAllStacks(delay: Int = 40) {
+        queue.async { self.scheduleRefit(Set(self.stacks.occupiedZones), delay: delay) }
     }
 }
 
@@ -586,7 +655,9 @@ extension WindowController {
                         || abs(actual.minX - goal.minX) > 2 || abs(actual.minY - goal.minY) > 2
                         || abs(actual.width - goal.width) > tolerance || abs(actual.height - goal.height) > tolerance {
                         self.trace("verify: pid \(window.pid) at \(actual) instead of \(goal), placing again")
-                        settled = self.place(window, from: actual, at: goal, rollback: false)
+                        let fitted = self.fitFromInside(window, from: actual, at: goal, usable: display.usableBounds)
+                        settled = fitted.flatMap { $0.approximates(goal) ? $0 : nil }
+                            ?? self.place(window, from: fitted ?? actual, at: goal, rollback: false)
                             ?? self.readFrame(of: window, timeout: 0.5) ?? actual
                     }
                     if !settled.matchesWindowFrame(member.frame), StackFrames.isPlaced(settled, zone: region.frame) {
@@ -676,7 +747,7 @@ extension WindowController {
     private func coverPass(_ pid: pid_t, revision: Int, generation: Int, focus: Int, pass: Int) {
         let now = ProcessInfo.processInfo.systemUptime
         guard generation == coverGeneration, focus == focusGeneration else {
-            log.info("Cover pass \(pass + 1, privacy: .public) for pid \(pid, privacy: .public): stopped, newer input")
+            log.debug("Cover pass \(pass + 1, privacy: .public) for pid \(pid, privacy: .public): stopped, newer input")
             return
         }
         defer {
@@ -698,7 +769,7 @@ extension WindowController {
             else if !permissionAvailable() { "no Accessibility" }
             else { nil }
         if let busy {
-            log.info("Cover pass \(pass + 1, privacy: .public) for pid \(pid, privacy: .public): skipped, \(busy, privacy: .public)")
+            log.debug("Cover pass \(pass + 1, privacy: .public) for pid \(pid, privacy: .public): skipped, \(busy, privacy: .public)")
             return
         }
         let focusedElement = focusedWindow(pid: pid)
@@ -746,6 +817,6 @@ extension WindowController {
         if sent > 0 || !restored.isEmpty { publishSelections() }
         let order = onScreen.prefix(12).map { "\($0.pid)@\(Int($0.frame.minX)),\(Int($0.frame.minY))" }.joined(separator: " ")
         let reasons = stacks.map { StackCover.reason($0, onScreen: onScreen, activated: pid, focused: focused) }.joined(separator: "; ")
-        log.notice("Cover pass \(pass + 1, privacy: .public) for pid \(pid, privacy: .public), focused window \(focused == nil ? "untracked" : "in a stack", privacy: .public)\(restored.isEmpty ? "" : ", put back the selection in " + restored.joined(separator: ", "), privacy: .public): \(reasons, privacy: .public) | raised \(results.isEmpty ? "none" : results.joined(separator: ", "), privacy: .public) | front to back \(order, privacy: .public)")
+        log.debug("Cover pass \(pass + 1, privacy: .public) for pid \(pid, privacy: .public), focused window \(focused == nil ? "untracked" : "in a stack", privacy: .public)\(restored.isEmpty ? "" : ", put back the selection in " + restored.joined(separator: ", "), privacy: .public): \(reasons, privacy: .public) | raised \(results.isEmpty ? "none" : results.joined(separator: ", "), privacy: .public) | front to back \(order, privacy: .public)")
     }
 }

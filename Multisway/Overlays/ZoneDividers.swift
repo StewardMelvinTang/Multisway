@@ -1,5 +1,6 @@
 import AppKit
 import QuartzCore
+import os
 
 @MainActor
 final class ZoneDividers {
@@ -43,6 +44,9 @@ final class ZoneDividers {
         if showing { clearHover(immediate: true) }
     }
     private var nativeSeamID: ZoneResizeSeam.ID?
+    private let log = Logger(subsystem: "com.multisway.app", category: "Dividers")
+    /// Why hover tracking is off, when it is (logged once per change, not per pointer move).
+    private var suppressedBy: String?
     /// Set when a window refused to go further during this drag: the line holds at `fraction` while the
     /// pointer is beyond it in `direction`, and no more requests are sent that way.
     private var limit: (fraction: Double, direction: Double)?
@@ -165,8 +169,26 @@ final class ZoneDividers {
     }
 
     private func pointerMoved() {
-        guard !menuOpen, !tabMenuOpen, automaticEnabled, !manual, !isDragging, !seams.isEmpty, NSEvent.pressedMouseButtons == 0,
-              let top = NSScreen.screens.first?.frame.maxY else { return }
+        // A plain pointer move while a drag is held means its mouse-up never arrived (the grip's panel went
+        // away under it, or the release went to another window). End the drag, or the grips would stay
+        // off for good: hover tracking waits for `isDragging` to clear.
+        if isDragging, NSEvent.pressedMouseButtons == 0 {
+            log.notice("Divider: drag aborted, its mouse-up was missed")
+            abortDrag()
+        }
+        let reason: String? = menuOpen ? "grip menu open" : tabMenuOpen ? "tab menu open"
+            : !automaticEnabled ? "automatic grips off (editor, menu, preview, pointer move or permission)"
+            : manual ? "manual dividers shown" : isDragging ? "dragging" : seams.isEmpty ? "no seams"
+            : NSEvent.pressedMouseButtons != 0 ? "mouse button down" : nil
+        if reason != suppressedBy {
+            if let reason, reason != "mouse button down", reason != "dragging" {
+                log.notice("Divider: hover off (\(reason, privacy: .public))")
+            } else if reason == nil, suppressedBy != nil, suppressedBy != "mouse button down", suppressedBy != "dragging" {
+                log.notice("Divider: hover on")
+            }
+            suppressedBy = reason
+        }
+        guard reason == nil, let top = NSScreen.screens.first?.frame.maxY else { return }
         let mouse = NSEvent.mouseLocation
         let point = CGPoint(x: mouse.x, y: top - mouse.y)
         pointerMoved(at: point) { position in
@@ -332,8 +354,21 @@ final class ZoneDividers {
         (hoverPanel?.contentView as? DividerGrip)?.setGripVisible(true)
     }
 
+    /// Ends a drag that lost its mouse-up: the last accepted step stays, as on a normal release.
+    private func abortDrag() {
+        grab = nil
+        limit = nil
+        showingGrip = false
+        nativeSeamID = nil
+        pending = nil
+        (hoverPanel?.contentView as? DividerGrip)?.setGripVisible(false)
+        flush()
+        clearHover(immediate: true)
+    }
+
     private func clearHover(immediate: Bool = false) {
         guard !menuOpen else { return }
+        if grab != nil, !manual { log.notice("Divider: drag ended without a release (hover cleared)") }
         hoverTarget = nil
         hoverRequest = nil
         nativeSeamID = nil
@@ -395,6 +430,7 @@ final class ZoneDividers {
             self.grab = Grab(handle: key, offset: offset)
             self.pending = nil
             self.limit = nil
+            self.log.notice("Divider: drag began on \(key.divider, privacy: .public)")
             self.onGrab()
         }
         view.onDrag = { [weak self] point in self?.move(key, to: point) }
@@ -407,6 +443,7 @@ final class ZoneDividers {
             DispatchQueue.main.async { [weak self] in self?.pointerMoved() }
         }
         view.onUp = { [weak self, weak view] point in
+            if self?.grab != nil { self?.log.notice("Divider: drag ended on \(key.divider, privacy: .public)") }
             self?.move(key, to: point)
             self?.grab = nil
             self?.limit = nil

@@ -124,13 +124,32 @@ extension WindowController {
                 pendingRecovery.insert(id)
                 return nil
             }
-            stacks.reconcile(id, observedFrame: observed)
+            let stored = stacks.member(id)?.frame
+            let zone = stacks.zone(of: id)
+            let place = zone.flatMap(zonePlace)
+            let byUser = movedByUser.contains(id)
+            let outcome = stacks.reconcile(id, observedFrame: observed, zoneFrame: place?.frame, movedByUser: byUser)
+            if outcome != .inPlace, let zone {
+                log.notice("Membership: pid \(window.pid, privacy: .public)'s window in \(zone.keys.joined(separator: "+"), privacy: .public) is at \(Self.text(observed), privacy: .public), expected \(Self.text(stored), privacy: .public): \(String(describing: outcome ?? .removed), privacy: .public)\(byUser ? " (dragged by the user)" : "", privacy: .public)")
+            }
             guard stacks.zone(of: id) != nil else {
-                remove(id)
+                remove(id, reason: "dragged out of its zone by the user")
                 return nil
             }
+            // A window in its zone that reaches past the usable area (under the Dock) is fitted again.
+            if outcome == .keptInZone, let zone, let place, StackFrames.overflows(observed, usable: place.display.usableBounds) {
+                let now = ProcessInfo.processInfo.systemUptime
+                let recent = (overflowRefits[id] ?? []).filter { now - $0 < Self.refitCooldown }
+                if recent.count < Self.overflowRetries {
+                    overflowRefits[id] = recent + [now]
+                    scheduleRefit([zone], delay: 150)
+                } else {
+                    overflowRefits[id] = recent
+                    log.notice("Fit: pid \(window.pid, privacy: .public)'s window keeps reaching past the usable area; not asked again for now")
+                }
+            }
             let isResized = stacks.member(id)?.isResized == true
-            if wasResized != isResized { notifyStackChanged() }
+            if wasResized != isResized || outcome == .keptInZone { notifyStackChanged() }
             return isResized ? nil : observed
         case .closed:
             trace("reconcile: pid \(window.pid) reads as closed (locked=\(screenLocked))")
@@ -147,6 +166,28 @@ extension WindowController {
             // An unresponsive app can still own its window. Try again on a future event or action.
             return nil
         }
+    }
+
+    /// The whole zone of a stack, and its display, from the layouts in effect.
+    func zonePlace(_ zone: ZoneID) -> (frame: CGRect, display: WindowDisplay)? {
+        guard let layout = settledLayouts, let display = settledDisplays.first(where: { $0.id == zone.display }),
+              let region = layout.layout(for: display.id).region(zone, in: display.usableBounds),
+              !region.frame.isEmpty else { return nil }
+        return (region.frame, display)
+    }
+
+    static func text(_ rect: CGRect?) -> String {
+        rect.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" } ?? "none"
+    }
+
+    /// Takes a window out of its stack and stops watching it. `reason` goes to the log, with whether its
+    /// stack fell below two windows.
+    func remove(_ id: WindowID, reason: String) {
+        if let zone = stacks.zone(of: id) {
+            let left = stacks.members(in: zone).count - 1
+            log.notice("Membership: pid \(self.windows[id]?.pid ?? 0, privacy: .public)'s window left \(zone.keys.joined(separator: "+"), privacy: .public): \(reason, privacy: .public)\(left == 1 ? "; the stack is down to one window" : left == 0 ? "; the zone is empty" : "", privacy: .public)")
+        }
+        remove(id)
     }
 
     func remove(_ id: WindowID) {
@@ -170,6 +211,9 @@ extension WindowController {
         dirtyWindows.remove(id)
         pendingRecovery.remove(id)
         sizeLimits[id] = nil
+        lastRefit[id] = nil
+        overflowRefits[id] = nil
+        refusals[id] = nil
         restoreFrames[id] = nil
         verifiedFrames[id] = nil
         guard let window = windows.removeValue(forKey: id) else { return }

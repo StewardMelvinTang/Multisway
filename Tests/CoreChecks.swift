@@ -23,6 +23,9 @@ struct CoreChecks {
         checkStackCover()
         checkStackParking()
         checkTabLift()
+        checkStackReliability()
+        checkParkingArrival()
+        checkDockOverlap()
         checkDisplayLayouts()
         checkAudioOwners()
         checkScreenLock()
@@ -487,6 +490,245 @@ struct CoreChecks {
         precondition(frames.count == 2 && frames[0].minX == 0 && frames[0].maxX == frames[1].minX && frames[1].maxX == 1800)
         // Reconnecting changes nothing stored: the same UUID resolves to the same layout.
         precondition(WorkspaceLibrary(assignments: workspaces.assignments).layouts(in: library).layout(for: external).id == "wide-right")
+    }
+
+    /// The user's Mac on November 23: one 1800 × 1169 display, usable area y 39…1112, Narrow Left / Wide
+    /// Right (left zone 603 wide), Tab bar style.
+    static func checkStackReliability() {
+        let usable = CGRect(x: 0, y: 39, width: 1800, height: 1073)
+        let left = CGRect(x: 0, y: 39, width: 603, height: 1073)
+        let right = CGRect(x: 603, y: 39, width: 1197, height: 1073)
+        let rightTarget = StackFrames.windowFrame(zone: right, style: .tabBar, members: 3)
+        precondition(rightTarget == CGRect(x: 603, y: 69, width: 1197, height: 1043))
+        let edge = CGRect(x: 607, y: 69, width: 1193, height: 1072)      // 29 pt under the Dock
+        let claude = CGRect(x: 607, y: 69, width: 1193, height: 1053)    // 10 pt under
+        let finder = CGRect(x: 603, y: 69, width: 1197, height: 1043)
+        let telegram = CGRect(x: 0, y: 69, width: 607, height: 1042)     // its minimum width
+        let terminal = CGRect(x: 0, y: 69, width: 604, height: 1036)     // character grid
+        let leftTarget = StackFrames.windowFrame(zone: left, style: .tabBar, members: 3)
+
+        // Dock overlap. The old refit only touched windows `isPlaced` at the corner, so Edge and Claude, 4 pt
+        // off it and past the Dock, were never fitted again. Now every window in its zone that is off its
+        // frame or past the usable area is.
+        precondition(!StackFrames.isPlaced(edge, zone: right) && !StackFrames.isPlaced(claude, zone: right))
+        precondition(StackFrames.overflows(edge, usable: usable) && StackFrames.overflows(claude, usable: usable))
+        precondition(StackFrames.shouldRefit(edge, goal: rightTarget, zone: right, usable: usable))
+        precondition(StackFrames.shouldRefit(claude, goal: rightTarget, zone: right, usable: usable))
+        precondition(!StackFrames.shouldRefit(finder, goal: rightTarget, zone: right, usable: usable))
+        precondition(!StackFrames.shouldRefit(terminal, goal: leftTarget, zone: left, usable: usable))   // its own steps
+        // Telegram is asked for the zone, and once its minimum is known, left at it.
+        precondition(StackFrames.shouldRefit(telegram, goal: leftTarget, zone: left, usable: usable))
+        let telegramGoal = CGRect(x: 0, y: 69, width: 607, height: 1043)
+        precondition(!StackFrames.shouldRefit(telegram, goal: telegramGoal, zone: left, usable: usable))
+        // A window elsewhere is not pulled back by a refit.
+        precondition(!StackFrames.shouldRefit(CGRect(x: 100, y: 300, width: 640, height: 400), goal: rightTarget,
+                                              zone: right, usable: usable))
+
+        // In its zone: at least 70 % of it inside. Maximized over the display is elsewhere, in either zone (it
+        // would otherwise be taken back as in its zone, and Maximize couldn't return it).
+        let full = usable
+        precondition(!StackFrames.isInZone(full, zone: left) && !StackFrames.isInZone(full, zone: right))
+        var maximized = WindowStacks()
+        let m = WindowID()
+        maximized.place(m, in: ZoneID(display: "d", key: "left"), frame: telegram)
+        precondition(maximized.reconcile(m, observedFrame: full, zoneFrame: left, movedByUser: false) == .outOfRotation)
+        precondition(maximized.member(m)?.frame == telegram && maximized.member(m)?.isResized == true)
+        for frame in [edge, claude, finder] { precondition(StackFrames.isInZone(frame, zone: right)) }
+        for frame in [telegram, terminal] { precondition(StackFrames.isInZone(frame, zone: left)) }
+        precondition(!StackFrames.isInZone(edge, zone: left) && !StackFrames.isInZone(telegram, zone: right))
+        precondition(StackFrames.isInZone(CGRect(x: 650, y: 200, width: 900, height: 700), zone: right))
+        precondition(!StackFrames.isInZone(CGRect(x: 0, y: 200, width: 900, height: 700), zone: right))
+
+        // Divider grips: a stack counted only when a member `approximates` its frame, which Telegram (4 pt too
+        // wide) and Edge or Claude (4 pt off the corner) never did. In its zone is enough now.
+        precondition(!telegram.approximates(leftTarget) && !edge.approximates(rightTarget))
+        precondition(StackFrames.isInZone(telegram, zone: left) && StackFrames.isInZone(edge, zone: right))
+
+        // Membership. A window that settled a few points off, or at a size of its own, in its zone stays a
+        // member at that frame; it used to be removed (same size, moved) and the stack fell apart.
+        var stacks = WindowStacks()
+        let zone = ZoneID(display: "d", key: "right")
+        let a = WindowID(), b = WindowID()
+        stacks.place(a, in: zone, frame: finder)
+        stacks.place(b, in: zone, frame: finder)
+        var old = stacks
+        old.reconcile(a, observedFrame: finder.offsetBy(dx: 4, dy: 0))
+        precondition(old.zone(of: a) == nil)                                   // before: gone
+        precondition(stacks.reconcile(a, observedFrame: finder.offsetBy(dx: 4, dy: 0), zoneFrame: right,
+                                      movedByUser: false) == .keptInZone)
+        precondition(stacks.zone(of: a) == zone && stacks.member(a)?.frame == finder.offsetBy(dx: 4, dy: 0))
+        precondition(stacks.member(a)?.isResized == false)
+        // A late or refused resize in the zone: kept, in rotation.
+        precondition(stacks.reconcile(b, observedFrame: edge, zoneFrame: right, movedByUser: false) == .keptInZone)
+        precondition(stacks.candidate(in: zone, from: a, direction: .next, skipping: []) == b)
+        // An app that reverts its window to where it was before the snap: out of rotation, still a member.
+        let away = CGRect(x: 200, y: 300, width: 640, height: 452)
+        precondition(stacks.reconcile(b, observedFrame: away, zoneFrame: right, movedByUser: false) == .outOfRotation)
+        precondition(stacks.zone(of: b) == zone && stacks.member(b)?.isResized == true)
+        precondition(stacks.reconcile(b, observedFrame: away.offsetBy(dx: 0, dy: 0), zoneFrame: right,
+                                      movedByUser: false) == .outOfRotation)
+        // Not even a move at the same size takes it out when nobody dragged it.
+        precondition(stacks.reconcile(a, observedFrame: CGRect(x: 100, y: 500, width: 1197, height: 1043),
+                                      zoneFrame: right, movedByUser: false) == .outOfRotation)
+        precondition(stacks.zone(of: a) == zone)
+        // Back in place: in rotation again.
+        precondition(stacks.reconcile(a, observedFrame: finder.offsetBy(dx: 4, dy: 0), zoneFrame: right,
+                                      movedByUser: false) == .inPlace)
+        precondition(stacks.member(a)?.isResized == false)
+        // The user dragged it out: it leaves.
+        precondition(stacks.reconcile(a, observedFrame: CGRect(x: 100, y: 500, width: 1197, height: 1043),
+                                      zoneFrame: right, movedByUser: true) == .removed)
+        precondition(stacks.zone(of: a) == nil)
+
+        // Saved stacks: the user's `savedStacks` listed Finder #11838 in both zones (a Downloads tab in
+        // the left stack, Recents in the right one). Finder tabs share one frame, and a member's number was
+        // read by process and frame, so the hidden tab took the visible tab's number.
+        func saved(_ title: String, _ number: UInt32?, _ frame: CGRect) -> SavedStackWindow {
+            SavedStackWindow(bundleID: "com.apple.finder", pid: 699, windowNumber: number, title: title,
+                             frame: frame, restoreSize: frame.size)
+        }
+        let downloads = saved("Downloads", 11838, CGRect(x: 0, y: 69, width: 603, height: 1043))
+        let recents = saved("Recents", 11838, CGRect(x: 607, y: 69, width: 1193, height: 1043))
+        let openRecents = OpenWindow(bundleID: "com.apple.finder", pid: 699, windowNumber: 11838, title: "Recents", frame: finder)
+        let openDownloads = OpenWindow(bundleID: "com.apple.finder", pid: 699, windowNumber: nil, title: "Downloads", frame: finder)
+        // Before: the first listed (the left stack) took #11838, and restoring moved the Finder window left.
+        precondition(StackMemory.score(downloads, openRecents) != nil)
+        // Now the one that agrees with the window wins even with the number, and repair clears the number.
+        precondition(StackMemory.score(recents, openRecents)! > StackMemory.score(downloads, openRecents)!)
+        precondition(StackMemory.match([downloads, recents], to: [openRecents])[1] == 0)
+        let file = SavedStacks(stacks: [
+            SavedStack(display: "d", keys: ["left"], windows: [downloads], selected: 0),
+            SavedStack(display: "d", keys: ["right"], windows: [recents, saved("Edge", 10178, edge)], selected: 0)])
+        let (repaired, report) = StackMemory.repair(file, usable: ["d": usable])
+        precondition(report.ambiguousNumbers == 2 && report.clampedFrames == 1)
+        precondition(repaired.stacks[0].windows[0].windowNumber == nil && repaired.stacks[1].windows[0].windowNumber == nil)
+        precondition(repaired.stacks[1].windows[1].windowNumber == 10178)
+        precondition(repaired.stacks[1].windows[1].frame == CGRect(x: 607, y: 69, width: 1193, height: 1043))
+        let flat = repaired.stacks.flatMap(\.windows)
+        let pairs = StackMemory.match(flat, to: [openRecents, openDownloads])
+        precondition(pairs[0] == 1 && pairs[1] == 0)
+        // The Downloads tab sits in the right zone now: the left stack must not take it from there.
+        precondition(StackMemory.belongsElsewhere(openDownloads.frame, savedZone: left, others: [right]))
+        precondition(!StackMemory.belongsElsewhere(openRecents.frame, savedZone: right, others: [left]))
+        // On the user's Mac the right zone starts at 607 and Finder sat at 603: 4 pt off its corner, still there.
+        let right607 = CGRect(x: 607, y: 39, width: 1193, height: 1072), left607 = CGRect(x: 0, y: 39, width: 607, height: 1072)
+        precondition(!StackFrames.isPlaced(finder, zone: right607))
+        precondition(StackMemory.belongsElsewhere(finder, savedZone: left607, others: [right607]))
+        precondition(!StackMemory.belongsElsewhere(CGRect(x: 100, y: 300, width: 640, height: 400), savedZone: left,
+                                                   others: [right]))
+        // Saving: a number goes only to the one member it can belong to.
+        precondition(StackMemory.uniqueNumbers([[11838], [11838], [10295], [], [1, 2]]) == [nil, nil, 10295, nil, nil])
+        precondition(StackMemory.clamp(CGRect(x: -20, y: 10, width: 400, height: 2000), to: usable)
+                     == CGRect(x: 0, y: 39, width: 400, height: 1073))
+    }
+
+    /// Parking: an app that comes forward with no stacked window in focus (a panel, Finder's desktop).
+    static func checkParkingArrival() {
+        let a = WindowID(), b = WindowID(), c = WindowID()
+        // All its stacked windows parked, nothing of its own in focus: the one parked last comes back. Before,
+        // nothing did: the app came forward showing only its panel, its window still off-screen.
+        precondition(StackParking.windowToBringBack(focus: .none, members: [(a, 10.0), (b, 30.0), (c, 20.0)]) == b)
+        precondition(StackParking.windowToBringBack(focus: .none, members: [(a, 5.0)]) == a)
+        // One of them is in its zone already, or the app focuses a window of its own, or a member: nothing.
+        precondition(StackParking.windowToBringBack(focus: .none, members: [(a, 10.0), (b, nil)]) == nil)
+        precondition(StackParking.windowToBringBack(focus: .otherWindow, members: [(a, 10.0)]) == nil)
+        precondition(StackParking.windowToBringBack(focus: .member, members: [(a, 10.0)]) == nil)
+        precondition(StackParking.windowToBringBack(focus: .none, members: [(id: a, parkedAt: Double?.none)].dropLast()) == nil)
+        // A panel or a dialog in focus brings it back too, but only a panel (or nothing) gives up the focus.
+        // A full-screen or minimized window of its own counts as a window of its own; no answer decides nothing.
+        precondition(StackParking.windowToBringBack(focus: .panel, members: [(a, 1.0)]) == a)
+        precondition(StackParking.windowToBringBack(focus: .dialog, members: [(a, 1.0)]) == a)
+        precondition(StackParking.windowToBringBack(focus: .unknown, members: [(a, 1.0)]) == nil)
+        precondition(StackParking.focusesBroughtBack(.none) && StackParking.focusesBroughtBack(.panel))
+        precondition(!StackParking.focusesBroughtBack(.dialog))
+
+        // Coming back by position alone: the zone frame is what it was, and the window kept its size there,
+        // also when that size is its own (rows, a minimum). Not when the zone changed meanwhile.
+        let zone = CGRect(x: 607, y: 39, width: 1193, height: 1072)
+        let goal = StackFrames.windowFrame(zone: zone, style: .tabBar, members: 3)
+        precondition(StackParking.returnsByPosition(home: goal, size: goal.size, goal: goal, zone: zone))
+        let rows = CGRect(x: 607, y: 69, width: 1193, height: 1036)                   // a terminal's rows
+        precondition(StackParking.returnsByPosition(home: rows, size: rows.size, goal: goal, zone: zone))
+        let tall = CGRect(x: 607, y: 69, width: 1193, height: 1072)                   // a refused size
+        precondition(StackParking.returnsByPosition(home: tall, size: tall.size, goal: goal, zone: zone))
+        precondition(!StackParking.returnsByPosition(home: goal, size: CGSize(width: 900, height: 700), goal: goal, zone: zone))
+        let wider = StackFrames.windowFrame(zone: CGRect(x: 500, y: 39, width: 1300, height: 1072), style: .tabBar, members: 3)
+        precondition(!StackParking.returnsByPosition(home: goal, size: goal.size, goal: wider, zone: zone))
+    }
+
+    /// Stacked windows under the Dock (Part 36), with this Mac's geometry: usable area 0,39 1800x1073 with
+    /// the Dock shown, 0,39 1800x1130 with it hidden; left zone 607 wide.
+    static func checkDockOverlap() {
+        let usable = CGRect(x: 0, y: 39, width: 1800, height: 1073)
+
+        // Terminal rounds to the nearest row (13 pt, base 12): the full zone (1073) gives 1078, 1100 gives
+        // 1104. A small overshoot is never a minimum by itself.
+        precondition(SizeMinimum.learn(requested: 1073, obtained: 1078, earlier: nil)
+                     == .overshoot(SizeMinimum.Overshoot(requested: 1073, obtained: 1078)))
+        precondition(SizeMinimum.learn(requested: 1100, obtained: 1104, earlier: nil)
+                     == .overshoot(SizeMinimum.Overshoot(requested: 1100, obtained: 1104)))
+        // Asked for less, it went down with it: a size step (nothing to learn, the overshoot is forgotten).
+        let rows = SizeMinimum.Overshoot(requested: 1100, obtained: 1104)
+        precondition(SizeMinimum.learn(requested: 1043, obtained: 1039, earlier: rows) == .none)
+        precondition(SizeMinimum.learn(requested: 1043, obtained: 1043, earlier: rows) == .none)
+        // Two asks within one row teach nothing: 1101 and 1098 both give Terminal 1104.
+        let row = SizeMinimum.Overshoot(requested: 1101, obtained: 1104)
+        precondition(SizeMinimum.learn(requested: 1098, obtained: 1104, earlier: row)
+                     == .overshoot(SizeMinimum.Overshoot(requested: 1098, obtained: 1104)))
+        // Asked for more than half a step less (over 16 pt under the size it keeps), it stayed: a minimum,
+        // here 20 pt over its zone as a divider closes in.
+        let small = SizeMinimum.Overshoot(requested: 560, obtained: 568)
+        precondition(SizeMinimum.learn(requested: 554, obtained: 568, earlier: small)
+                     == .overshoot(SizeMinimum.Overshoot(requested: 554, obtained: 568)))
+        precondition(SizeMinimum.learn(requested: 548, obtained: 568, earlier: small) == .minimum(568))
+        // Asked for the same again: still not known to be a minimum.
+        precondition(SizeMinimum.learn(requested: 560, obtained: 568, earlier: small)
+                     == .overshoot(SizeMinimum.Overshoot(requested: 560, obtained: 568)))
+        // A large overshoot is a minimum at once (650 wide in a 607 pt zone).
+        precondition(SizeMinimum.learn(requested: 607, obtained: 650, earlier: nil) == .minimum(650))
+        precondition(SizeMinimum.learn(requested: 607, obtained: 608, earlier: nil) == .none)
+
+        // Stepping down: 1073 rounded up to 1078 is asked again as 1067 (Terminal then gives 1065, inside).
+        let snapped = CGSize(width: 607, height: 1073)
+        precondition(StackFrames.steppedDown(asked: snapped, obtained: CGSize(width: 604, height: 1078),
+                                             before: CGSize(width: 607, height: 452)) == CGSize(width: 607, height: 1067))
+        precondition(StackFrames.steppedDown(asked: CGSize(width: 607, height: 1043), obtained: CGSize(width: 604, height: 1039),
+                                             before: snapped) == nil)
+        precondition(StackFrames.steppedDown(asked: CGSize(width: 607, height: 1043), obtained: CGSize(width: 650, height: 1043),
+                                             before: snapped) == nil)
+        // A window that hasn't applied the new size yet (still 1072 for 1043) isn't rounding: no smaller ask.
+        precondition(StackFrames.steppedDown(asked: CGSize(width: 1193, height: 1043), obtained: CGSize(width: 1193, height: 1072),
+                                             before: CGSize(width: 1193, height: 1072)) == nil)
+
+        // Taking a smaller size inside the usable area first. The user's Edge below the strip, 29 pt under
+        // the Dock: it waits at y 40, where it fits, then goes back to y 69 at 1043.
+        let edge = CGRect(x: 607, y: 69, width: 1193, height: 1072)
+        let below = CGRect(x: 607, y: 69, width: 1193, height: 1043)
+        precondition(StackFrames.overflows(edge, usable: usable))
+        precondition(StackFrames.stagingOrigin(observed: edge, target: below, usable: usable) == CGPoint(x: 607, y: 40))
+        // Terminal at 1104 after the Dock came back: at the top of the usable area.
+        let terminal = CGRect(x: 0, y: 69, width: 607, height: 1104)
+        precondition(StackFrames.stagingOrigin(observed: terminal, target: CGRect(x: 0, y: 69, width: 607, height: 1043),
+                                               usable: usable) == CGPoint(x: 0, y: 39))
+        // Pill → Tab bar (or one window → two): a full-height window would reach past if moved down first,
+        // so it shrinks where it is (y 39), then moves down.
+        let full = CGRect(x: 607, y: 39, width: 1193, height: 1073)
+        precondition(StackFrames.stagingOrigin(observed: full, target: below, usable: usable) == CGPoint(x: 607, y: 39))
+        // Nothing to stage: already there, back up to the full zone, a target that itself reaches past, or the
+        // Dock hidden (usable to 1169), where the window grows in place.
+        precondition(StackFrames.stagingOrigin(observed: below, target: below, usable: usable) == nil)
+        precondition(StackFrames.stagingOrigin(observed: below, target: full, usable: usable) == nil)
+        precondition(StackFrames.stagingOrigin(observed: full, target: terminal, usable: usable) == nil)
+        let hidden = CGRect(x: 0, y: 39, width: 1800, height: 1130)
+        precondition(StackFrames.stagingOrigin(observed: CGRect(x: 0, y: 69, width: 607, height: 1043),
+                                               target: CGRect(x: 0, y: 69, width: 607, height: 1100), usable: hidden) == nil)
+
+        // A parked window whose home reaches under the Dock is placed, not returned by position.
+        let zone = CGRect(x: 607, y: 39, width: 1193, height: 1073)
+        let goal = StackFrames.windowFrame(zone: zone, style: .tabBar, members: 2)
+        precondition(StackParking.returnsByPosition(home: edge, size: edge.size, goal: goal, zone: zone))
+        precondition(!StackParking.returnsByPosition(home: edge, size: edge.size, goal: goal, zone: zone, usable: usable))
+        precondition(StackParking.returnsByPosition(home: goal, size: goal.size, goal: goal, zone: zone, usable: usable))
     }
 
     static func checkTabLift() {

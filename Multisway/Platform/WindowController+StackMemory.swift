@@ -47,7 +47,10 @@ extension WindowController {
                       let number = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value else { return nil }
                 return (window.pid, window.frame, number)
             }
-        return stacks.occupiedZones.compactMap { zone in
+        var result: [SavedStack] = []
+        var candidates: [[UInt32]] = []
+        var slots: [(stack: Int, window: Int)] = []
+        for zone in stacks.occupiedZones {
             let members = stacks.members(in: zone)
             let selected = stacks.selectedWindow(in: zone)
             var saved: [SavedStackWindow] = []
@@ -56,19 +59,31 @@ extension WindowController {
                 guard let window = self.windows[member.id] else { continue }
                 _ = AXUIElementSetMessagingTimeout(window.element, 0.05)
                 let frame = readFrame(of: window, timeout: 0.05) ?? member.frame
-                let numbers = onScreen.filter { $0.pid == window.pid && $0.frame.matchesWindowFrame(frame) }
+                candidates.append(onScreen.filter { $0.pid == window.pid && $0.frame.matchesWindowFrame(frame) }.map(\.number))
+                slots.append((result.count, saved.count))
                 if member.id == selected { selectedIndex = saved.count }
                 saved.append(SavedStackWindow(
                     bundleID: NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier,
                     pid: window.pid,
-                    windowNumber: numbers.count == 1 ? numbers[0].number : nil,
+                    windowNumber: nil,
                     title: attribute(window.element, kAXTitleAttribute, as: String.self),
                     frame: member.frame,
                     restoreSize: member.restoreSize))
             }
-            guard !saved.isEmpty else { return nil }
-            return SavedStack(display: zone.display, keys: zone.keys, windows: saved, selected: selectedIndex)
+            guard !saved.isEmpty else { continue }
+            result.append(SavedStack(display: zone.display, keys: zone.keys, windows: saved, selected: selectedIndex))
         }
+        // A number only for a member it can't belong to anyone else: stacked windows share a frame, and a
+        // hidden one (a native tab, a window behind another) would take the visible one's.
+        let numbers = StackMemory.uniqueNumbers(candidates)
+        for (slot, number) in zip(slots, numbers) where result.indices.contains(slot.stack) {
+            result[slot.stack].windows[slot.window].windowNumber = number
+        }
+        let shared = zip(candidates, numbers).filter { $0.0.count == 1 && $0.1 == nil }.count
+        if shared > 0 {
+            log.notice("Saving stacks: \(shared, privacy: .public) window(s) shared a window number with another member; saved without it")
+        }
+        return result
     }
 
     // MARK: Restoring
@@ -83,7 +98,13 @@ extension WindowController {
                 if self.settledDisplays.isEmpty { self.settledDisplays = displays }
                 self.sweepStranded(pids: nil, reason: "launch")
             }
-            guard !self.stackMemoryReady, let saved, !saved.stacks.isEmpty, RestoreStacksPreference.enabled else { return }
+            guard !self.stackMemoryReady, var saved, !saved.stacks.isEmpty, RestoreStacksPreference.enabled else { return }
+            let usable = Dictionary(displays.map { ($0.id, $0.usableBounds) }, uniquingKeysWith: { first, _ in first })
+            let (repaired, repair) = StackMemory.repair(saved, usable: usable)
+            if repair != StackMemory.Repair() {
+                self.log.notice("Restoring stacks: \(repair.ambiguousNumbers, privacy: .public) saved window(s) shared a window number (cleared), \(repair.clampedFrames, privacy: .public) frame(s) reached past the usable area (clamped)")
+            }
+            saved = repaired
             self.pendingSaved = saved.stacks
             self.pendingSavedUntil = ProcessInfo.processInfo.systemUptime + Self.pendingLifetime
             if self.settledLayouts == nil {
@@ -181,6 +202,15 @@ extension WindowController {
                 // A window that is already where Multisway puts windows in this zone stays put (filling it,
                 // below its tab bar, or at its corner at the app's own size); anything else is moved in
                 // once, and left out if it can't be.
+                // Placed in another zone now (it moved to another stack after the save, or it shares its
+                // frame with a window there, as a native tab does): left where it is.
+                let others = layout.layout(for: display.id).geometry(in: display.usableBounds).zones
+                    .map(\.frame).filter { $0 != region.frame && !$0.intersects(region.frame.insetBy(dx: 2, dy: 2)) }
+                if StackMemory.belongsElsewhere(open.frame, savedZone: region.frame, others: others) {
+                    log.notice("Restoring stacks: a window of pid \(window.pid, privacy: .public) saved in \(zone.keys.joined(separator: "+"), privacy: .public) is in another zone now; left there")
+                    restored.insert(f)
+                    continue
+                }
                 var frame = open.frame
                 if !StackFrames.isPlaced(open.frame, zone: region.frame) {
                     // Placed once; an app that sizes in steps lands at the zone's corner at its own size.

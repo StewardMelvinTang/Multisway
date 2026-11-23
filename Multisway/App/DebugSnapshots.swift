@@ -75,6 +75,47 @@ enum DebugSnapshots {
                     let other = suffix.map { defaults.integer(forKey: $0 == 2 ? "MultiswayDebugPID2" : "MultiswayDebugPID\($0)") } ?? 0
                     let pid = other > 0 ? pid_t(other) : pid_t(target)
                     _ = second
+                    if step.hasPrefix("axenhanced:") {
+                        // "axenhanced:read:<pid>;<pid>" prints each app's AXEnhancedUserInterface (read only);
+                        // "axenhanced:on" / "axenhanced:off" sets it on the test app.
+                        let parts = step.split(separator: ":").map(String.init)
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        if parts.count == 3, parts[1] == "read" {
+                            for raw in parts[2].split(separator: ";") {
+                                guard let other = pid_t(raw) else { continue }
+                                var value: CFTypeRef?
+                                let result = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(other),
+                                                                           "AXEnhancedUserInterface" as CFString, &value)
+                                print("AXENHANCED pid \(other) result=\(result.rawValue) value=\(String(describing: value))"); fflush(stdout)
+                                // Read only: each window's frame, whether its size and position can be set, and its state.
+                                var windowsValue: CFTypeRef?
+                                AXUIElementCopyAttributeValue(AXUIElementCreateApplication(other), kAXWindowsAttribute as CFString, &windowsValue)
+                                for element in (windowsValue as? [AXUIElement] ?? []).prefix(6) {
+                                    func read(_ name: String) -> String {
+                                        var v: CFTypeRef?
+                                        let r = AXUIElementCopyAttributeValue(element, name as CFString, &v)
+                                        guard r == .success, let v else { return "err\(r.rawValue)" }
+                                        if CFGetTypeID(v) == AXValueGetTypeID() {
+                                            var size = CGSize.zero, point = CGPoint.zero
+                                            if AXValueGetValue(v as! AXValue, .cgSize, &size) { return "\(Int(size.width))x\(Int(size.height))" }
+                                            if AXValueGetValue(v as! AXValue, .cgPoint, &point) { return "\(Int(point.x)),\(Int(point.y))" }
+                                        }
+                                        return String(describing: v).prefix(40).description
+                                    }
+                                    var sizeSettable = DarwinBoolean(false), positionSettable = DarwinBoolean(false)
+                                    AXUIElementIsAttributeSettable(element, kAXSizeAttribute as CFString, &sizeSettable)
+                                    AXUIElementIsAttributeSettable(element, kAXPositionAttribute as CFString, &positionSettable)
+                                    print("AXWINDOW pid \(other) subrole=\(read("AXSubrole")) pos=\(read("AXPosition")) size=\(read("AXSize")) sizeSettable=\(sizeSettable.boolValue) posSettable=\(positionSettable.boolValue) minimized=\(read("AXMinimized")) fullscreen=\(read("AXFullScreen")) zoomed=\(read("AXZoomed")) modal=\(read("AXModal"))")
+                                    fflush(stdout)
+                                }
+                            }
+                        } else if parts.count == 2 {
+                            let result = AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), "AXEnhancedUserInterface" as CFString,
+                                                                      parts[1] == "on" ? kCFBooleanTrue : kCFBooleanFalse)
+                            print("AXENHANCED set \(parts[1]) on pid \(pid): \(result.rawValue)"); fflush(stdout)
+                        }
+                        continue
+                    }
                     if step == "picker" {
                         print(String(format: "CMD %.4f picker", ProcessInfo.processInfo.systemUptime)); fflush(stdout)
                         app.showStackPicker(fromMenu: false)
@@ -626,6 +667,81 @@ enum DebugSnapshots {
                                 try? await Task.sleep(for: .milliseconds(4))
                             }
                             print("PWATCH end"); fflush(stdout)
+                        }
+                        continue
+                    }
+                    if step == "parking:on" || step == "parking:off" {
+                        // Turns parking on or off for this run, as the setting does (the setting itself is unchanged).
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        app.windows.setParkingEnabled(step == "parking:on")
+                        continue
+                    }
+                    if step.hasPrefix("dock:") {
+                        // "dock:hide@0;show@900": the Dock hides or comes back at those times (ms from the step), as
+                        // the display change macOS sends then: the usable area changes and `displayChanged` runs.
+                        // Nothing in the system changes. The step itself returns at once.
+                        let started = ProcessInfo.processInfo.systemUptime
+                        print(String(format: "CMD %.4f %@", started, step)); fflush(stdout)
+                        for event in step.dropFirst(5).split(separator: ";") {
+                            let parts = event.split(separator: "@")
+                            guard parts.count == 2, let delay = Int(parts[1]) else { continue }
+                            let hidden = parts[0] == "hide"
+                            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) {
+                                WindowDisplay.debugDockHidden = hidden
+                                let usable = WindowDisplay.connected.first?.usableBounds ?? .zero
+                                print(String(format: "DOCK %.4f %@ usable=%.0f..%.0f", ProcessInfo.processInfo.systemUptime,
+                                             hidden ? "hidden" : "shown", usable.minY, usable.maxY)); fflush(stdout)
+                                app.displayChanged()
+                            }
+                        }
+                        continue
+                    }
+                    if step == "fakesleep" || step == "fakewake" {
+                        // The handlers of the system's sleep and wake notifications, called directly.
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        if step == "fakesleep" { app.screensSlept() } else { app.screensWoke() }
+                        continue
+                    }
+                    if step == "crash" {
+                        // Ends the process at once, as a crash or a forced quit does: nothing is put back.
+                        print(String(format: "CMD %.4f crash", ProcessInfo.processInfo.systemUptime)); fflush(stdout)
+                        kill(getpid(), SIGKILL)
+                    }
+                    if step.hasPrefix("fwatch:") {
+                        // "fwatch:3": for that long, on a background thread, samples the test apps' windows every
+                        // 4 ms and prints each change of a window's frame or its place front to back (FW, ms since
+                        // the step, window number), and of the app in front (FW front). A slide in from off-screen
+                        // shows as intermediate frames; a flash or a bounce as frames that come and go.
+                        let seconds = Double(step.dropFirst(7)) ?? 3
+                        let pids = Set(testPIDs)
+                        let started = ProcessInfo.processInfo.systemUptime
+                        print(String(format: "CMD %.4f %@", started, step)); fflush(stdout)
+                        Thread.detachNewThread {
+                            var last: [UInt32: String] = [:]
+                            var lastFront: pid_t = 0
+                            while ProcessInfo.processInfo.systemUptime - started < seconds {
+                                let now = ProcessInfo.processInfo.systemUptime
+                                let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                                    as? [[String: Any]] ?? []).filter { ($0[kCGWindowLayer as String] as? Int) == 0 }
+                                for (rank, info) in list.enumerated() {
+                                    guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid),
+                                          let number = info[kCGWindowNumber as String] as? UInt32,
+                                          let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) })
+                                    else { continue }
+                                    let text = String(format: "%.0f,%.0f %.0fx%.0f rank %d", bounds.minX, bounds.minY, bounds.width, bounds.height, rank)
+                                    if last[number] != text {
+                                        print(String(format: "FW +%.0f #%u %@", (now - started) * 1000, number, text)); fflush(stdout)
+                                        last[number] = text
+                                    }
+                                }
+                                let front = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+                                if front != lastFront {
+                                    print(String(format: "FW +%.0f front=%d", (now - started) * 1000, front)); fflush(stdout)
+                                    lastFront = front
+                                }
+                                Thread.sleep(forTimeInterval: 0.004)
+                            }
+                            print("FW end"); fflush(stdout)
                         }
                         continue
                     }

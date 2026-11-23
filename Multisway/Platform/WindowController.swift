@@ -19,10 +19,19 @@ extension WindowDisplay {
         }
         return screens.compactMap { screen in
             guard let id = id(for: screen) else { return nil }
-            return Self(id: id, bounds: accessibilityFrame(screen.frame),
-                        usableBounds: accessibilityFrame(screen.visibleFrame))
+            var usable = accessibilityFrame(screen.visibleFrame)
+            #if DEBUG
+            // Debug runner ("dock:" step): the Dock hidden, so the usable area reaches the bottom of the main display.
+            if debugDockHidden, screen == screens.first { usable.size.height = accessibilityFrame(screen.frame).maxY - usable.minY }
+            #endif
+            return Self(id: id, bounds: accessibilityFrame(screen.frame), usableBounds: usable)
         }
     }
+
+    #if DEBUG
+    /// Debug runner only: pretend the Dock is hidden on the main display (see `connected`).
+    @MainActor static var debugDockHidden = false
+    #endif
 
     /// The stable identifier Multisway stores per display (the display's UUID).
     @MainActor
@@ -176,6 +185,28 @@ final class WindowController: @unchecked Sendable {
     var pendingRecovery: Set<WindowID> = []
     var adoptionScans: [pid_t: TimeInterval] = [:]
     var sizeLimits: [WindowID: SizeLimit] = [:]
+    /// Windows the user just dragged (title bar, move keys): only these can leave a stack by moving.
+    var movedByUser: Set<WindowID> = []
+    /// When each member was last fitted to its zone by a refit, so a window that stays off its frame (an
+    /// app with a minimum taller than the zone) is asked again only after `refitCooldown`.
+    var lastRefit: [WindowID: TimeInterval] = [:]
+    /// A zone frame a window didn't take after `placeConfirmed`'s wait, and the frame it kept: it isn't
+    /// asked again (by a refit, or before it is chosen) until one of the two changes.
+    var refusals: [WindowID: (target: CGRect, kept: CGRect)] = [:]
+    /// The Mac or its displays are asleep (`setAsleep`): nothing is parked meanwhile.
+    var asleep = false
+    /// Apps seen pulling their focused window back on screen from its parking place (Electron apps do,
+    /// with an animation of their own across the screen): their windows aren't parked again while they run.
+    var appsShowingParkedWindows: Set<pid_t> = []
+    /// The result of the last size write, for the log line of a refused fit.
+    var lastSizeWrite: AXError = .success
+    /// When a window was last fitted again because it reached past the usable area (an app that reverts
+    /// its size does that again and again): at most `overflowRetries` times in `refitCooldown`.
+    var overflowRefits: [WindowID: [TimeInterval]] = [:]
+    /// A display recovery's reflow stopped part way for a newer display change: some members took frames
+    /// for displays that are gone while `settledDisplays` still holds the ones before. The next recovery
+    /// places every window instead of only those whose display changed.
+    var reflowInterrupted = false
     /// Where a window was before Multisway first moved it, for Restore.
     var restoreFrames: [WindowID: CGRect] = [:]
     /// Unsnapped windows that were maximized, with the frame to return to (most recent last).
@@ -311,8 +342,13 @@ final class WindowController: @unchecked Sendable {
     func followFocus(pid: pid_t?) {
         queue.async {
             guard let pid, self.displaysAreReady, self.windows.values.contains(where: { $0.pid == pid }),
-                  self.permissionAvailable(), let focused = self.focusedWindow(pid: pid),
-                  self.selectFocusedWindow(focused, source: "app came forward") else { return }
+                  self.permissionAvailable() else { return }
+            guard let focused = self.focusedWindow(pid: pid),
+                  self.selectFocusedWindow(focused, source: "app came forward") else {
+                // No stacked window of the app in focus: one parked may have to come back (`bringBackOnActivation`).
+                self.bringBackOnActivation(pid: pid)
+                return
+            }
             self.pendingFocus = nil
             self.publishSelections()
         }
@@ -339,9 +375,11 @@ final class WindowController: @unchecked Sendable {
             // Each stack that has a window in place: one zone, or the zones a window spans.
             let groups = stacks.occupiedZones.filter { $0.display == display.id }.compactMap { zone -> [String]? in
                 guard let region = layout.region(zone, in: display.usableBounds) else { return nil }
-                let expected = stackFrame(zone, zoneFrame: region.frame)
+                // In its zone is enough: a window at its app's minimum width (wider than the zone) or a few
+                // points off the corner still meets its neighbour at the seam. Requiring the exact frame left
+                // a stack without grips once one window couldn't follow a divider.
                 return stacks.members(in: zone).contains {
-                    !$0.isResized && !pendingRecovery.contains($0.id) && $0.frame.approximates(expected)
+                    !$0.isResized && !pendingRecovery.contains($0.id) && StackFrames.isInZone($0.frame, zone: region.frame)
                 } ? zone.keys : nil
             }
             return layout.resizeSeams(on: display, groups: groups)
@@ -364,10 +402,10 @@ final class WindowController: @unchecked Sendable {
                 return self.stacks.occupiedZones.contains { key in
                     guard key.display == seam.display, key.keys.joined(separator: "+") == zone.id,
                           let region = layout.region(key, in: display.usableBounds),
-                          info.frame.approximates(self.stackFrame(key, zoneFrame: region.frame)) else { return false }
+                          StackFrames.isInZone(info.frame, zone: region.frame) else { return false }
                     return self.stacks.members(in: key).contains {
                         !$0.isResized && !self.pendingRecovery.contains($0.id)
-                            && self.windows[$0.id]?.pid == info.pid && $0.frame.matchesWindowFrame(info.frame)
+                            && self.windows[$0.id]?.pid == info.pid && $0.frame.matchesWindowFrame(info.frame, tolerance: 4)
                     }
                 }
             }
@@ -585,7 +623,9 @@ final class WindowController: @unchecked Sendable {
                 self.report("Enable Accessibility in Settings to control windows.")
                 return
             }
-            guard self.stacks.zone(of: id) == zone, self.reconcile(id) != nil,
+            _ = self.reconcile(id)
+            // A member out of rotation (somewhere else for now) can be chosen: it comes back to its zone.
+            guard self.stacks.zone(of: id) == zone, !self.pendingRecovery.contains(id),
                   let window = self.windows[id],
                   self.attribute(window.element, kAXMinimizedAttribute, as: Bool.self) != true else {
                 self.report("That window is no longer available in this stack.")

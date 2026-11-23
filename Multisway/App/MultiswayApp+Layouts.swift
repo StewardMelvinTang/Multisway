@@ -39,6 +39,8 @@ extension MultiswayApp {
     /// After a divider drag (a desktop grip or a window's own edge): save the layouts, and re-place the
     /// windows of other displays that use the dragged layout.
     func finishLayoutDrag() {
+        // Windows the drag couldn't resize (slow, out of rotation, waiting) are fitted to the new zones.
+        if layoutSavePending { windows.refitAllStacks(delay: 120) }
         if layoutSavePending { persistLayouts() }
         if layoutReflowPending {
             layoutReflowPending = false

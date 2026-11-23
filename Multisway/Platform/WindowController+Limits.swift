@@ -15,6 +15,9 @@ extension WindowController {
         var minimum = CGSize.zero
         var maximum = CGSize(width: CGFloat.infinity, height: CGFloat.infinity)
         var learned = 0.0
+        /// Small overshoots not yet known to be minimums (`SizeMinimum`).
+        var widthOvershoot: SizeMinimum.Overshoot?
+        var heightOvershoot: SizeMinimum.Overshoot?
     }
 
     /// How long a learned limit is trusted. Apps change their limits (a sidebar opens, a tab bar
@@ -44,24 +47,33 @@ extension WindowController {
     }
 
     /// Records what `actual` says about the app's limits after it was asked for `requested`.
-    /// Returns true when this taught us something new.
+    /// Returns true when this taught us something new. A window a little larger than asked is rounding to
+    /// its size steps until it shows otherwise (`SizeMinimum`); only a confirmed minimum changes its frame.
     @discardableResult
     func learnLimit(_ id: WindowID, requested: CGSize, actual: CGSize, minimumOnly: Bool = false) -> Bool {
-        var limit = self.limit(for: id) ?? SizeLimit()
+        let known = self.limit(for: id)
+        var limit = known ?? SizeLimit()
         let before = (limit.minimum, limit.maximum)
-        if actual.width > requested.width + 2 { limit.minimum.width = actual.width }
-        if actual.height > requested.height + 2 { limit.minimum.height = actual.height }
+        switch SizeMinimum.learn(requested: requested.width, obtained: actual.width, earlier: limit.widthOvershoot,
+                                 stepTolerance: Self.stepTolerance) {
+        case .minimum(let width): limit.minimum.width = width; limit.widthOvershoot = nil
+        case .overshoot(let overshoot): limit.widthOvershoot = overshoot
+        case .none: limit.widthOvershoot = nil
+        }
+        switch SizeMinimum.learn(requested: requested.height, obtained: actual.height, earlier: limit.heightOvershoot,
+                                 stepTolerance: Self.stepTolerance) {
+        case .minimum(let height): limit.minimum.height = height; limit.heightOvershoot = nil
+        case .overshoot(let overshoot): limit.heightOvershoot = overshoot
+        case .none: limit.heightOvershoot = nil
+        }
         // A window a little smaller than asked is an app sizing in steps (a terminal's rows), not a maximum;
         // learning one would keep it from growing back when its zone does.
         if !minimumOnly, actual.width < requested.width - Self.stepTolerance { limit.maximum.width = actual.width }
         if !minimumOnly, actual.height < requested.height - Self.stepTolerance { limit.maximum.height = actual.height }
-        guard before.0 != limit.minimum || before.1 != limit.maximum || sizeLimits[id] == nil else {
-            sizeLimits[id]?.learned = ProcessInfo.processInfo.systemUptime
-            return false
-        }
+        let taught = before.0 != limit.minimum || before.1 != limit.maximum || known == nil
         limit.learned = ProcessInfo.processInfo.systemUptime
         sizeLimits[id] = limit
-        return true
+        return taught
     }
 
     /// The frame a member should take for a zone: the zone itself, or, when the app will not take that

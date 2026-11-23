@@ -269,7 +269,7 @@ extension WindowController {
         } else if let member = drag.member, display.bounds.contains(point) {
             let restored = drag.gesture.restoredFrame(size: member.restoreSize, at: point, in: display.usableBounds)
             _ = place(drag.window, from: frame, at: restored)
-            remove(member.id)
+            remove(member.id, reason: "dragged out of its zone by the user")
         }
     }
 
@@ -346,13 +346,20 @@ extension WindowController {
     }
 
     func clearDrag(_ token: UUID) {
+        // The user dragged these windows: a window dragged out of its zone leaves its stack.
         if let native = nativeDrag, native.token == token {
             nativeDrag = nil
-            for id in windows.keys.filter({ nativeDragMatches(native, id: $0) }) { _ = reconcile(id) }
+            for id in windows.keys.filter({ nativeDragMatches(native, id: $0) }) { reconcileMovedByUser(id) }
         }
         guard let drag = dragTarget, drag.token == token else { return }
         dragTarget = nil
-        if let id = id(for: drag.window) { _ = reconcile(id) }
+        if let id = id(for: drag.window) { reconcileMovedByUser(id) }
+    }
+
+    func reconcileMovedByUser(_ id: WindowID) {
+        movedByUser.insert(id)
+        _ = reconcile(id)
+        movedByUser.remove(id)
     }
 
     func nativeDragMatches(_ drag: NativeDragTarget, id: WindowID) -> Bool {
