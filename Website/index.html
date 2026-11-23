@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Multisway: stack and switch windows on your Mac</title>
+  <meta name="description" content="Multisway is a native macOS menu bar app that keeps windows from different apps stacked in one zone of your screen, with tabs to switch between them. Join the private beta waitlist.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#F4F7FB" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0A111E" media="(prefers-color-scheme: dark)">
+  <!-- TODO(domain): once the domain is chosen, add <link rel="canonical"> and Open Graph tags
+       (og:title, og:description, og:image as an absolute URL to a 1200×630 image). -->
+  <link rel="icon" href="assets/favicon.ico" sizes="48x48">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <img src="assets/favicon.svg" width="28" height="28" alt="">
+        <span>Multisway</span>
+      </a>
+      <nav class="site-nav" aria-label="Sections">
+        <ul>
+          <li><a href="#stacks">Stacks</a></li>
+          <li><a href="#snapping">Snapping</a></li>
+          <li><a href="#how">How it works</a></li>
+          <li><a href="#permissions">Permissions</a></li>
+          <li><a href="#faq">FAQ</a></li>
+        </ul>
+      </nav>
+      <a class="button button-small header-cta" href="#waitlist">Join the beta</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top" aria-labelledby="hero-title">
+      <div class="container hero-inner">
+        <img class="hero-icon" src="assets/app-icon-256.png" width="104" height="104" alt="Multisway app icon">
+        <p class="eyebrow">A native window manager for macOS</p>
+        <h1 id="hero-title">
+          <span class="h1-line">Stack windows from any app.</span>
+          <span class="h1-line h1-accent">Switch with a tab.</span>
+        </h1>
+        <p class="lede">Multisway keeps several windows in one zone of your screen, with tabs to move between them, while the rest of your layout stays exactly where it is.</p>
+        <div class="cta-row">
+          <a class="button" href="#waitlist">Join the beta waitlist</a>
+          <a class="button button-ghost" href="media/promo.mp4" data-tour>
+            <svg class="play-glyph" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 2.9v10.2c0 .6.7 1 1.2.6l7.4-5.1a.75.75 0 0 0 0-1.2L6.2 2.3c-.5-.4-1.2 0-1.2.6z" fill="currentColor"/></svg>
+            Watch the tour <span class="button-note">45 s</span>
+          </a>
+        </div>
+        <p class="fine"><span>In development</span> · <span>No public download yet</span></p>
+      </div>
+      <div class="container container-wide">
+        <figure class="clip clip-hero">
+          <video data-clip autoplay muted loop playsinline aria-hidden="true" width="1920" height="1200" poster="media/hero-poster.jpg">
+            <source src="media/hero.webm" type="video/webm">
+            <source src="media/hero.mp4" type="video/mp4">
+          </video>
+          <figcaption class="visually-hidden">A document stays on the left half of the screen while a browser, notes and a terminal share the right half as a stack with a tab bar. A click on a tab, a shortcut pressed twice, and the stack picker with part of a title typed each bring a window forward in the same place.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section" id="stacks" aria-labelledby="stacks-title">
+      <div class="container">
+        <header class="section-head">
+          <p class="kicker">Window stacks</p>
+          <h2 id="stacks-title">Many windows, one place on screen</h2>
+          <p class="section-lede">Snapping gives each window its own spot. Stacks let several windows share one, from any mix of apps, with tabs to switch between them.</p>
+        </header>
+
+        <article class="feature">
+          <div class="feature-text">
+            <h3>Stack windows from different apps</h3>
+            <p>Snap a window into a zone that’s already in use and it joins that zone’s stack. A browser, your notes and a terminal can share the right half while your reference stays on the left.</p>
+            <ul class="ticks">
+              <li>Click a tab, or press <kbd><span aria-hidden="true">⌃⌥Q</span><span class="visually-hidden">Control-Option-Q</span></kbd> and <kbd><span aria-hidden="true">⌃⌥E</span><span class="visually-hidden">Control-Option-E</span></kbd> to go back and forth.</li>
+              <li>Press <kbd><span aria-hidden="true">⌃⌥W</span><span class="visually-hidden">Control-Option-W</span></kbd> to pick a window by number or by typing part of its title.</li>
+              <li>Choose a compact pill that opens on hover, or a tab bar along the top of the zone.</li>
+              <li>Waiting windows sit just off-screen, so <kbd><span aria-hidden="true">⌘</span><span class="visually-hidden">Command</span></kbd>-Tab can’t drop one on top of your layout. They keep running, so a video keeps playing.</li>
+            </ul>
+          </div>
+          <figure class="clip">
+            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1280" height="800" poster="media/stack-switch-poster.jpg">
+              <source src="media/stack-switch.webm" type="video/webm">
+              <source src="media/stack-switch.mp4" type="video/mp4">
+            </video>
+            <figcaption class="visually-hidden">A terminal window is Shift-dragged onto a zone that already holds a browser and notes, and joins their stack. The pill at the top of the zone grows a third tab and opens on hover; a click on a tab and a shortcut bring each window forward while the document on the left stays put.</figcaption>
+          </figure>
+        </article>
+
+        <article class="feature feature-flip">
+          <div class="feature-text">
+            <h3>Drag tabs to other zones</h3>
+            <p>Pull a tab out of its stack and drop it on another zone. The window moves there and joins that stack. Changed your mind? Bring it back to its own tab bar and let go.</p>
+            <ul class="ticks">
+              <li>Hold <kbd><span aria-hidden="true">⌘</span><span class="visually-hidden">Command</span></kbd> while you drag to spread the window across several zones.</li>
+              <li>Right-click a tab to split its window into its own half of the zone, or to close it.</li>
+              <li>Drop files on a tab to open them with that window’s app.</li>
+            </ul>
+          </div>
+          <figure class="clip">
+            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1280" height="800" poster="media/tab-drag-poster.jpg">
+              <source src="media/tab-drag.webm" type="video/webm">
+              <source src="media/tab-drag.mp4" type="video/mp4">
+            </video>
+            <figcaption class="visually-hidden">A terminal tab is pulled out of the stack on the right, carried toward the left zone and brought back over its own tab bar, so letting go changes nothing. Pulled out again and dropped on the left zone, the terminal window moves there and joins that zone’s stack, then is dragged back.</figcaption>
+          </figure>
+        </article>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="snapping" aria-labelledby="snapping-title">
+      <div class="container">
+        <header class="section-head">
+          <p class="kicker">Zones and layouts</p>
+          <h2 id="snapping-title">Snapping, done with care</h2>
+          <p class="section-lede">Stacks live in zones. Placing windows in them is quick with the mouse or the keyboard, and hard to trigger by accident.</p>
+        </header>
+
+        <article class="feature">
+          <div class="feature-text">
+            <h3>Shift-drag to snap</h3>
+            <p>Hold Shift while you drag a window and the zone under the pointer lights up. Let go to snap. Add <kbd><span aria-hidden="true">⌘</span><span class="visually-hidden">Command</span></kbd> to span several zones; the preview shows exactly the area the window will fill.</p>
+            <ul class="ticks">
+              <li>Without Shift, windows drag as usual, so Multisway rarely collides with macOS tiling.</li>
+              <li>Prefer the keyboard? Give each zone its own shortcut, or press <kbd><span aria-hidden="true">⌃⌥</span><span class="visually-hidden">Control-Option</span></kbd> with an arrow key to move a window to the next zone, even onto another display.</li>
+              <li>Turn on Move from anywhere to drag a window from inside its content while holding keys you choose.</li>
+            </ul>
+          </div>
+          <figure class="clip">
+            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1280" height="800" poster="media/shift-snap-poster.jpg">
+              <source src="media/shift-snap.webm" type="video/webm">
+              <source src="media/shift-snap.mp4" type="video/mp4">
+            </video>
+            <figcaption class="visually-hidden">With Shift held, a browser window is dragged over a three-column layout. The middle zone lights up and the window snaps into it on release. With Command added, the next window spans two zones.</figcaption>
+          </figure>
+        </article>
+
+        <article class="feature feature-flip">
+          <div class="feature-text">
+            <h3>Resize neighbours together</h3>
+            <p>Drag the line where two snapped windows meet and both resize at once, tab bars included. The new proportions are saved to the layout.</p>
+            <ul class="ticks">
+              <li>12 built-in layouts, from halves and thirds to a six-zone grid.</li>
+              <li>Make your own in the layout editor: split, merge, resize and give each zone a shortcut.</li>
+              <li>Save workspace profiles to switch the layout on every display in one step.</li>
+            </ul>
+          </div>
+          <figure class="clip">
+            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1280" height="800" poster="media/linked-resize-poster.jpg">
+              <source src="media/linked-resize.webm" type="video/webm">
+              <source src="media/linked-resize.mp4" type="video/mp4">
+            </video>
+            <figcaption class="visually-hidden">Dragging the line between two snapped windows resizes both at once, and the tab bar of the stack on the right follows.</figcaption>
+          </figure>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="more-title">
+      <div class="container">
+        <header class="section-head">
+          <p class="kicker">Also built in</p>
+          <h2 id="more-title">The small things, handled</h2>
+        </header>
+        <ul class="mini-grid">
+          <li class="mini">
+            <h3>Keyboard moves</h3>
+            <p><kbd><span aria-hidden="true">⌃⌥</span><span class="visually-hidden">Control-Option</span></kbd> and an arrow key move a window to the next zone. <kbd><span aria-hidden="true">⌃⌥↩</span><span class="visually-hidden">Control-Option-Return</span></kbd> maximizes it, and <kbd><span aria-hidden="true">⌃⌥⌫</span><span class="visually-hidden">Control-Option-Delete</span></kbd> puts it back where it was.</p>
+          </li>
+          <li class="mini">
+            <h3>Move from anywhere</h3>
+            <p>Hold keys you choose and drag inside a window to move it, or right-drag to resize. Off until you turn it on.</p>
+          </li>
+          <li class="mini">
+            <h3>A layout per display</h3>
+            <p>Each display keeps its own layout, and an unplugged display gets its layout back when you reconnect it.</p>
+          </li>
+          <li class="mini">
+            <h3>Stacks that come back</h3>
+            <p>Quit and reopen Multisway and your stacks return in the same order, with the same window in front.</p>
+          </li>
+          <li class="mini">
+            <h3>Stacks that rebuild themselves</h3>
+            <p>A window that already fills a zone, say one an app reopened there, joins that zone’s stack without moving.</p>
+          </li>
+          <li class="mini">
+            <h3>Split and combine zones</h3>
+            <p>Right-click a tab to split its zone in two, or the grip on a divider to combine zones. The layout updates and is saved.</p>
+          </li>
+          <li class="mini">
+            <h3>Close from the tab</h3>
+            <p>Each tab has a small × that closes just that window, not the whole app. The app still asks to save as usual.</p>
+          </li>
+          <li class="mini">
+            <h3>Sound badge</h3>
+            <p>A small speaker on a tab shows which app is playing audio, without any microphone or recording access. Needs macOS 14.2 or later.</p>
+          </li>
+          <li class="mini">
+            <h3>Leave apps alone</h3>
+            <p>Keep an app out of Multisway entirely, or only out of automatic stacking.</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="how" aria-labelledby="how-title">
+      <div class="container">
+        <header class="section-head">
+          <p class="kicker">How it works</p>
+          <h2 id="how-title">Set it up once, then just switch</h2>
+        </header>
+        <ol class="steps">
+          <li class="step">
+            <h3>Pick a layout</h3>
+            <p>Choose from 12 layouts in the menu bar, or draw your own in the layout editor.</p>
+          </li>
+          <li class="step">
+            <h3>Snap windows into zones</h3>
+            <p>Shift-drag a window onto a zone or press the zone’s shortcut. Snap another window into the same zone to start a stack.</p>
+          </li>
+          <li class="step">
+            <h3>Switch without rearranging</h3>
+            <p>Click a tab or press <kbd><span aria-hidden="true">⌃⌥E</span><span class="visually-hidden">Control-Option-E</span></kbd>. The window you want comes forward in its zone, and everything else stays put.</p>
+          </li>
+        </ol>
+        <a class="tour-card" href="media/promo.mp4" data-tour>
+          <img src="media/promo-poster.jpg" width="1920" height="1080" alt="" loading="lazy">
+          <span class="tour-play" aria-hidden="true"><svg viewBox="0 0 16 16" width="26" height="26"><path d="M5 2.9v10.2c0 .6.7 1 1.2.6l7.4-5.1a.75.75 0 0 0 0-1.2L6.2 2.3c-.5-.4-1.2 0-1.2.6z" fill="currentColor"/></svg></span>
+          <span class="tour-label">Watch the 45-second tour</span>
+        </a>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="native-title">
+      <div class="container">
+        <header class="section-head">
+          <p class="kicker">Native</p>
+          <h2 id="native-title">Made for the Mac</h2>
+        </header>
+        <ul class="pillars">
+          <li class="pillar">
+            <h3>Native, top to bottom</h3>
+            <p>Written in Swift with SwiftUI and AppKit, on Apple’s frameworks alone, with no third-party packages.</p>
+          </li>
+          <li class="pillar">
+            <h3>Lives in the menu bar</h3>
+            <p>Layouts, workspaces and stack commands are a click away. Hide the icon if you like; shortcuts keep working.</p>
+          </li>
+          <li class="pillar">
+            <h3>Steady through changes</h3>
+            <p>Stacks stay together when the Dock or your displays change, and with Dock hiding on, the Dock appearing under the pointer moves nothing.</p>
+          </li>
+          <li class="pillar">
+            <h3>Respects your settings</h3>
+            <p>Light and dark appearance, Reduce Motion, and VoiceOver, which announces each switch, such as “Notes, 2 of 3”.</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="permissions" aria-labelledby="permissions-title">
+      <div class="container">
+        <header class="section-head">
+          <p class="kicker">Requirements and permissions</p>
+          <h2 id="permissions-title">One permission, explained plainly</h2>
+        </header>
+        <div class="perm-grid">
+          <div class="card req-card">
+            <h3>Requirements</h3>
+            <dl class="req-list">
+              <dt>System</dt>
+              <!-- TODO(verify): HANDOFF.md calls macOS 14 a provisional minimum. Confirm it with a live test before publishing. -->
+              <dd>macOS 14 Sonoma or later</dd>
+              <dt>Permission</dt>
+              <dd>Accessibility</dd>
+              <dt>Runs from</dt>
+              <dd>The menu bar</dd>
+              <dt>Not needed</dt>
+              <dd>Screen Recording or microphone access</dd>
+            </dl>
+          </div>
+          <div class="card perm-card">
+            <h3>Why Multisway needs Accessibility</h3>
+            <p>macOS lets an app move, resize and bring forward other apps’ windows only if you allow it under <strong>System Settings → Privacy &amp; Security → Accessibility</strong>. That’s the whole job of a window manager, so Multisway can’t work without it.</p>
+            <p>It’s a broad permission: macOS uses the same switch for any app that controls other apps. Here is what Multisway does with it.</p>
+            <ul class="ticks">
+              <li><strong>It uses it to</strong> find your windows, read their size, position and title (titles appear on tabs), and move, resize and raise them when you snap or switch.</li>
+              <li><strong>It watches</strong> for the drags and keys you use with it, such as Shift while dragging a window, or the keys you pick for Move from anywhere.</li>
+              <li><strong>It asks</strong> only when you press its button to request access, in the welcome screen or in Settings.</li>
+              <li><strong>It keeps on your Mac</strong> the list of stacks it restores at launch, which includes window titles. You can turn that off.</li>
+              <li><strong>It doesn’t need</strong> Screen Recording, because tabs show app icons and titles rather than window thumbnails. The sound badge reads which apps are playing from the system, without recording anything.</li>
+            </ul>
+            <p>You can switch access off at any time in System Settings. Multisway’s own <strong>Settings → Permissions</strong> shows whether it’s on.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="waitlist" aria-labelledby="waitlist-title">
+      <div class="container">
+        <div class="card waitlist">
+          <img src="assets/app-icon-256.png" width="88" height="88" alt="" loading="lazy">
+          <h2 id="waitlist-title">Join the private beta</h2>
+          <p class="section-lede">Multisway isn’t available to download yet. A small private beta comes first. Leave your email and we’ll let you know when there’s a spot.</p>
+          <!--
+            TODO(waitlist): pick a form service and wire this form up. Nothing is sent today:
+            while the form has no action attribute, site.js stops the submit and shows a notice.
+            1. Add action="…" (and keep method="post") pointing at the service's endpoint, or replace
+               the form with the service's embed. Services to compare: Buttondown, Kit (ConvertKit),
+               Mailchimp, Formspree, Tally, or Netlify Forms if the site is hosted on Netlify.
+            2. Check the service's privacy terms and whether it sets cookies or loads scripts.
+               If it does, update the footer line "This page sets no cookies and uses no analytics."
+            3. Turn on double opt-in if offered, add the service's spam honeypot field if it has one,
+               and decide what people see after submitting.
+            4. Keep the promise in .form-note true, or change it.
+          -->
+          <form class="waitlist-form" id="waitlist-form" method="post">
+            <label for="waitlist-email">Email address</label>
+            <div class="field-row">
+              <input id="waitlist-email" name="email" type="email" autocomplete="email" inputmode="email" spellcheck="false" placeholder="you@example.com" required>
+              <button class="button" type="submit">Join the waitlist</button>
+            </div>
+            <p class="form-note">We’ll only use your address to invite you to the beta and to tell you when Multisway launches.</p>
+            <p class="form-status" role="status"></p>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="faq" aria-labelledby="faq-title">
+      <div class="container">
+        <header class="section-head">
+          <p class="kicker">FAQ</p>
+          <h2 id="faq-title">Questions</h2>
+        </header>
+        <div class="faq">
+          <details>
+            <summary>When can I try Multisway?</summary>
+            <p>There’s no public download yet. A small private beta comes first, then a wider release. Join the waitlist and we’ll email you when there’s a spot.</p>
+          </details>
+          <details>
+            <summary>Can one stack mix windows from different apps?</summary>
+            <p>Yes, that’s the point of stacks. Windows from any apps can share a zone, and so can several windows of the same app.</p>
+          </details>
+          <details>
+            <summary>What happens to the windows I’m not looking at?</summary>
+            <p>They wait just past a corner of the display, so they can’t pop up over your layout, and they keep running: a video or sound keeps playing. Mission Control still shows them, and choosing one there brings it into its zone. You can turn this off in Settings.</p>
+          </details>
+          <details>
+            <summary>Will it clash with macOS window tiling?</summary>
+            <p>Multisway snaps only while you hold Shift, so the two rarely meet. If a drag near a screen edge makes both react, Multisway’s Settings shows the macOS tiling options and opens System Settings for you. It never changes them itself.</p>
+          </details>
+          <details>
+            <summary>Does it work with more than one display?</summary>
+            <p>Yes. Each display keeps its own layout, and a display you unplug gets its layout back when you reconnect it. Keyboard moves carry on to the next display at the screen edge.</p>
+          </details>
+          <details>
+            <summary>What happens when the Dock or my displays change?</summary>
+            <p>Your stacks stay together. Windows are fitted to their zones again, and tab bar windows stay above the Dock. With Dock hiding on, the Dock coming out under the pointer leaves windows where they are. Unplug a display and its stacks move to the matching zones on the main display.</p>
+          </details>
+          <details>
+            <summary>Can I keep some apps out of it?</summary>
+            <p>Yes. Add an app to Apps to Leave Alone to have Multisway ignore it completely, or to keep it out of automatic stacking only.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog class="tour-dialog" id="tour-dialog" aria-label="Multisway tour">
+    <form method="dialog" class="tour-close-row">
+      <button class="tour-close" type="submit" aria-label="Close the tour">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </form>
+    <video controls playsinline preload="none" width="1920" height="1080" poster="media/promo-poster.jpg">
+      <source src="media/promo.mp4" type="video/mp4">
+    </video>
+    <p class="visually-hidden">A 45-second silent tour with captions: windows snap into zones with Shift, join a stack, switch with the pill and the tab bar, a tab is dragged to another zone and another is brought back to its bar to cancel, and the layout menu and linked resizing are shown.</p>
+  </dialog>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-top">
+        <a class="brand brand-small" href="#top">
+          <img src="assets/favicon.svg" width="22" height="22" alt="">
+          <span>Multisway</span>
+        </a>
+        <nav aria-label="Footer">
+          <ul>
+            <li><a href="#permissions">Permissions</a></li>
+            <li><a href="#faq">FAQ</a></li>
+            <li><a href="#waitlist">Beta waitlist</a></li>
+          </ul>
+        </nav>
+      </div>
+      <!-- TODO(developer name): decide which name appears as the developer, e.g. "© 2026 <name>". -->
+      <p>© 2026 Multisway. This page sets no cookies and uses no analytics.</p>
+      <p>Mac and macOS are trademarks of Apple Inc., registered in the U.S. and other countries and regions.</p>
+    </div>
+  </footer>
+</body>
+</html>
