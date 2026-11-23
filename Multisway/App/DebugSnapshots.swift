@@ -676,22 +676,54 @@ enum DebugSnapshots {
                         app.windows.setParkingEnabled(step == "parking:on")
                         continue
                     }
-                    if step.hasPrefix("dock:") {
-                        // "dock:hide@0;show@900": the Dock hides or comes back at those times (ms from the step), as
-                        // the display change macOS sends then: the usable area changes and `displayChanged` runs.
-                        // Nothing in the system changes. The step itself returns at once.
+                    if step == "dockhold:off" {
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        WindowDisplay.debugNoHold = true
+                        continue
+                    }
+                    if step.hasPrefix("dock:") || step.hasPrefix("pointer:") {
+                        // "dock:hide@10;show@900": the Dock hides (no inset) or shows (57 pt at the bottom of the main
+                        // display) at those times (ms from the step), as the notification macOS sends then: the
+                        // usable area changes and `screenParametersChanged` runs. "pointer:900x1140@10;900x600@1500"
+                        // puts the pointer there (accessibility coordinates); "pointer:real" gives it back. Nothing
+                        // in the system changes. The pointer is off the Dock (mid-screen) unless a step says
+                        // otherwise. The step itself returns at once.
                         let started = ProcessInfo.processInfo.systemUptime
                         print(String(format: "CMD %.4f %@", started, step)); fflush(stdout)
-                        for event in step.dropFirst(5).split(separator: ";") {
+                        let isDock = step.hasPrefix("dock:")
+                        if WindowDisplay.debugPointer == nil, let main = WindowDisplay.live.first {
+                            WindowDisplay.debugPointer = CGPoint(x: main.bounds.midX, y: main.bounds.midY)
+                        }
+                        for event in step.drop(while: { $0 != ":" }).dropFirst().split(separator: ";") {
                             let parts = event.split(separator: "@")
                             guard parts.count == 2, let delay = Int(parts[1]) else { continue }
-                            let hidden = parts[0] == "hide"
+                            let value = String(parts[0])
                             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) {
-                                WindowDisplay.debugDockHidden = hidden
-                                let usable = WindowDisplay.connected.first?.usableBounds ?? .zero
-                                print(String(format: "DOCK %.4f %@ usable=%.0f..%.0f", ProcessInfo.processInfo.systemUptime,
-                                             hidden ? "hidden" : "shown", usable.minY, usable.maxY)); fflush(stdout)
-                                app.displayChanged()
+                                let now = ProcessInfo.processInfo.systemUptime
+                                if isDock, value.hasSuffix("late") {
+                                    // "showlate" / "hidelate": the notification comes 100 ms before the usable area changes.
+                                    print(String(format: "DOCK %.4f %@ (notification first)", now, value)); fflush(stdout)
+                                    app.screenParametersChanged()
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) {
+                                        WindowDisplay.debugDockInset = value == "showlate" ? 57 : 0
+                                        print(String(format: "DOCK %.4f %@ usable changed", ProcessInfo.processInfo.systemUptime, value))
+                                        fflush(stdout)
+                                    }
+                                } else if isDock {
+                                    WindowDisplay.debugDockInset = value == "show" ? 57 : value == "hide" ? 0 : nil
+                                    let usable = WindowDisplay.live.first?.usableBounds ?? .zero
+                                    print(String(format: "DOCK %.4f %@ usable=%.0f..%.0f", now, value, usable.minY, usable.maxY))
+                                    fflush(stdout)
+                                    app.screenParametersChanged()
+                                    let used = WindowDisplay.connected.first?.usableBounds ?? .zero
+                                    print(String(format: "DOCKUSE %.4f held=%@ used=%.0f..%.0f", now,
+                                                 WindowDisplay.dockHold == nil ? "no" : "yes", used.minY, used.maxY))
+                                    fflush(stdout)
+                                } else {
+                                    let xy = value.split(separator: "x").compactMap { Double($0) }
+                                    WindowDisplay.debugPointer = xy.count == 2 ? CGPoint(x: xy[0], y: xy[1]) : nil
+                                    print(String(format: "POINTER %.4f %@", now, value)); fflush(stdout)
+                                }
                             }
                         }
                         continue

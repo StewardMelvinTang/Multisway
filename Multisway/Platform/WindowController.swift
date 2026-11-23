@@ -10,8 +10,21 @@ extension WindowDisplay {
         return CGRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height)
     }
 
+    /// The displays as every part of Multisway uses them. While the Dock shows only because the pointer is on
+    /// it (see `DockReveal`), this keeps the usable area from before, so nothing is sized for that Dock.
     @MainActor
     static var connected: [Self] {
+        let live = live
+        #if DEBUG
+        if debugNoHold { return live }
+        #endif
+        guard let dockHold, DockReveal.holds(dockHold.hold, settled: dockHold.settled, live: live) else { return live }
+        return dockHold.settled
+    }
+
+    /// The displays as macOS reports them now, Dock included.
+    @MainActor
+    static var live: [Self] {
         let screens = NSScreen.screens
         guard let top = screens.first?.frame.maxY else { return [] }
         func accessibilityFrame(_ frame: CGRect) -> CGRect {
@@ -21,16 +34,35 @@ extension WindowDisplay {
             guard let id = id(for: screen) else { return nil }
             var usable = accessibilityFrame(screen.visibleFrame)
             #if DEBUG
-            // Debug runner ("dock:" step): the Dock hidden, so the usable area reaches the bottom of the main display.
-            if debugDockHidden, screen == screens.first { usable.size.height = accessibilityFrame(screen.frame).maxY - usable.minY }
+            // Debug runner ("dock:" step): the Dock shown (a bottom inset) or hidden (none) on the main display.
+            if let inset = debugDockInset, screen == screens.first {
+                usable.size.height = accessibilityFrame(screen.frame).maxY - inset - usable.minY
+            }
             #endif
             return Self(id: id, bounds: accessibilityFrame(screen.frame), usableBounds: usable)
         }
     }
 
+    /// The Dock that showed under the pointer, and the displays Multisway keeps using meanwhile.
+    @MainActor static var dockHold: (settled: [Self], hold: DockReveal.Hold)?
+
+    /// The pointer, in the same coordinates as the displays (top-left origin).
+    @MainActor
+    static var pointer: CGPoint {
+        #if DEBUG
+        if let debugPointer { return debugPointer }
+        #endif
+        let location = NSEvent.mouseLocation
+        return CGPoint(x: location.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - location.y)
+    }
+
     #if DEBUG
-    /// Debug runner only: pretend the Dock is hidden on the main display (see `connected`).
-    @MainActor static var debugDockHidden = false
+    /// Debug runner only: the Dock's inset at the bottom of the main display (0: hidden), and the pointer.
+    @MainActor static var debugDockInset: CGFloat?
+    @MainActor static var debugPointer: CGPoint?
+    /// Debug runner ("dockhold:off"): a Dock under the pointer is still not acted on, but every path reads the live
+    /// usable area, to show what the hold prevents.
+    @MainActor static var debugNoHold = false
     #endif
 
     /// The stable identifier Multisway stores per display (the display's UUID).

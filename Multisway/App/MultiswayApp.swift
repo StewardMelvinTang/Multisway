@@ -59,6 +59,8 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     var stackBarRetries = 0
     var displayRecoveryRequest: Int?
     var lastDisplaySnapshot: [WindowDisplay] = []
+    /// Bumped when a Dock hold ends, so its pending pointer check stops.
+    var dockHoldGeneration = 0
     var menuContext: (token: UUID, pid: pid_t?)?
     lazy var windows = WindowController(stackChanged: { [weak self] in
         self?.refreshStackBar()
@@ -219,7 +221,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
             // A parked window of an app that is now left alone comes back.
             controller.requestParking()
         }
-        NotificationCenter.default.addObserver(self, selector: #selector(displayChanged),
+        NotificationCenter.default.addObserver(self, selector: #selector(screenParametersChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         // Started while the screen is locked (a login item after a restart, or a reinstall): no
         // notification says so, so read it once.

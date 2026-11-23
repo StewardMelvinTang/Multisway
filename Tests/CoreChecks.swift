@@ -26,6 +26,7 @@ struct CoreChecks {
         checkStackReliability()
         checkParkingArrival()
         checkDockOverlap()
+        checkDockReveal()
         checkDisplayLayouts()
         checkAudioOwners()
         checkScreenLock()
@@ -658,6 +659,69 @@ struct CoreChecks {
 
     /// Stacked windows under the Dock (Part 36), with this Mac's geometry: usable area 0,39 1800x1073 with
     /// the Dock shown, 0,39 1800x1130 with it hidden; left zone 607 wide.
+    static func checkDockReveal() {
+        // The user's display: 1800x1169, menu bar 39; the Dock at the bottom takes 57 pt when it shows.
+        let screen = CGRect(x: 0, y: 0, width: 1800, height: 1169)
+        let hidden = WindowDisplay(id: "main", bounds: screen, usableBounds: CGRect(x: 0, y: 39, width: 1800, height: 1130))
+        let shown = WindowDisplay(id: "main", bounds: screen, usableBounds: CGRect(x: 0, y: 39, width: 1800, height: 1073))
+        let other = WindowDisplay(id: "side", bounds: CGRect(x: 1800, y: 0, width: 1440, height: 900),
+                                  usableBounds: CGRect(x: 1800, y: 25, width: 1440, height: 875))
+        let onDock = CGPoint(x: 900, y: 1140), elsewhere = CGPoint(x: 900, y: 600)
+
+        // The Dock comes out under the pointer: held, with the strip from the usable area to the screen edge.
+        let hold = DockReveal.hoverReveal(settled: [hidden, other], live: [shown, other], pointer: onDock, reach: 40)
+        precondition(hold == DockReveal.Hold(display: "main", edge: .bottom,
+                                             strip: CGRect(x: 0, y: 1072, width: 1800, height: 97)))
+        // The pointer pushed against the bottom edge reads as y 1169, which CGRect.contains leaves out.
+        precondition(DockReveal.hoverReveal(settled: [hidden], live: [shown], pointer: CGPoint(x: 900, y: 1169), reach: 40) != nil)
+        precondition(DockReveal.hoverReveal(settled: [hidden], live: [shown], pointer: CGPoint(x: 1800, y: 1169), reach: 40) != nil)
+        // On a magnified icon just above the reserved area, within reach; well above it, not.
+        precondition(DockReveal.hoverReveal(settled: [hidden], live: [shown], pointer: CGPoint(x: 900, y: 1080), reach: 40) != nil)
+        precondition(DockReveal.hoverReveal(settled: [hidden], live: [shown], pointer: CGPoint(x: 900, y: 1060), reach: 40) == nil)
+        // The pointer elsewhere (⌥⌘D, the menu bar's Dock settings): a real change, applied.
+        precondition(DockReveal.hoverReveal(settled: [hidden], live: [shown], pointer: elsewhere, reach: 40) == nil)
+        // The usable area growing (hiding turned on) is never held, wherever the pointer is.
+        precondition(DockReveal.hoverReveal(settled: [shown], live: [hidden], pointer: onDock, reach: 40) == nil)
+        // Anything besides the Dock-side inset: the menu bar, a frame, a display added or removed, two sides.
+        let menuBar = WindowDisplay(id: "main", bounds: screen, usableBounds: CGRect(x: 0, y: 25, width: 1800, height: 1087))
+        precondition(DockReveal.hoverReveal(settled: [hidden], live: [menuBar], pointer: onDock, reach: 40) == nil)
+        let resized = WindowDisplay(id: "main", bounds: CGRect(x: 0, y: 0, width: 1512, height: 982),
+                                    usableBounds: CGRect(x: 0, y: 39, width: 1512, height: 886))
+        precondition(DockReveal.hoverReveal(settled: [hidden], live: [resized], pointer: onDock, reach: 40) == nil)
+        precondition(DockReveal.hoverReveal(settled: [hidden], live: [shown, other], pointer: onDock, reach: 40) == nil)
+        precondition(DockReveal.hoverReveal(settled: [hidden, other], live: [shown], pointer: onDock, reach: 40) == nil)
+        let twoSides = WindowDisplay(id: "main", bounds: screen, usableBounds: CGRect(x: 60, y: 39, width: 1740, height: 1073))
+        precondition(DockReveal.hoverReveal(settled: [hidden], live: [twoSides], pointer: onDock, reach: 40) == nil)
+        // Both displays changing at once (the Dock moving to the other display) is a real change.
+        let otherShown = WindowDisplay(id: "side", bounds: other.bounds, usableBounds: CGRect(x: 1800, y: 25, width: 1440, height: 818))
+        precondition(DockReveal.hoverReveal(settled: [shown, other], live: [hidden, otherShown],
+                                            pointer: CGPoint(x: 2500, y: 880), reach: 40) == nil)
+        // The Dock on the second display, at the bottom.
+        precondition(DockReveal.hoverReveal(settled: [hidden, other], live: [hidden, otherShown],
+                                            pointer: CGPoint(x: 2500, y: 880), reach: 40)?.display == "side")
+
+        // A Dock at the left or right edge.
+        let left = WindowDisplay(id: "main", bounds: screen, usableBounds: CGRect(x: 57, y: 39, width: 1743, height: 1130))
+        let leftHold = DockReveal.hoverReveal(settled: [hidden], live: [left], pointer: CGPoint(x: 0, y: 600), reach: 40)
+        precondition(leftHold == DockReveal.Hold(display: "main", edge: .left, strip: CGRect(x: 0, y: 0, width: 97, height: 1169)))
+        precondition(DockReveal.hoverReveal(settled: [hidden], live: [left], pointer: CGPoint(x: 300, y: 600), reach: 40) == nil)
+        precondition(DockReveal.hoverReveal(settled: [left], live: [hidden], pointer: CGPoint(x: 0, y: 600), reach: 40) == nil)
+        let right = WindowDisplay(id: "main", bounds: screen, usableBounds: CGRect(x: 0, y: 39, width: 1743, height: 1130))
+        let rightHold = DockReveal.hoverReveal(settled: [hidden], live: [right], pointer: CGPoint(x: 1800, y: 600), reach: 40)
+        precondition(rightHold == DockReveal.Hold(display: "main", edge: .right, strip: CGRect(x: 1703, y: 0, width: 97, height: 1169)))
+        precondition(DockReveal.hoverReveal(settled: [hidden], live: [right], pointer: CGPoint(x: 1500, y: 600), reach: 40) == nil)
+
+        // The hold lasts while only that Dock differs; the Dock hiding again, or any other change, ends it.
+        guard let hold else { preconditionFailure() }
+        precondition(DockReveal.holds(hold, settled: [hidden, other], live: [shown, other]))
+        precondition(!DockReveal.holds(hold, settled: [hidden, other], live: [hidden, other]))
+        precondition(!DockReveal.holds(hold, settled: [hidden, other], live: [shown]))
+        precondition(!DockReveal.holds(hold, settled: [hidden, other], live: [menuBar, other]))
+        precondition(!DockReveal.holds(hold, settled: [hidden, other], live: [hidden, otherShown]))
+        precondition(DockReveal.holds(hold, settled: [hidden, other], live: [shown, other])
+                     && !DockReveal.holds(hold, settled: [hidden, other], live: [left, other]))
+    }
+
     static func checkDockOverlap() {
         let usable = CGRect(x: 0, y: 39, width: 1800, height: 1073)
 
