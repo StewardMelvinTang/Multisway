@@ -1,17 +1,18 @@
 import React from "react";
-import { useCurrentFrame, useVideoConfig } from "remotion";
+import { useVideoConfig } from "remotion";
+import { useT } from "../lib/time";
 import { ACCENT, C, FONT, UI } from "../theme";
 import { inset, type Rect } from "../lib/layout";
 import { easeOut, ramp } from "../lib/anim";
 import { APPS, AppIcon, type Kind } from "./apps";
 
 /** A generic arrow pointer with an optional click ring. */
-export const Pointer: React.FC<{ x: number; y: number; clicks?: number[]; pressed?: number; opacity?: number }> = ({ x, y, clicks = [], pressed = 0, opacity = 1 }) => {
-  const frame = useCurrentFrame();
+export const Pointer: React.FC<{ x: number; y: number; clicks?: number[]; pressed?: number; opacity?: number; size?: number }> = ({ x, y, clicks = [], pressed = 0, opacity = 1, size = 1 }) => {
+  const frame = useT();
   const last = clicks.filter((c) => c <= frame).pop();
   const ring = last === undefined ? 1 : ramp(frame, last, last + 12, easeOut);
   return (
-    <div style={{ position: "absolute", left: x, top: y, zIndex: 3000, opacity, pointerEvents: "none" }}>
+    <div style={{ position: "absolute", left: x, top: y, zIndex: 3000, opacity, pointerEvents: "none", scale: size === 1 ? undefined : String(size), transformOrigin: "0 0" }}>
       {ring < 1 && (
         <div
           style={{
@@ -40,7 +41,7 @@ export type KeyEvent = { at: number; keys: string[]; hold?: number; label?: stri
  * stay readable at every size.
  */
 export const Keycaps: React.FC<{ events: KeyEvent[]; bottom?: number }> = ({ events, bottom }) => {
-  const frame = useCurrentFrame();
+  const frame = useT();
   const { width, height } = useVideoConfig();
   const active = events.filter((e) => frame >= e.at - 5 && frame <= e.at + (e.hold ?? 16) + 8).pop();
   if (!active) return null;

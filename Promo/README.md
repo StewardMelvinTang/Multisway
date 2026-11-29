@@ -1,9 +1,10 @@
-# Multisway promo and page loops
+# Multisway launch cut, promo and loops
 
 This folder is a [Remotion](https://www.remotion.dev) project. It renders:
 
-- the 45-second promo;
-- the five looping clips on the landing page in `../Website`.
+- the 57-second launch cut, with music and its own sound effects (composition `launch`): the trailer on the landing page in `../Website`, whose three feature clips are cut from it;
+- the 80-second promo, with the same music (composition `promo`), an earlier and longer take that is no longer on the page;
+- five older looping clips (compositions under "Loops"), which the page used before and no longer does.
 
 Everything on screen is an animated recreation drawn in React. No screen recordings, real windows or Screen Recording permission are involved. This folder is not part of the Xcode project.
 
@@ -15,6 +16,12 @@ Node.js 20.19 or later is needed, and so is ffmpeg (`brew install ffmpeg`) for t
 scripts/setup.sh
 ```
 
+```bash
+scripts/fetch-music.sh
+```
+
+The second command downloads the promo's music from Mixkit into `public/music/`. The track isn't kept in Git, because Mixkit's terms don't allow sharing the file on its own (see [CREDITS.md](CREDITS.md)). `render-promo.sh` runs it for you when the file is missing.
+
 The repository is on an exFAT SSD, where `node_modules` is slow and about 15 times larger. So `setup.sh` installs the packages in `~/Library/Caches/Multisway/promo` and links `node_modules` to them, the same way DerivedData is kept on internal storage. Run `npm install` there, not here; the script explains how to add a package.
 
 ## Preview
@@ -23,11 +30,11 @@ The repository is on an exFAT SSD, where `node_modules` is slow and about 15 tim
 npx remotion studio
 ```
 
-The Studio opens at http://localhost:3000 and has three entries:
+The Studio opens at http://localhost:3000 and has two entries:
 
-- `promo`: the 45-second video.
-- **Promo-Scenes**: each promo scene on its own.
-- **Loops**: the page clips.
+- `launch`: the 57-second launch cut at 60 fps, with music and sound effects.
+- `promo`: the 80-second video at 60 fps, with music.
+- **Loops**: five older clips at 30 fps, no longer on the page.
 
 ## Render
 
@@ -35,25 +42,47 @@ The Studio opens at http://localhost:3000 and has three entries:
 scripts/render-loops.sh
 ```
 
-This writes `hero`, `stack-switch`, `tab-drag`, `shift-snap` and `linked-resize` to `../Website/media`. Each clip gets an MP4, a WebM and a poster JPEG, at the names and sizes `../Website/CLIPS.md` lists. Pass clip names to render only some of them, for example `scripts/render-loops.sh hero`.
+This writes `hero`, `stack-switch`, `tab-drag`, `shift-snap` and `linked-resize` to `out/loops`, each as an MP4, a WebM and a poster JPEG. The landing page used these before it switched to clips cut from the launch cut; nothing uses them now. Pass clip names to render only some of them, for example `scripts/render-loops.sh hero`.
 
 ```bash
 scripts/render-promo.sh
 ```
 
-This writes `../Website/media/promo.mp4` (1920×1080, H.264, silent) and `promo-poster.jpg`.
+This writes `out/promo.mp4` (1920×1080, 60 fps, H.264 with AAC audio) and `out/promo-poster.jpg`. The page no longer plays the promo.
 
-High-quality masters go to `out/`, which Git ignores. All five loops render in about 40 seconds on the development Mac, and the promo in about 30.
+```bash
+scripts/render-launch.sh
+```
+
+For the 4K version (3840×2160 at 60 fps, drawn at twice the size, not upscaled):
+
+```bash
+scripts/render-launch-4k.sh
+```
+
+It writes `out/launch-4k.mp4` (about 74 MB). Expect about 35 minutes on a 16 GB Mac: that is an estimate from rendering the film in parts, and the one-pass command in the script has not been run from start to finish. It renders three frames at a time with the flip's motion-blur wrapper turned off: at 4K the wrapper runs the browser out of memory and spoils frames, and it has no visible effect in this film (below, "Added for the launch cut").
+
+`scripts/render-launch.sh` writes the launch cut to `out/launch.mp4` (plus a master and a poster). It does not touch `../Website/media`. To put a new render on the page, run this afterwards:
+
+```bash
+scripts/render-page-media.sh
+```
+
+It cuts the page's trailer, its three feature clips and their posters from the files in `out/` (`../Website/CLIPS.md`).
+
+High-quality masters go to `out/`, which Git ignores. All five loops render in about 40 seconds on the development Mac, and the promo in about 4 minutes.
 
 ## Layout
 
 | Path | What it holds |
 |---|---|
-| `src/stage/` | One set of scene parts, sized in points so the same scene renders at any size. `Screen` (desktop, wallpaper, menu bar, camera), `Window` (four stand-in apps), `StackBars` (pill and tab bar), `Overlays` (pointer, keycaps, zone highlight, lifted tab, divider and grip, Layout menu), `Logo` (the animated mark and lockup) |
-| `src/loops/` | The five page loops. Each one ends on its first frame, or cross-fades back to it |
-| `src/promo/` | The promo's scenes, captions and end card |
-| `src/lib/` | Keyframe helpers and zone geometry |
-| `public/` | The brand marks and lockups from the icon pack, and the fonts with their licences |
+| `src/stage/` | One set of scene parts, sized in points so the same scene renders at any size. `Screen` (desktop, wallpaper, menu bar, camera), `Window` (four stand-in apps; lift and tilt while dragged), `StackBars` (pill and tab bar), `Overlays` (pointer, zone highlight, lifted tab, divider and grip, Layout menu), `Mark` (the mark, part by part), `Text` (kinetic type), `Fx` (backdrop, grain, flash) |
+| `src/loops/` | The five older loops, no longer on the page. Each one ends on its first frame, or cross-fades back to it |
+| `src/promo/` | The promo, one file per section: `opening.tsx` (cold open and logo), `product.tsx` (the continuous desktop), `features.tsx` (feature list and two displays), `end.tsx` (end card). `kit.tsx` has the display, captions, keycaps, drags and the zone morph; `Promo.tsx` puts the sections, motion blur and music together |
+| `src/launch/` | The launch cut, one file per section: `open.tsx` (the pile and the flip), `stack.tsx`, `switch.tsx`, `shape.tsx` (with the second display), `end.tsx`. `space.tsx` is the 3D stage (a display with its wallpaper and bezel, and layers above it); `devices.tsx` draws the laptop base and monitor stand it can grow into; `camera.ts` is the camera path; `kit.tsx` has the camera easing, the backdrop, the chapter header, the hint chip and the pointer; `timeline.ts` has the section starts and the chapter sentences; `sound.ts` lists the sound cues and `sfx.gen.ts` (generated) the effects' lengths; `Launch.tsx` puts it together |
+| `public/sfx/` | The launch cut's sound effects, generated by `scripts/make-sfx.mjs` |
+| `src/lib/` | `motion.ts` (easing curves, analytic springs, continuous Hermite paths, drift), `time.ts` (the T clock and the music's beat grid), `anim.ts` (the loops' older keyframe helpers), `layout.ts` (zone geometry) |
+| `public/` | The brand marks and lockups from the icon pack, the fonts with their licences, and `music/` (fetched, not in Git) |
 
 ## How faithful the recreations are
 
@@ -86,27 +115,175 @@ Simplifications:
 - **The pill stays visible throughout.** `stack-switch` and the promo's stack scene behave as if **Show tabs on every stack** were on. By default, the pill hides while a window outside the stack has focus.
 - **No labels in `shift-snap`.** It shows the zone highlight without a label. The app names zones after their split ("Left", "Right"), so in Three Columns the middle zone's label would read oddly.
 - **The Layout menu opens directly.** The promo opens it straight from the menu bar glyph. In the app it is the **Layout** submenu of the menu bar item's menu.
+- **Video overlays that aren't app UI:** the zone grid morphing through layouts and the rolling layout name are illustrations for the video. In the picker scene the typed letters appear as keycaps; the app shows the filter by dimming tabs that don't match, as the video does.
+- **Motion is smoothed for video.** Dragged windows trail the pointer slightly and lean into the motion, raised windows dissolve to the front over a few frames, and stack switches cross-fade. The app snaps windows without these flourishes; it doesn't bounce them either, so window springs never overshoot.
 - **Apps, windows and fonts are stand-ins.** The scenes use invented apps ("Reference.pdf", a browser on example.com, "Ideas" notes and a Terminal) with original icons, neutral window controls and Inter instead of the system font.
 
-## Promo storyboard (45 s, 30 fps)
+## Promo storyboard (80.3 s, 60 fps, cut to the music)
 
-| Time | Scene | Caption |
+The music is "Funkee Monkeee" (Mixkit), 120 BPM: one beat is 0.5 s and one bar 2 s, the first beat 0.247 s in. Every scene starts on a bar, and the arrivals (snaps, clicks, the logo) land on beats. `scripts/analyze-music.mjs` prints the beat grid and checks the energy lifts at 8.25, 24.25 and 56.25 s.
+
+| Time (bars) | Scene | On screen |
 |---|---|---|
-| 0:00–0:04 | Windows pile up over the reference PDF | "Your reference keeps getting buried." |
-| 0:04–0:11 | Shift-drag: the PDF snaps into the left zone, the browser into the right | "Hold Shift. Drop it in a zone." |
-| 0:11–0:19 | Notes and Terminal join the right stack. The pill grows and opens on hover, a click picks Notes, and ⌃⌥E twice switches to Terminal, then the browser | "Stack windows from any app." / "Switch in place." |
-| 0:19–0:26 | The pill's style button turns it into a tab bar; zoom in, × on hover, tab clicks | "Pill or tab bar." / "Your call." |
-| 0:26–0:34 | The Terminal tab is dragged to the left zone and joins it; the browser tab is pulled out and brought back to its bar, and nothing changes | "Drag a tab to another zone." / "Changed your mind? Bring it back." |
-| 0:34–0:40 | The Layout menu with all twelve layouts; then a divider drag resizes both stacks | "12 layouts, or draw your own." / "Resize neighbours together." |
-| 0:40–0:45 | The mark swings together into the lockup, then the tagline and the waitlist | "Stack and switch windows on your Mac." · "Join the private beta waitlist" |
+| 0:00–0:08 (1–4) | Cold open | A reference PDF; windows pile on top on the beats ("You keep a reference open." → "Then the work *piles up.*"). Windows keep coming to the front and a label says "Your reference keeps getting **buried.**". The desk blurs back for "Give every window **its own place.**", the words filling a box |
+| 0:08–0:12 (5–6) | Logo | On the drop, the box morphs into the mark's fixed pane; the front window draws in glowing outlines and fills; the waiting window swings in on the beat; "Multisway" slides out from behind the mark, a light sweeps it; the camera flies through the front window (motion blur) |
+| 0:12–0:16 (7–8) | Layouts | The desktop settles into its display. The zone grid morphs through seven layouts, one per beat, with the name rolling below. "12 built-in layouts. *Or draw your own.*" |
+| 0:16–0:24 (9–12) | Snapping | Shift-drag: the PDF lifts, trails the pointer and settles into the left zone; the browser into the right. "Hold Shift. *Drop it in a zone.*" |
+| 0:24–0:34 (13–17) | Stacks | Notes and Terminal join the right stack; the pill springs in and grows; the camera glides in; hover opens the pill, a click picks Notes, ⌃⌥E twice. "Stack windows from any app. *Switch in place.*" |
+| 0:34–0:40 (18–20) | Pill or tab bar | The display shrinks into one glowing panel; the pill morphs into a tab bar; × on hover; tab clicks; the panel grows back. "Pill or tab bar. *Your call.*" |
+| 0:40–0:48 (21–24) | Tab drag | The Terminal tab is dragged into the left zone and joins it; the browser tab is pulled out and brought back to cancel. "Drag a tab *to another zone.*" → "Changed your mind? *Bring it back.*" |
+| 0:48–0:56 (25–28) | Keyboard | ⌃⌥W and typing "Doc" pick the browser; ⌃⌥← sends it into the left stack and back with ⌃⌥→. "Pick a window *by typing its title.*" → "Or move it *with ⌃⌥ and an arrow.*" |
+| 0:56–1:08 (29–34) | Also built in | On the biggest lift the display swings right in 3D (motion blur). A list lights item by item while it plays: the Layout menu, a divider drag, Split Below from a tab's menu, then Stacks that come back and Leave apps alone |
+| 1:08–1:12 (35–36) | Displays | A second display slides in; its windows snap into Three Columns on the beats. "Each display keeps *its own layout.*" |
+| 1:12–1:20 (37–40) | End card | The PDF, browser and notes fly off the display and become the mark's three shapes; the wordmark emerges; tagline and "Join the private beta waitlist" rise; the cursor clicks on the beat; a light sweeps the button; the music fades out |
 
-The promo has no music or voice. To add a track, use `<Audio>` from `@remotion/media` and record its source and licence in `CREDITS.md`.
+### What each caption rests on
+
+| Caption or scene | Source |
+|---|---|
+| 12 built-in layouts, or draw your own | README "Place and switch windows", "Create and resize layouts" |
+| Hold Shift, drop it in a zone | README "Drag to snap and pick a window" |
+| Stack windows from any app; the pill; ⌃⌥E | README "Place and switch windows", "Drag to snap and pick a window" |
+| Pill or tab bar; the style button; × on hover | README "Pill or tab bar", "Close a window from its tab" |
+| Drag a tab to another zone; bring it back to cancel | README "Drag a tab to another zone" |
+| Pick a window by typing its title (⌃⌥W) | README "Drag to snap and pick a window" |
+| Move it with ⌃⌥ and an arrow; it joins the stack there | README "Move windows with the keyboard" |
+| Resize neighbours together | HANDOFF M4; README "Create and resize layouts" |
+| Split Below from a tab's menu | README "Drag to snap and pick a window" |
+| Stacks that come back; leave apps alone | README "Drag to snap and pick a window", "Leave an app alone" |
+| Each display keeps its own layout | README "Several displays" |
+| Join the private beta waitlist | HANDOFF M6 |
+
+## Launch cut storyboard (56.9 s, 60 fps, cut to the music)
+
+The launch cut is a second take on the promo, made after the 80-second version was reviewed: shorter, with the product on screen within five seconds and one idea per section. The 80-second promo is unchanged; the page now plays the launch cut as its trailer and no longer offers the promo.
+
+**What it changes, and why.** The 25 reference trailers were looked at again for how they open: the first twelve seconds of each, one frame per second, so the times below are approximate. Nineteen of them spend most of that time on people (a founder talking, or a sketch) or on footage and text cards. These six are led by motion graphics or the product:
+
+| Trailer | Opens with | Name or product first seen | The problem, in the first 12 s |
+|---|---|---|---|
+| Alkera | Its name, then a short line over fast cuts | Name at 0 s | One four-word line, then a second line |
+| Neomatter | A founder for about 2 s, then documents piling up | Mark at about 10 s | Shown (the pile), then one line |
+| Studio 3.0 | A logo build | Name at about 3 s, product at about 6 s | Skipped |
+| Jinko | A prompt typed into a search bar | About 1 s | Skipped |
+| Sona8 | The product with a caption | 0 s | One caption |
+| Suno Studio | Footage with product close-ups | Name at 0 s, product at about 1 s | Skipped |
+
+- None of the six explains the problem in more than a line or two. The 80-second promo used four sentences and twelve seconds before its first product scene.
+- Neomatter is the closest precedent for this cut's opening: a pile, one line, then the name. It takes about ten seconds; this cut takes four, because the pile is already the product's subject.
+- So the launch cut shows the problem without explaining it (windows pile up on the first one, and the camera swings round to show how deep the pile is), asks one question ("Where did that window go?"), and answers on the music's first lift with the title ("This is Multisway.") while the same windows come round in two stacks.
+- Web search results on launch videos were skimmed as well; they agree on a short hook and showing the product early, but they are agency and vendor posts, so they count as opinion ([CREDITS.md](CREDITS.md)).
+
+**How the opening was tested.** Not on people. Two fresh Claude subagents, given stills and no other context, were asked what the product is and what problem it solves:
+
+- From seven stills of the first seven seconds (an earlier version with seven windows in the pile), the reviewer named the problem and the product correctly and asked how the windows got there. The first chapter was moved up to answer that.
+- From sixteen stills across the whole film, the reviewer described the three-chapter structure and each feature, read the fanned stack as an illustration (after wondering for a moment whether it was a real 3D switcher), and called the pile "tame". The pile was then enlarged to nine windows that arrive faster and faster.
+- From eight stills of the nine-window opening, the reviewer named the product and the problem (high confidence that it is a window tiler, medium on the stacking), rated the mess 3 out of 5 ("staged, not chaotic") and said the tab bars, the part that sets the app apart, were the smallest thing on screen after the flip. The pile now fills in sooner, and after the flip the camera moves in on the tab bars while each tab lights up. That last change has only been checked by eye, not re-tested.
+
+**Second pass, after the product owner watched it (2026-11-27).** These were changed on their notes, and checked on stills and frame sequences only:
+
+- The first line is now a question, "Where did that window go?", and "This is Multisway." fills the frame on the lift before moving down.
+- Chapter titles no longer fill the frame: each chapter's whole sentence appears at once, centred above the display, and the three progress marks are gone.
+- The display has its own warm wallpaper and a bezel, so it no longer blends into the dark backdrop.
+- The layout section shows windows snapping into each layout's zones, without layout names.
+- Next and Previous turn the fanned stack with one reversible move.
+- Camera moves start and end at rest on a stronger easing curve, and a move in on the display takes the header with it, so the header is out of frame during close-ups. The close-up on the tab bars after the flip (added after the first pass's third cold read) became a smaller move that keeps the whole display in the frame.
+- The ending has a laptop and a monitor on the left and the mark, wordmark, tagline and button on the right. The windows no longer turn into the mark.
+- The hint chip is larger, and the backdrop and end card no longer pulse on the beat.
+
+**Third pass, on the product owner's next notes (2026-11-27).** The desktop's menu bar had no font set and fell back to a serif; it is Inter now. The "Click a tab." chip is gone, the chip's glass is more transparent, the resize line reads "One drag resizes both windows.", and the second-display scene has its own header. The laptop and monitor are rebuilt in 3D, in silver, and appear as soon as the camera pulls back (the laptop was then redrawn twice: with a realistic keyboard deck, after the owner called the first one unrealistic, and then as projected vector art, because the edge where two CSS 3D planes met came out jagged); the end card follows directly, two bars earlier, with its delays shortened by a quarter, a credit line, and a band of light that crosses the logo. Sound effects were added throughout (next section). The film is 3 s shorter. Checked on stills, frame sequences and audio measurements.
+
+**Fourth pass (2026-11-27).** The product owner watched that cut with sound, liked it, and asked for small changes: clicks, pops and keys 13 % louder; the header's changes made consistent (it now stays put and changes one way only); "multisway.com" on the end card, small under the button and then, after the click, as the button's own label; and the credit line a second later.
+
+One fresh Claude subagent then read sixteen stills of the new first eight seconds, with no other context. It named the product as a window organiser (medium confidence), could not tell which window "that window" was (3 out of 5 for the line), rated the mess 2 out of 5 ("a staged, neat cascade") and said the change from mess to order is hidden behind the title. In answer, the first window is now outlined from the first frame so it can be followed into the pile, several windows hang off the display's edges, and the title holds the frame for 1.2 s instead of 1.5 s with a lighter blur. Those answers were checked by eye only. The title still covers the moment the display comes round; that was the product owner's request, and the Stack chapter right after it shows how windows get into a stack.
+
+The track starts two bars (4 s) in, so its lifts land at 0:04, 0:20 and 0:52: the flip, the Switch chapter, and the click on the waitlist button. Bars below are the cut's own.
+
+| Time (bars) | Section | On screen |
+|---|---|---|
+| 0:00–0:04 (1–2) | Pile | One window, outlined; eight more land on it within two and a half seconds, some hanging off the display's edges. The camera pulls back and swings round while the windows separate in depth, and the outlined window glows at the bottom of the pile. "Where did that window go?" |
+| 0:04–0:08 (3–4) | Flip and title | On the lift the display turns edge-on and comes round with the same nine windows in two stacks with tab bars. "This is **Multisway.**" fills the frame while the mark builds, then moves down; the camera comes a little closer, with the whole display in the frame, and each of the nine tabs lights up in turn |
+| 0:08–0:20 (5–10) | **Stack** windows from any app. | A window that has just opened is Shift-dragged onto the right zone and joins its stack. A tab is dragged to the left zone and joins that stack. The style button turns the tab bars into pills and back |
+| 0:20–0:32 (11–16) | **Switch** in place. | Three tabs are clicked on the beats. The camera tilts and the stack's windows fan out behind the front one; ⌃⌥E four times and ⌃⌥Q once turn the stack. Flat again: ⌃⌥W, "B", "U", Return picks Budget |
+| 0:32–0:44 (17–22) | **Shape** the layout. | Four layouts, a bar each (Three Columns, Wide Left / Two Right, Four Quarters, Six Grid): the zones light up, the two stacks follow their zones and windows from the right stack snap into the new ones, then everything returns. A drag on the line between two windows resizes both. Split Below from a tab's menu makes a third zone |
+| 0:44–0:48 (23–24) | **Each display** keeps its own layout. | The camera pulls back and the display grows into a laptop (the deck unfolds from the hinge) while a monitor slides in beside it. The monitor's windows snap into Three Columns on the beats |
+| 0:48–0:57 (25–29) | End card | Straight after the third window, the laptop and the monitor step to the left. The mark builds on the right; the wordmark, the tagline and "Join the private beta waitlist" follow, with "multisway.com" under the button and "Developed by Melvin Tang" a moment later; a band of light crosses the logo. The cursor clicks the button on the biggest lift (bar 27): its label rolls away and the address rises into the button. The light crosses once more, and the music fades |
+
+### Sound effects
+
+Every effect is generated by `scripts/make-sfx.mjs` into `public/sfx/` (52 short files) from seeded noise and sine waves: clicks, keys, pops, swishes, snaps, soft landings, tab ticks, card flicks, whooshes, a riser, a low impact and a shimmer. Nothing is downloaded or recorded. Effects are short or unpitched, so they cannot clash with the music's key, and every family that repeats has variants.
+
+- **Cues** are in `src/launch/sound.ts`. Each one names an effect, a level and the moment it should be heard, and that moment comes from the same constants that drive the picture (the pile's landings, each chip and key press, each click and drop, each window that snaps, the end card's steps). A whoosh is added for every camera move, loudest where the camera is fastest.
+- **Levels:** `SFX_GAIN` in `Launch.tsx` scales all effects at once; each cue's own level is in `sound.ts`. Two raises followed the product owner's listens, both in `sound.ts`: clicks, pops and keys play 13 % above their cue's level (`BOOST`), and then everything except the swooshes (the camera's whooshes, the swishes on sliding text and windows, and the riser) plays a further 25 % louder (`RAISE`). The music's level is unchanged; it peaks near -6 dBFS, which leaves room for the effects.
+- **Listening to them alone:** `scripts/render-launch.sh` also writes `out/launch-sfx-only.mp4`, the picture with the effects and no music.
+- **How they were judged.** They were designed and checked by measurement; the product owner then listened twice and asked for the two raises above. After both: all 153 cues produce sound in their span; the 28 hits with nothing else sounding around them start within 8.3 ms of their cue (mean 2.4 ms; a frame is 16.7 ms); and the mix peaks at -4.4 dBFS, so it does not clip. Against the music at the same moment, the median level is about -5 dB for keys, -6 dB for snaps, -7 dB for pops, -9 dB for clicks, -11 dB for tab ticks, -13 dB for the shimmer, -14 dB for swishes and -9 to -11 dB for whooshes. The pile's landings sit about 2 dB above the music, because the track's intro is quiet; they are the first thing to turn down if the opening feels loud. Recorded effects can replace any file in `public/sfx/` under the same name; the lead time of each is in `src/launch/sfx.gen.ts`.
+
+### What each line rests on
+
+| Line or scene | Source |
+|---|---|
+| Stack windows from any app; Hold Shift. Drop it on a zone. | README "Place and switch windows", "Drag to snap and pick a window" |
+| Drag a tab to another zone | README "Drag a tab to another zone" (the window becomes the selection of the stack it joins) |
+| Pill or tab bar. One click. | README "Pill or tab bar" (the style buttons on the tab bar and the expanded pill flip one setting) |
+| Where did that window go?; This is Multisway. | No feature claim |
+| Switch in place; ⌃⌥E next, ⌃⌥Q previous (tabs are clicked without a caption) | README "Place and switch windows" |
+| ⌃⌥W, type part of its title, Return | README "Drag to snap and pick a window"; the highlight goes to the first match (`StackBar.swift`, `pickerMatches`) |
+| 12 built-in layouts. Or draw your own. | README "Place and switch windows", "Create and resize layouts" |
+| One drag resizes both windows. | HANDOFF M4; README "Create and resize layouts" ("Drag the line or the window edge to resize both zones together"; tab bars follow while you drag) |
+| Split a zone from any tab | README "Drag to snap and pick a window" (Split Below; the next window takes the stack's selection; the split-off window comes to the front) |
+| Each display keeps its own layout (the header over the laptop and the monitor) | README "Several displays" |
+| Stack and switch windows on your Mac; Join the private beta waitlist | The page's tagline; HANDOFF M6 |
+| Developed by Melvin Tang | The product owner's credit, added at their request |
+| multisway.com | The product's address, given by the product owner (it is not yet used anywhere else in the repository) |
+
+### Simplifications in the launch cut
+
+Those listed under "How faithful the recreations are" apply, and these are added:
+
+- **The flip is an edit.** The pile turning into two stacks is a before and after. Nothing in the app arranges windows by itself; the Stack chapter that follows shows how they get there.
+- **The fanned stack is a diagram.** In the Switch chapter the camera tilts and the stack's other windows are drawn fanned out behind the front one, the way the mark draws its waiting window. In the app only the selected window is in the zone: the others wait just off-screen, or directly behind it with **Move hidden windows off-screen** turned off.
+- **The exploded pile is a camera trick.** Windows on a Mac don't sit at different distances; the gaps show the stacking order.
+- **Tab bars from the start.** The tidy desktop uses the Tab bar style because titles read better on video. The default style is the pill, shown in the Stack chapter on both stacks, as if **Show tabs on every stack** were on.
+- **The layout step-through is an illustration.** Changing the layout in the app keeps each stack in its zone and leaves new zones empty; windows get there when you snap them. The film shows four windows of the right stack snapping into the new zones one after another and returning to the stack at the end, so each layout can be seen filled. The zones light up the way they do during a drag.
+- **A new window appears with a pop**, and the windows on the second display drop into place, instead of each app's own opening animation.
+- **The laptop and the monitor are drawings** made in code. The screens are planes of the 3D stage (`space.tsx`); the laptop's base and the monitor's stand are vector art (`devices.tsx`), projected with the same camera and perspective so they line up with the screens. The laptop is drawn in the style of a MacBook, at the product owner's request: a silver lid and deck as deep as the lid is tall, a black keyboard well with the usual six-row layout, speaker grilles, a large trackpad and a body with thickness. It carries no logo and uses no Apple image or asset. The monitor has a neck and a foot. The wallpaper is an original gradient with three dune shapes.
+- **The sound effects are synthetic.** No recording of a mouse, a keyboard or a Mac is used; `scripts/make-sfx.mjs` builds every effect from noise and sine waves.
+- **More stand-in apps.** Mail, Tables, Chat, Calendar, Editor, Gallery, Player, Atlas and Canvas join the four from the promo, all invented, with original icons.
+
+## Motion techniques
+
+- **Springs:** analytic damped springs (`spr`) for everything that arrives: windows (critically damped, no bounce), interface pops and type (slight overshoot), keycaps (more overshoot), with retargeting (`sprTo`) for selections that move twice.
+- **Continuous paths:** the pointer and the camera follow Hermite splines (`glide1`, `glide2`) through their waypoints. Velocity is continuous, and they ease only where a pause is meant (a click, a drop).
+- **One camera:** the product section is one continuous desktop. The camera glides between features with a slow organic drift and is never fully still.
+- **Shared elements:** the card's box becomes the mark's fixed pane; the display shrinks into the isolation panel and grows back; the pill morphs into the tab bar; three windows become the mark.
+- **Physical drags:** windows trail the pointer, lean into horizontal motion, lift (scale and deeper shadow) and settle on release; zone highlights spring in.
+- **Kinetic type:** words rise with a spring as their blur clears, leave with a softer staggered lift, and new captions arrive while the old ones leave. Boxes grow behind words; letters slide out from behind the mark; a light sweeps the wordmark and the button.
+- **Depth:** a perspective tilt on the displays, a blurred background behind the card, a glowing rim on the isolated panel, drifting light orbs and grain in the background.
+- **Music:** cuts on bars, arrivals on beats, soft beat pulses in the background and the logo glow, a flash on the drop, and a fade-out over the last bar.
+- **60 fps** for smooth UI motion, with **motion blur** only on the two whip moves (the fly-through and the swing to the feature list), so UI text stays sharp everywhere else.
+- **Smoothness check:** `scripts/smoothness.mjs` measures the change between frames across the whole render and flags one-frame jumps.
+
+Where the ideas came from: 25 startup launch trailers were studied for technique only; nothing from them is used ([MOTION-SPEC.md](MOTION-SPEC.md)). From Alkera came the label with an inverse box and the words filling a box; from ElevenLabs Studio 3.0 the stroke-drawn logo, the fly-through, the isolated panel and the feature list; from Trellis and Routant the two-tone captions; from Luca IQ the letters sliding out from behind the mark and the cursor clicking the call to action.
+
+Added for the launch cut:
+
+- **A 3D stage** (`src/launch/space.tsx`): the display is a plane and windows sit on layers above it, so the camera can orbit, the layers can come apart, and a turn through edge-on can swap what is on the display.
+- **Projected vector art for the devices** (`src/launch/devices.tsx`): the laptop's base and the monitor's stand are computed with the stage's own transform and perspective and drawn as SVG paths in the frame's pixels. Two CSS 3D planes that share an edge leave a jagged line there, and edges inside a steeply turned plane bow; vector paths have neither problem.
+- **Depth of field** in the tilted views: windows away from the focus are slightly blurred and darkened.
+- **One camera for the whole film** (`camera.ts`): it rests at each keyed view and eases to the next on one cubic-bezier curve (0.56, 0, 0.14, 1), with zoom interpolated geometrically, so every move starts and ends at rest. At rest the display is either wholly inside the frame, or the camera is pushed in on the right stack with the frame's left edge on a boundary between two tabs of the left stack; text crosses the frame's edge only while the camera is moving.
+- **The header never moves:** the chapter's sentence sits centred above the display for the whole chapter, whatever the camera does; close-ups are framed so the display's top edge stays below it. It changes only between chapters, always the same way: the old sentence lifts out and fades, then the new one rises in from below. (An earlier version moved it with the camera and faded it in close-ups, which made it leave and return differently each time.)
+- **One reversible stack turn** (`switch.tsx`): every window's place in the fanned stack follows from one number, the turns so far. The window leaving the front fades out in front of the stack while its copy fades in at the back, so nothing passes through another window, and Previous is Next run backwards.
+- **Scrims, not text shadows:** large type sits on a gradient scrim; nothing clips a shadow and there is no large soft shadow for the encoder to break up.
+- **One hint chip** replaces captions and keycaps: what to do now, with its keys, pressing on the beat. It moves and fades but is never filtered, which left a boxy halo around the glass.
+- **No motion blur, in fact.** The flip is wrapped in `CameraMotionBlur`, but the scenes take their time as a prop from `Launch`, not from a hook inside the wrapper, so its ten samples are the same frame and the flip is not blurred. This was found while rendering in 4K: frames rendered with the wrapper off match the 1080p render (34 to 51 dB through the flip, like the rest of the film). The wrapper is left in so the 1080p render stays exactly as the product owner approved it. A real blur was tried at 4K (ten moments per frame, rendered separately and averaged); it works and smears the turn, which is a different look from the approved one, so it was not used.
+- **Steady light:** the backdrop and the end card's glow don't pulse on the beat, and tab highlights stay inside their tabs.
 
 ## Changing the copy
 
-- **Captions:** the `CAPTIONS` list in `src/promo/Promo.tsx`.
-- **End card:** `EndCard` in `src/promo/Promo.tsx`.
-- **Timings:** each scene's timings are constants at the top of its section in `src/promo/scenes.tsx`.
+- **Captions:** the `CAPTIONS` list in each section file (`product.tsx`, `features.tsx`); the cold open's lines are in `opening.tsx`.
+- **End card:** `EndCard` in `src/promo/end.tsx`.
+- **Launch cut:** chapter sentences are the `CHAPTERS` list in `src/launch/timeline.ts`; hints are the `*_HINTS` lists in `stack.tsx`, `switch.tsx` and `shape.tsx`; the opening question is `QUESTION` in `open.tsx` and the title is in `OpeningLines` there; the end card (tagline, credit line, button, the `URL`) is `src/launch/end.tsx`. Sound levels are `SFX_GAIN` in `Launch.tsx` and the cues in `sound.ts`.
+- **Timings:** in T (30 fps frames), written with `bar(n)` and `beat(n)` from `src/lib/time.ts` so they stay on the music. Each section keeps its timeline as constants at the top of its file.
 - **Rules:** keep claims to what `HANDOFF.md` and the README back up. Pin on Top and tab previews are deferred (milestone M7) and don't appear.
 
 Sources and licences: [CREDITS.md](CREDITS.md).

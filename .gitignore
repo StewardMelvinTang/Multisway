@@ -12,3 +12,8 @@ xcuserdata/
 
 # Per-machine signing override (names a certificate in the local keychain)
 Config/Local.xcconfig
+
+# The landing page as built for Cloudflare Pages, and local secrets for its function
+Website/dist/
+.dev.vars
+.wrangler/

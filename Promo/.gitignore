@@ -5,3 +5,9 @@ dist
 
 # Ignore the output video from Git but not videos you import into src/.
 out
+
+# reanimate evidence (reference frames from third-party videos stay local)
+.reanimate
+
+# Music is fetched by scripts/fetch-music.sh (Mixkit terms: not redistributed on its own)
+public/music/*.mp3

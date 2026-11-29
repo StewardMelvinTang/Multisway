@@ -9,7 +9,6 @@
   --muted: #4A5B76;
   --border: #D3DCE8;        /* mist-200 */
   --accent: #2F63CC;        /* a step darker than blue-600 so text and buttons pass 4.5:1 */
-  --accent-hover: #2554B3;
   --on-accent: #FFFFFF;
   --accent-soft: rgba(61, 112, 214, 0.1);
   --focus: #2F63CC;
@@ -19,14 +18,38 @@
   --shadow-lg: 0 32px 64px -24px rgba(16, 27, 45, 0.38), 0 12px 28px -14px rgba(16, 27, 45, 0.22);
   --header-bg: rgba(244, 247, 251, 0.82);
   --radius: 16px;
+  --glow: 0.5;             /* how strong the glow behind the trailer is */
+  --grid-line: rgba(47, 99, 204, 0.11);
+  --grid-lit: 47, 99, 204;  /* the colour of a lit zone, as r, g, b */
+  --spot: rgba(61, 112, 214, 0.13);
+  /* Buttons, lit from above as in the trailer. The text sits on the middle colour. */
+  --btn-top: #5183E3;
+  --btn-mid: #2C5EC6;
+  --btn-bottom: #2553B8;
+  --btn-edge: #1C4192;      /* the darker lip the button rests on */
+  --btn-rim: rgba(255, 255, 255, 0.4);
+  --btn-shine: rgba(255, 255, 255, 0.37);
+  --btn-shine-low: rgba(255, 255, 255, 0.056);
+  --btn-shade: rgba(14, 40, 120, 0.3);
+  --btn-glow: rgba(47, 99, 204, 0.5);
+  --btn-text-shade: rgba(10, 30, 90, 0.35);
+  --ghost-top: #F3F6FB;
+  --ghost-bottom: #DFE6F0;
+  --ghost-edge: #C6D0E0;
+  --ghost-stroke: rgba(16, 27, 45, 0.1);
+  --ghost-rim: #FFFFFF;
+  --ghost-shine: rgba(255, 255, 255, 0.76);
+  --ghost-shine-low: rgba(255, 255, 255, 0.28);
+  --ghost-glow: rgba(16, 27, 45, 0.3);
   --gutter: 16px;
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "Helvetica Neue", Arial, sans-serif;
-  --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   color-scheme: light dark;
 }
 
+/* Dark: by the system's setting unless the visitor chose light with the switch in the footer,
+   and whenever they chose dark. The two lists below are the same; keep them in step. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #0A111E;          /* ink-950 */
     --bg-alt: #0E1727;
     --surface: #111D30;
@@ -34,7 +57,6 @@
     --muted: #A9B7CC;
     --border: #22324A;
     --accent: #6A9BF2;      /* blue-400, the brand accent */
-    --accent-hover: #8DB6FA;
     --on-accent: #0A111E;
     --accent-soft: rgba(106, 155, 242, 0.14);
     --focus: #8DB6FA;
@@ -43,8 +65,74 @@
     --clip-edge: rgba(244, 247, 251, 0.1);
     --shadow-lg: 0 32px 64px -24px rgba(0, 0, 0, 0.75), 0 12px 28px -14px rgba(0, 0, 0, 0.55);
     --header-bg: rgba(10, 17, 30, 0.8);
+    --glow: 0.72;
+    --grid-line: rgba(141, 182, 250, 0.09);
+    --grid-lit: 106, 155, 242;
+    --spot: rgba(106, 155, 242, 0.16);
+    --btn-top: #98BCFA;
+    --btn-mid: #6A9BF2;
+    --btn-bottom: #4A7EE0;
+    --btn-edge: #2C57B2;
+    --btn-rim: rgba(255, 255, 255, 0.48);
+    --btn-shine: rgba(255, 255, 255, 0.5);
+    --btn-shine-low: rgba(255, 255, 255, 0.08);
+    --btn-shade: rgba(30, 70, 170, 0.34);
+    --btn-glow: rgba(106, 155, 242, 0.42);
+    --btn-text-shade: rgba(255, 255, 255, 0.3);
+    --ghost-top: #3A4864;
+    --ghost-bottom: #1E283C;
+    --ghost-edge: rgba(0, 0, 0, 0.6);
+    --ghost-stroke: rgba(255, 255, 255, 0.12);
+    --ghost-rim: rgba(255, 255, 255, 0.19);
+    --ghost-shine: rgba(255, 255, 255, 0.16);
+    --ghost-shine-low: rgba(255, 255, 255, 0.024);
+    --ghost-glow: rgba(0, 0, 0, 0.6);
+    color-scheme: dark;
   }
 }
+
+:root[data-theme="dark"] {
+  --bg: #0A111E;          /* ink-950 */
+  --bg-alt: #0E1727;
+  --surface: #111D30;
+  --text: #F4F7FB;
+  --muted: #A9B7CC;
+  --border: #22324A;
+  --accent: #6A9BF2;      /* blue-400, the brand accent */
+  --on-accent: #0A111E;
+  --accent-soft: rgba(106, 155, 242, 0.14);
+  --focus: #8DB6FA;
+  --kbd-bg: #1A2942;
+  --kbd-border: #2E4263;
+  --clip-edge: rgba(244, 247, 251, 0.1);
+  --shadow-lg: 0 32px 64px -24px rgba(0, 0, 0, 0.75), 0 12px 28px -14px rgba(0, 0, 0, 0.55);
+  --header-bg: rgba(10, 17, 30, 0.8);
+  --glow: 0.72;
+    --grid-line: rgba(141, 182, 250, 0.09);
+    --grid-lit: 106, 155, 242;
+    --spot: rgba(106, 155, 242, 0.16);
+  --btn-top: #98BCFA;
+  --btn-mid: #6A9BF2;
+  --btn-bottom: #4A7EE0;
+  --btn-edge: #2C57B2;
+  --btn-rim: rgba(255, 255, 255, 0.48);
+  --btn-shine: rgba(255, 255, 255, 0.5);
+  --btn-shine-low: rgba(255, 255, 255, 0.08);
+  --btn-shade: rgba(30, 70, 170, 0.34);
+  --btn-glow: rgba(106, 155, 242, 0.42);
+  --btn-text-shade: rgba(255, 255, 255, 0.3);
+  --ghost-top: #3A4864;
+  --ghost-bottom: #1E283C;
+  --ghost-edge: rgba(0, 0, 0, 0.6);
+  --ghost-stroke: rgba(255, 255, 255, 0.12);
+  --ghost-rim: rgba(255, 255, 255, 0.19);
+  --ghost-shine: rgba(255, 255, 255, 0.16);
+  --ghost-shine-low: rgba(255, 255, 255, 0.024);
+  --ghost-glow: rgba(0, 0, 0, 0.6);
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] { color-scheme: light; }
 
 @media (min-width: 720px) {
   :root { --gutter: 32px; }
@@ -145,39 +233,125 @@ kbd {
 
 .skip-link:focus { top: 12px; }
 
-/* Buttons */
+/* Buttons: the trailer's button at page size. A gradient lit from above, a bright upper rim, a
+   darker lip it rests on, a soft glow underneath and a reflection across the top half. Pressing
+   pushes it down onto its lip. */
 
 .button {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-height: 48px;
   padding: 0 22px;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: 999px;
-  background: var(--accent);
+  background: linear-gradient(180deg, var(--btn-top) 0%, var(--btn-mid) 38%, var(--btn-bottom) 100%);
+  box-shadow:
+    0 12px 26px -8px var(--btn-glow),
+    0 2px 0 var(--btn-edge),
+    inset 0 1px 0 var(--btn-rim),
+    inset 0 -7px 12px var(--btn-shade);
   color: var(--on-accent);
   font: 600 16px/1.2 var(--font);
   text-align: center;
   text-decoration: none;
+  text-shadow: 0 1px 0 var(--btn-text-shade);
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.15s ease;
 }
 
-.button:hover { background: var(--accent-hover); }
-.button:active { transform: translateY(1px); }
+/* The reflection: a band of light across the top half, brightest at the rim and ending in a
+   soft edge near the middle, as on a glass button. It sits above the button's colour and under
+   its text. */
+.button::before {
+  content: "";
+  position: absolute;
+  inset: 1.5px 3px auto;
+  z-index: -1;
+  height: 42%; /* stops above the text, which keeps its contrast with the colour behind it */
+  border-radius: 999px 999px 14px 14px / 999px 999px 9px 9px;
+  background: linear-gradient(180deg, var(--btn-shine) 0%, var(--btn-shine-low) 85%);
+  pointer-events: none;
+}
 
+/* A glint that crosses the button once when the pointer arrives, like the one on the trailer's logo. */
+.button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(105deg, transparent 36%, rgba(255, 255, 255, 0.32) 50%, transparent 64%);
+  pointer-events: none;
+  transform: translateX(-120%);
+}
+
+@media (hover: hover) {
+  .button:hover { filter: brightness(1.07) saturate(1.06); }
+  .button:hover::after { transform: translateX(120%); transition: transform 0.75s cubic-bezier(0.3, 0, 0.2, 1); }
+}
+
+.button:active {
+  box-shadow:
+    0 5px 12px -6px var(--btn-glow),
+    0 0 0 var(--btn-edge),
+    inset 0 1px 0 var(--btn-rim),
+    inset 0 -4px 10px var(--btn-shade);
+  filter: brightness(0.97);
+  transform: translateY(2px);
+}
+
+/* The second button: the same shape in the page's own surface colour. */
 .button-ghost {
-  border-color: var(--border);
-  background: transparent;
+  background: linear-gradient(180deg, var(--ghost-top), var(--ghost-bottom));
+  box-shadow:
+    0 10px 22px -10px var(--ghost-glow),
+    0 2px 0 var(--ghost-edge),
+    inset 0 0 0 1px var(--ghost-stroke),
+    inset 0 1px 0 var(--ghost-rim);
   color: var(--text);
+  text-shadow: none;
 }
 
-.button-ghost:hover { background: var(--surface); border-color: var(--kbd-border); }
+.button-ghost::before { background: linear-gradient(180deg, var(--ghost-shine) 0%, var(--ghost-shine-low) 85%); }
+.button-ghost::after { display: none; }
 
-.button-small { min-height: 38px; padding: 0 16px; font-size: 15px; }
+.button-ghost:active {
+  box-shadow:
+    0 4px 10px -6px var(--ghost-glow),
+    0 0 0 var(--ghost-edge),
+    inset 0 0 0 1px var(--ghost-stroke),
+    inset 0 1px 0 var(--ghost-rim);
+}
+
+.button-small {
+  min-height: 38px;
+  padding: 0 16px;
+  box-shadow:
+    0 8px 16px -8px var(--btn-glow),
+    0 1.5px 0 var(--btn-edge),
+    inset 0 1px 0 var(--btn-rim),
+    inset 0 -5px 9px var(--btn-shade);
+  font-size: 15px;
+}
 
 /* Header */
+
+/* Dragging the mouse across these selects nothing: the bar at the top, the icon and line above
+   the title, and the buttons. */
+.site-header, .hero-icon, .eyebrow, .cta-row, .button {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Pictures and videos can't be selected or dragged off the page, nor can the players around them. */
+img, video, svg, canvas, .player, .clip {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
 
 .site-header {
   position: sticky;
@@ -209,6 +383,19 @@ kbd {
 
 .brand img { border-radius: 7px; }
 
+/* A click on the name in the bar makes its icon hop: squash, jump with a small turn, land and
+   settle (site.js adds .is-bouncing for the length of it). */
+.brand.is-bouncing img { animation: brand-bounce 0.62s cubic-bezier(0.3, 0, 0.3, 1); transform-origin: 50% 100%; }
+
+@keyframes brand-bounce {
+  0%   { transform: none; }
+  16%  { transform: scale(1.14, 0.84); }
+  42%  { transform: translateY(-9px) scale(0.94, 1.1) rotate(-8deg); }
+  64%  { transform: translateY(0) scale(1.1, 0.9) rotate(3deg); }
+  82%  { transform: translateY(-2px) scale(0.98, 1.03); }
+  100% { transform: none; }
+}
+
 .site-nav { margin-left: auto; }
 
 .site-nav ul { display: flex; gap: 2px; }
@@ -234,10 +421,31 @@ kbd {
 /* Hero */
 
 .hero {
+  position: relative;
+  isolation: isolate;
   padding-top: clamp(48px, 8vw, 96px);
   text-align: center;
   background: radial-gradient(70% 420px at 50% 0, var(--accent-soft), transparent 75%);
 }
+
+/* A faint grid of zones behind the title, fading out towards the edges. The lines are drawn
+   here; site.js adds a canvas over them and lights the zones the pointer crosses, the way a
+   zone lights up under a dragged window. */
+.hero-grid {
+  --cell: 64px;
+  position: absolute;
+  inset: 0 0 -40px;
+  z-index: -1;
+  overflow: hidden;
+  background:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px) 50% 0 / var(--cell) var(--cell),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px) 0 0 / var(--cell) var(--cell);
+  -webkit-mask-image: radial-gradient(ellipse 62% 78% at 50% 34%, #000 18%, transparent 78%);
+  mask-image: radial-gradient(ellipse 62% 78% at 50% 34%, #000 18%, transparent 78%);
+  pointer-events: none;
+}
+
+.hero-grid canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 
 .hero-icon {
   width: 104px;
@@ -272,20 +480,14 @@ kbd {
 }
 
 .cta-row {
+  position: relative; /* stays above the glow that reaches up from the trailer */
+  z-index: 1;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 12px;
   margin-top: 32px;
 }
-
-.fine {
-  margin-top: 18px;
-  color: var(--muted);
-  font-size: 14px;
-}
-
-.fine span { white-space: nowrap; }
 
 @media (max-width: 480px) {
   .cta-row {
@@ -295,17 +497,387 @@ kbd {
   }
 }
 
-.clip-hero {
-  margin-top: clamp(40px, 6vw, 72px);
-  border-radius: clamp(12px, 1.8vw, 22px);
+/* Trailer: sits straight under the hero. A self-hosted video, or (site.js, data-embed) a poster
+   that loads another host's player only when it is clicked. */
+
+.trailer {
+  padding-top: clamp(40px, 6.5vw, 72px);
+  overflow-x: clip; /* the glow reaches past the player; on a narrow screen it must not widen the page */
 }
 
-/* Clips: 16:10 loops rendered from Promo/. The poster shows until a clip plays, and instead of it with Reduce Motion. */
+.play-glyph { flex: none; margin-right: 8px; }
+.button-note { margin-left: 8px; color: var(--muted); font-size: 14px; font-weight: 500; }
+
+/* A glow behind the player: a ring of the trailer's own blues and violet, blurred until it is
+   a soft halo around the frame. Two copies with the colours a half turn apart fade in and out
+   against each other, so the colours seem to travel slowly round the frame. Only opacity moves,
+   so the blur is painted once. */
+.player-wrap {
+  position: relative;
+  isolation: isolate;
+}
+
+.player-wrap::before,
+.player-wrap::after {
+  content: "";
+  position: absolute;
+  inset: -1.2%;
+  z-index: -1;
+  border-radius: clamp(20px, 3vw, 44px);
+  filter: blur(clamp(24px, 4.4vw, 62px));
+  pointer-events: none;
+  will-change: opacity;
+}
+
+.player-wrap::before {
+  background: conic-gradient(from 200deg, #3F78E8, #8462F0, #45A4F8, #6C63F2, #3F78E8);
+  opacity: var(--glow);
+  animation: glow-a 9s ease-in-out infinite alternate;
+}
+
+.player-wrap::after {
+  background: conic-gradient(from 20deg, #3F78E8, #8462F0, #45A4F8, #6C63F2, #3F78E8);
+  opacity: calc(var(--glow) * 0.15);
+  animation: glow-b 9s ease-in-out infinite alternate;
+}
+
+@keyframes glow-a {
+  from { opacity: var(--glow); }
+  to   { opacity: calc(var(--glow) * 0.2); }
+}
+
+@keyframes glow-b {
+  from { opacity: calc(var(--glow) * 0.15); }
+  to   { opacity: var(--glow); }
+}
+
+.player {
+  position: relative;
+  margin: 0;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: clamp(12px, 1.8vw, 22px);
+  background: #0A111E;
+  box-shadow: 0 0 0 1px var(--clip-edge), var(--shadow-lg);
+  isolation: isolate;
+}
+
+.player > video,
+.player > iframe,
+.player-facade {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.player > video { object-fit: cover; }
+
+.player-facade {
+  display: block;
+  padding: 0;
+  background: #0A111E center / cover no-repeat;
+  color: #F4F7FB;
+  cursor: pointer;
+}
+
+.player-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: clamp(60px, 8vw, 88px);
+  height: clamp(60px, 8vw, 88px);
+  padding: 0 0 0 4px;
+  border: 1px solid rgba(244, 247, 251, 0.32);
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(58, 72, 100, 0.72), rgba(10, 17, 30, 0.72));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 14px 30px -10px rgba(0, 0, 0, 0.7);
+  color: #F4F7FB;
+  cursor: pointer;
+  transform: translate(-50%, -50%);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.player-play:hover,
+.player-play:focus-visible,
+.player-facade:hover .player-play,
+.player-facade:focus-visible .player-play {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* The trailer's own controls. site.js builds them and takes the browser's away; without the
+   script the browser's controls stay. The player is dark in both themes, so colours are fixed. */
+
+.player:focus-visible { outline: none; } /* focused by script after a click, so keys work */
+
+.pc {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: flex-end;
+  padding: clamp(8px, 1.3vw, 16px);
+  color: #F4F7FB;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* A shade under the bar, so it reads over a bright frame. */
+.pc::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 36%;
+  background: linear-gradient(to top, rgba(4, 8, 16, 0.6), transparent);
+  pointer-events: none;
+  transition: opacity 0.3s ease;
+}
+
+.pc-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  min-height: 50px;
+  padding: 6px 8px;
+  border: 1px solid rgba(244, 247, 251, 0.16);
+  border-radius: 16px;
+  background: rgba(14, 22, 38, 0.6);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 12px 30px -12px rgba(0, 0, 0, 0.7);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  cursor: default;
+  transition: opacity 0.3s ease, transform 0.3s ease, visibility 0.3s;
+}
+
+/* Before the first play only the large play button shows. */
+.player[data-state="idle"] .pc { cursor: default; pointer-events: none; }
+.player[data-state="idle"] .pc-bar,
+.player[data-state="idle"] .pc::before { opacity: 0; visibility: hidden; }
+
+/* While it plays and nothing moves, the bar steps aside. Focus brings it back (site.js). */
+.player[data-ui="hidden"] .pc { cursor: none; }
+.player[data-ui="hidden"] .pc::before { opacity: 0; }
+.player[data-ui="hidden"] .pc-bar { opacity: 0; transform: translateY(10px); pointer-events: none; }
+
+.pc-btn {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+
+.pc-btn:hover { background: rgba(244, 247, 251, 0.14); }
+.pc-btn:active { transform: scale(0.94); }
+.pc-btn:focus-visible, .pc-range:focus-visible { outline: 2px solid #8DB6FA; outline-offset: 1px; border-radius: 11px; }
+
+.pc-btn svg { width: 18px; height: 18px; }
+.pc-btn .g-line { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+/* One glyph per state. */
+.pc-play .g-pause, .pc-play .g-replay,
+.player[data-state="playing"] .pc-play .g-play,
+.player[data-state="ended"] .pc-play .g-play,
+.pc-mute .g-muted,
+.player[data-muted] .pc-mute .g-sound,
+.pc-full .g-small,
+.player[data-full] .pc-full .g-full { display: none; }
+
+.player[data-state="playing"] .pc-play .g-pause,
+.player[data-state="ended"] .pc-play .g-replay,
+.player[data-muted] .pc-mute .g-muted,
+.player[data-full] .pc-full .g-small { display: block; }
+
+.pc-time {
+  flex: none;
+  padding: 0 6px 0 4px;
+  font: 600 13px/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.pc-total { opacity: 0.6; }
+
+.pc-seek {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 40px;
+  height: 38px;
+  margin: 0 8px;
+}
+
+/* Both sliders. --p is how far along they are, 0 to 1; --l is how much has loaded.
+   The fill is measured to the middle of the thumb, which stops 7 px short of each end. */
+.pc-range {
+  --p: 0;
+  --l: 0;
+  --fill: calc(7px + (100% - 14px) * var(--p));
+  --load: calc(7px + (100% - 14px) * var(--l));
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.pc-range::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(to right, #7FA9F5 var(--fill), rgba(244, 247, 251, 0.44) var(--fill), rgba(244, 247, 251, 0.44) var(--load), rgba(244, 247, 251, 0.2) var(--load));
+}
+
+.pc-range::-moz-range-track {
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(to right, #7FA9F5 var(--fill), rgba(244, 247, 251, 0.44) var(--fill), rgba(244, 247, 251, 0.44) var(--load), rgba(244, 247, 251, 0.2) var(--load));
+}
+
+.pc-range::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  margin-top: -4.5px;
+  border: 0;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.55);
+  transition: transform 0.15s ease;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.pc-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.55);
+  transition: transform 0.15s ease;
+}
+
+/* The scrubber's thumb shows only while the pointer is near or the slider has focus. */
+.pc-seek .pc-range::-webkit-slider-thumb { transform: scale(0); }
+.pc-seek .pc-range::-moz-range-thumb { transform: scale(0); }
+.pc-seek:hover .pc-range::-webkit-slider-thumb,
+.pc-seek .pc-range:focus-visible::-webkit-slider-thumb,
+.pc-seek .pc-range:active::-webkit-slider-thumb { transform: scale(1); }
+.pc-seek:hover .pc-range::-moz-range-thumb,
+.pc-seek .pc-range:focus-visible::-moz-range-thumb,
+.pc-seek .pc-range:active::-moz-range-thumb { transform: scale(1); }
+
+/* The time under the pointer, above the scrubber. */
+.pc-tip {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  padding: 5px 7px;
+  border: 1px solid rgba(244, 247, 251, 0.16);
+  border-radius: 8px;
+  background: rgba(14, 22, 38, 0.92);
+  font: 600 12px/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%);
+  transition: opacity 0.12s ease;
+}
+
+.pc-seek:hover .pc-tip { opacity: 1; }
+
+.pc-sound { display: flex; flex: none; align-items: center; }
+
+/* The volume slider opens beside the speaker when the pointer or keyboard focus is on either. */
+.pc-volume {
+  width: 0;
+  opacity: 0;
+  transition: width 0.2s ease, opacity 0.2s ease, margin 0.2s ease;
+}
+
+.pc-sound:hover .pc-volume,
+.pc-volume:focus-visible,
+.pc-mute:focus-visible + .pc-volume { width: 72px; margin: 0 8px 0 2px; opacity: 1; }
+
+.pc-spinner {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
+  border: 3px solid rgba(244, 247, 251, 0.25);
+  border-top-color: #F4F7FB;
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease 0.15s;
+  animation: pc-spin 0.8s linear infinite;
+}
+
+.player[data-waiting] .pc-spinner { opacity: 1; }
+
+@keyframes pc-spin { to { transform: rotate(360deg); } }
+
+/* A touch screen has no hover, and a phone sets the volume with its own buttons. */
+@media (hover: none) {
+  .pc-volume, .pc-tip { display: none; }
+  .pc-seek .pc-range::-webkit-slider-thumb { transform: scale(1); }
+  .pc-seek .pc-range::-moz-range-thumb { transform: scale(1); }
+}
+
+@media (max-width: 520px) {
+  .pc-bar { min-height: 44px; padding: 4px 6px; border-radius: 13px; }
+  .pc-btn { width: 34px; height: 34px; border-radius: 9px; }
+  .pc-total { display: none; }
+  .pc-seek { margin: 0 6px 0 4px; }
+}
+
+/* Full screen: the player fills the screen and the whole frame shows. */
+.player:fullscreen { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; box-shadow: none; background: #000000; }
+.player:fullscreen > video { object-fit: contain; }
+.player:-webkit-full-screen { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; box-shadow: none; background: #000000; }
+.player:-webkit-full-screen > video { object-fit: contain; }
+
+/* Only added by site.js when the trailer plays from another host. */
+.player-note {
+  position: relative;
+  margin-top: 16px;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+}
+
+.player-note a { color: inherit; }
+
+/* Clips: chapters cut from the trailer, at its full width with the header strip removed.
+   The poster shows until a clip plays, and instead of it with Reduce Motion. */
 
 .clip {
   position: relative;
   margin: 0;
-  aspect-ratio: 16 / 10;
+  aspect-ratio: 1440 / 714;
   overflow: hidden;
   border-radius: var(--radius);
   background: #0A111E;
@@ -380,23 +952,14 @@ h2 {
   font-size: clamp(1.05rem, 1rem + 0.3vw, 1.2rem);
 }
 
-/* Feature blocks */
-
-.feature {
-  display: grid;
-  gap: 32px;
-  align-items: center;
-}
+/* Feature blocks: a heading and one line, the clip, then three short points. */
 
 .feature + .feature { margin-top: clamp(72px, 10vw, 120px); }
 
-@media (min-width: 900px) {
-  .feature {
-    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-    gap: 56px;
-  }
-  .feature-flip { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
-  .feature-flip .feature-text { order: 2; }
+.feature-head {
+  max-width: 40rem;
+  margin: 0 auto clamp(22px, 3vw, 32px);
+  text-align: center;
 }
 
 .feature h3 {
@@ -404,42 +967,43 @@ h2 {
   font-weight: 700;
 }
 
-.feature-text > p {
-  margin-top: 14px;
+.feature-head p {
+  margin-top: 10px;
   color: var(--muted);
-  font-size: 1.06rem;
+  font-size: clamp(1.04rem, 1rem + 0.25vw, 1.15rem);
 }
 
-.ticks {
-  display: grid;
-  gap: 12px;
-  margin-top: 22px;
+.points {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: clamp(18px, 2.4vw, 26px);
 }
 
-.ticks li {
-  position: relative;
-  padding-left: 32px;
+.points li {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 7px 18px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 15.5px;
+  font-weight: 560;
+  line-height: 1.3;
 }
 
-.ticks li::before,
-.ticks li::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0.2em;
-  width: 20px;
-  height: 20px;
-}
+.points kbd { font-size: 0.8em; }
 
-.ticks li::before {
-  border-radius: 6px;
-  background: var(--accent-soft);
-}
-
-.ticks li::after {
-  background: var(--accent);
-  -webkit-mask: var(--tick) center / 13px no-repeat;
-  mask: var(--tick) center / 13px no-repeat;
+.clip-note {
+  max-width: 46rem;
+  margin: clamp(40px, 6vw, 64px) auto 0;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.55;
+  text-align: center;
 }
 
 /* "Also built in" grid */
@@ -451,11 +1015,53 @@ h2 {
 }
 
 .mini {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   padding: 22px 22px 24px;
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--surface);
+  transition: border-color 0.25s ease, transform 0.25s ease;
 }
+
+/* A spotlight under the pointer (site.js sets --mx and --my). */
+.mini::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 0%), var(--spot), transparent 65%);
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .mini:hover { border-color: var(--kbd-border); transform: translateY(-2px); }
+  .mini:hover::before { opacity: 1; }
+}
+
+.mini-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  margin-bottom: 16px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.mini-icon svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mini-icon .solid { fill: currentColor; stroke: none; opacity: 0.32; }
 
 .mini h3 {
   font-size: 1.08rem;
@@ -470,61 +1076,7 @@ h2 {
   line-height: 1.55;
 }
 
-/* Steps */
-
-.steps {
-  display: grid;
-  gap: 16px;
-  counter-reset: step;
-}
-
-@media (min-width: 820px) {
-  .steps { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
-}
-
-.step {
-  counter-increment: step;
-  padding: 28px;
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  background: var(--surface);
-}
-
-.step::before {
-  content: counter(step);
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  margin-bottom: 18px;
-  border-radius: 12px;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-weight: 700;
-}
-
-.step h3 { font-size: 1.25rem; font-weight: 680; }
-
-.step p { margin-top: 8px; color: var(--muted); }
-
-/* Native pillars */
-
-.pillars {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
-  gap: 32px 40px;
-}
-
-.pillar {
-  padding-top: 18px;
-  border-top: 2px solid var(--accent);
-}
-
-.pillar h3 { font-size: 1.1rem; font-weight: 680; letter-spacing: -0.012em; }
-
-.pillar p { margin-top: 8px; color: var(--muted); font-size: 15.5px; line-height: 1.55; }
-
-/* Requirements and permissions */
+/* Waitlist */
 
 .card {
   padding: clamp(22px, 4vw, 36px);
@@ -533,44 +1085,42 @@ h2 {
   background: var(--surface);
 }
 
-.perm-grid {
-  display: grid;
-  gap: 20px;
-}
-
-@media (min-width: 900px) {
-  .perm-grid {
-    grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
-    align-items: start;
-  }
-  .req-card { position: sticky; top: 92px; }
-}
-
-.card h3 { font-size: 1.3rem; font-weight: 700; }
-
-.req-list {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 14px 20px;
-  margin: 20px 0 0;
-}
-
-.req-list dt { color: var(--muted); font-size: 15px; }
-.req-list dd { margin: 0; font-weight: 600; }
-
-.perm-card > p { margin-top: 14px; color: var(--muted); }
-.perm-card .ticks { margin-top: 18px; }
-.perm-card strong { color: var(--text); }
-
-/* Waitlist */
+/* The card turns slightly towards the pointer and carries the same spotlight as the cards under
+   "Also built in" (site.js sets --rx, --ry, --mx and --my). */
+.waitlist-stage { perspective: 1100px; }
 
 .waitlist {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform 0.5s cubic-bezier(0.2, 0.7, 0.2, 1), box-shadow 0.4s ease;
+  will-change: transform;
   max-width: 44rem;
   margin: 0 auto;
   padding: clamp(28px, 6vw, 56px);
   background: radial-gradient(120% 70% at 50% 0, var(--accent-soft), transparent 70%), var(--surface);
   text-align: center;
 }
+
+.waitlist::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 0%), var(--spot), transparent 65%);
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  pointer-events: none;
+}
+
+/* While the pointer is on it, it follows without lag and lifts off the page a little. */
+.waitlist.is-tilting {
+  box-shadow: 0 22px 44px -30px var(--ghost-glow);
+  transition: transform 0.18s ease-out, box-shadow 0.4s ease;
+}
+
+.waitlist.is-tilting::before { opacity: 0.6; }
 
 .waitlist img { margin: 0 auto 14px; }
 
@@ -607,7 +1157,20 @@ h2 {
 
 .field-row input::placeholder { color: var(--muted); opacity: 0.8; }
 
-.field-row input:focus-visible { outline-offset: 2px; border-radius: 999px; }
+.field-row input {
+  box-shadow: 0 0 0 0 transparent;
+  transition: border-color 0.3s ease, box-shadow 0.3s ease, background-color 0.3s ease;
+}
+
+/* Focus fades in: the border takes the accent colour and a soft ring grows around the field. */
+.field-row input:focus,
+.field-row input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: 0 0 0 4px var(--accent-soft), 0 6px 18px -8px var(--btn-glow);
+}
 
 .field-row .button { flex: 1 0 auto; min-height: 50px; }
 
@@ -619,6 +1182,47 @@ h2 {
 
 .form-status { margin-top: 12px; font-size: 15px; font-weight: 600; }
 .form-status:empty { display: none; }
+.waitlist-form[data-state="error"] .form-status { color: var(--danger, #C23B32); }
+
+/* Once the address is in, the field makes way for the answer. */
+.waitlist-form[data-state="joined"] > label,
+.waitlist-form[data-state="joined"] .field-row,
+.waitlist-form[data-state="joined"] .form-note { display: none; }
+.waitlist-form[data-state="joined"] .form-status {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  margin-top: 0;
+  font-size: 18px;
+  animation: form-joined 0.45s ease both;
+}
+.waitlist-form[data-state="joined"] .form-status::before {
+  content: "✓";
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 15px;
+}
+@keyframes form-joined {
+  from { opacity: 0; transform: translateY(6px); }
+}
+.waitlist-form[data-state="sending"] .button { opacity: 0.75; cursor: progress; }
+
+/* A trap for scripts that fill in every field. Kept off screen instead of display: none,
+   which some of them check for. */
+.form-trap {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
 
 /* FAQ */
 
@@ -634,6 +1238,7 @@ h2 {
   font-weight: 620;
   list-style: none;
   cursor: pointer;
+  transition: color 0.15s ease;
 }
 
 .faq summary::-webkit-details-marker { display: none; }
@@ -648,12 +1253,20 @@ h2 {
   border-right: 2px solid var(--muted);
   border-bottom: 2px solid var(--muted);
   transform: translateY(-70%) rotate(45deg);
-  transition: transform 0.2s ease;
+  transition: transform 0.28s cubic-bezier(0.2, 0, 0, 1), border-color 0.15s ease;
 }
 
-.faq details[open] summary::after { transform: translateY(-25%) rotate(-135deg); }
+@media (hover: hover) {
+  .faq summary:hover { color: var(--accent); }
+  .faq summary:hover::after { border-color: var(--accent); }
+}
 
-.faq details p {
+/* .is-closing is set by site.js while an answer slides shut, before `open` goes. */
+.faq details[open]:not(.is-closing) summary::after { transform: translateY(-25%) rotate(-135deg); }
+
+.faq-answer { overflow: hidden; }
+
+.faq-answer p {
   max-width: 42rem;
   padding: 0 4px 22px;
   color: var(--muted);
@@ -684,96 +1297,62 @@ h2 {
 
 .site-footer nav ul { display: flex; flex-wrap: wrap; gap: 4px 20px; }
 
-.site-footer a:not(.brand) { color: var(--muted); }
-.site-footer a:not(.brand):hover { color: var(--text); }
+/* Light or dark: a switch with a sun and a moon. site.js shows it and remembers the choice. */
+.theme-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.theme-row[hidden] { display: none; }
 
-/* Tour: the 45 s promo, opened from the hero button or the card under How it works */
-
-.play-glyph { flex: none; margin-right: 8px; }
-.button-note { margin-left: 8px; color: var(--muted); font-size: 14px; font-weight: 500; }
-
-.tour-card {
+.theme-switch {
   position: relative;
-  display: block;
-  max-width: 56rem;
-  margin: clamp(40px, 6vw, 64px) auto 0;
-  aspect-ratio: 16 / 9;
-  overflow: hidden;
-  border-radius: var(--radius);
-  background: #0A111E;
-  box-shadow: 0 0 0 1px var(--clip-edge), var(--shadow-lg);
-  color: #F4F7FB;
-  text-decoration: none;
-}
-
-.tour-card img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.3s ease, opacity 0.3s ease; }
-.tour-card:hover img { transform: scale(1.015); opacity: 0.88; }
-
-.tour-play {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  display: grid;
-  place-items: center;
-  width: 76px;
-  height: 76px;
-  margin: -38px 0 0 -38px;
-  padding-left: 4px;
-  border: 1px solid rgba(244, 247, 251, 0.32);
-  border-radius: 999px;
-  background: rgba(10, 17, 30, 0.66);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-}
-
-.tour-card:hover .tour-play, .tour-card:focus-visible .tour-play { background: var(--accent); color: var(--on-accent); border-color: transparent; }
-
-.tour-label {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: clamp(10px, 2.4vw, 18px);
-  font-size: 15px;
-  font-weight: 600;
-  text-align: center;
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.7);
-}
-
-.tour-dialog {
-  width: min(94vw, 1200px);
-  max-width: none;
-  padding: 0;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  width: 64px;
+  height: 32px;
+  padding: 0 8px;
   border: 0;
-  border-radius: 16px;
-  background: #0A111E;
-  color: #F4F7FB;
-  box-shadow: 0 40px 120px rgba(0, 0, 0, 0.6);
-}
-
-.tour-dialog::backdrop { background: rgba(5, 9, 16, 0.8); }
-.tour-dialog video { display: block; width: 100%; height: auto; }
-
-.tour-close-row { position: absolute; top: 10px; right: 10px; z-index: 2; margin: 0; }
-
-.tour-close {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  border: 1px solid rgba(244, 247, 251, 0.3);
   border-radius: 999px;
-  background: rgba(10, 17, 30, 0.72);
-  color: #F4F7FB;
+  background: linear-gradient(180deg, var(--ghost-bottom), var(--ghost-top));
+  box-shadow: inset 0 0 0 1px var(--ghost-stroke), inset 0 2px 4px rgba(16, 27, 45, 0.12);
+  color: var(--muted);
   cursor: pointer;
 }
+
+.theme-switch svg { position: relative; z-index: 1; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: color 0.2s ease; }
+
+/* The knob sits over the sun in light and slides over the moon in dark. */
+.theme-switch::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, var(--btn-top), var(--btn-bottom));
+  box-shadow: inset 0 1px 0 var(--btn-rim), 0 2px 5px var(--btn-glow);
+  transition: transform 0.28s cubic-bezier(0.3, 0, 0.1, 1);
+}
+
+.theme-switch[aria-checked="true"]::before { transform: translateX(32px); }
+.theme-switch[aria-checked="false"] .icon-sun,
+.theme-switch[aria-checked="true"] .icon-moon { color: var(--on-accent); }
+
+.site-footer a:not(.brand) { color: var(--muted); }
+.site-footer a:not(.brand):hover { color: var(--text); }
 
 /* Motion */
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
+  .player-wrap::before, .player-wrap::after { animation: none; }
+  .pc-spinner { animation: none; }
   *, *::before, *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waitlist-form[data-state="joined"] .form-status { animation: none; }
 }

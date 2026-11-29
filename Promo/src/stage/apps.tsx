@@ -3,13 +3,23 @@ import React from "react";
 // Generic stand-in apps. The icons are original glyphs drawn for these scenes: no Apple app
 // icons, SF Symbols or third-party artwork.
 
-export type Kind = "pdf" | "browser" | "notes" | "terminal";
+// The stand-ins after "terminal" appear only in the launch cut (src/launch).
+export type Kind = "pdf" | "browser" | "notes" | "terminal" | "mail" | "sheet" | "chat" | "calendar" | "code" | "gallery" | "player" | "map" | "design";
 
 export const APPS: Record<Kind, { title: string; app: string }> = {
   pdf: { title: "Reference.pdf", app: "Viewer" },
   browser: { title: "Docs — example.com", app: "Browser" },
   notes: { title: "Ideas", app: "Notes" },
   terminal: { title: "Terminal", app: "Terminal" },
+  mail: { title: "Inbox", app: "Mail" },
+  sheet: { title: "Budget", app: "Tables" },
+  chat: { title: "Team chat", app: "Chat" },
+  calendar: { title: "This week", app: "Calendar" },
+  code: { title: "main.swift", app: "Editor" },
+  gallery: { title: "Photos", app: "Gallery" },
+  player: { title: "Now playing", app: "Player" },
+  map: { title: "Route", app: "Atlas" },
+  design: { title: "Poster", app: "Canvas" },
 };
 
 const BG: Record<Kind, [string, string]> = {
@@ -17,6 +27,15 @@ const BG: Record<Kind, [string, string]> = {
   browser: ["#4CC3D3", "#1E8BA6"],
   notes: ["#F7D063", "#E8A92A"],
   terminal: ["#33435F", "#141D30"],
+  mail: ["#7C8CF5", "#4B59D6"],
+  sheet: ["#5CC98B", "#2C9A60"],
+  chat: ["#B58CF2", "#7C4FD0"],
+  calendar: ["#F47C8A", "#D8475B"],
+  code: ["#4B5A78", "#222C44"],
+  gallery: ["#F5B45A", "#E0812E"],
+  player: ["#F06FA7", "#C63C7C"],
+  map: ["#6FD0A8", "#2F9C7A"],
+  design: ["#5FB4F0", "#2E78D0"],
 };
 
 export const AppIcon: React.FC<{ kind: Kind; size: number; style?: React.CSSProperties }> = ({ kind, size, style }) => {
@@ -61,6 +80,69 @@ export const AppIcon: React.FC<{ kind: Kind; size: number; style?: React.CSSProp
         <g fill="none" stroke="#BFD3F5" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M9.5 11.5l4.5 4.5-4.5 4.5" />
           <path d="M16.5 21.5h6" />
+        </g>
+      )}
+      {kind === "mail" && (
+        <g>
+          <rect x="7" y="10" width="18" height="12.5" rx="2.4" fill="#F4F6FF" />
+          <path d="M8 11.5l8 6 8-6" fill="none" stroke="#5563DB" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </g>
+      )}
+      {kind === "sheet" && (
+        <g>
+          <rect x="7.5" y="8" width="17" height="16" rx="2.2" fill="#F3FBF6" />
+          <rect x="7.5" y="8" width="17" height="4.4" rx="2.2" fill="#BFE9D0" />
+          <path d="M7.5 16.4h17M7.5 20.2h17M13.4 12.4V24M19 12.4V24" stroke="#63B98A" strokeWidth="1" />
+        </g>
+      )}
+      {kind === "chat" && (
+        <g>
+          <path d="M9.5 9h13a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-6.2l-4.3 3.4V21H9.5A2.5 2.5 0 0 1 7 18.5v-7A2.5 2.5 0 0 1 9.5 9z" fill="#F7F1FF" />
+          <rect x="11" y="12.6" width="10" height="1.5" rx="0.75" fill="#9A6FE0" />
+          <rect x="11" y="16" width="6.5" height="1.5" rx="0.75" fill="#C6ABF0" />
+        </g>
+      )}
+      {kind === "code" && (
+        <g fill="none" stroke="#C9D8F5" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M13 11l-5 5 5 5M19 11l5 5-5 5" />
+        </g>
+      )}
+      {kind === "gallery" && (
+        <g>
+          <rect x="7" y="9" width="18" height="14" rx="2.4" fill="#FFF8EE" />
+          <circle cx="12" cy="13.6" r="1.8" fill="#F0A64A" />
+          <path d="M8.5 21.5l4.6-4.4 3.2 2.8 3-3.4 4.2 5z" fill="#E59A3F" />
+        </g>
+      )}
+      {kind === "player" && (
+        <g>
+          <circle cx="16" cy="16" r="8.5" fill="#FFF1F7" />
+          <path d="M13.6 12.2v7.6l6.4-3.8z" fill="#D2498A" />
+        </g>
+      )}
+      {kind === "map" && (
+        <g>
+          <path d="M8 10.5l5-2 6 2 5-2v13l-5 2-6-2-5 2z" fill="#F1FBF6" />
+          <path d="M13 8.5v13M19 10.5v13" stroke="#7CC9A8" strokeWidth="1.2" />
+          <circle cx="16" cy="15" r="2.2" fill="#2F9C7A" />
+        </g>
+      )}
+      {kind === "design" && (
+        <g>
+          <rect x="8" y="8" width="16" height="16" rx="2.4" fill="#F2F8FF" />
+          <circle cx="13.2" cy="13.6" r="3" fill="#F2A65A" />
+          <path d="M14 22l5.5-9 4 9z" fill="#3E86DA" />
+        </g>
+      )}
+      {kind === "calendar" && (
+        <g>
+          <rect x="7.5" y="8" width="17" height="16.5" rx="2.6" fill="#FFF6F7" />
+          <rect x="7.5" y="8" width="17" height="5" rx="2.6" fill="#FFD3D9" />
+          <rect x="10.5" y="15.6" width="3" height="3" rx="0.8" fill="#E9A2AC" />
+          <rect x="14.6" y="15.6" width="3" height="3" rx="0.8" fill="#E15A6E" />
+          <rect x="18.7" y="15.6" width="3" height="3" rx="0.8" fill="#E9A2AC" />
+          <rect x="10.5" y="19.7" width="3" height="3" rx="0.8" fill="#E9A2AC" />
+          <rect x="14.6" y="19.7" width="3" height="3" rx="0.8" fill="#E9A2AC" />
         </g>
       )}
     </svg>

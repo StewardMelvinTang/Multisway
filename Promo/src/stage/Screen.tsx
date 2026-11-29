@@ -62,7 +62,7 @@ export const Wallpaper: React.FC = () => (
   />
 );
 
-const MenuBar: React.FC<{ app: string }> = ({ app }) => (
+export const MenuBar: React.FC<{ app: string }> = ({ app }) => (
   <div
     style={{
       position: "absolute",

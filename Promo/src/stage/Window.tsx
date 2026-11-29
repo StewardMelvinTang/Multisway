@@ -1,5 +1,5 @@
 import React from "react";
-import { useCurrentFrame } from "remotion";
+import { useT } from "../lib/time";
 import { FONT, MONO, UI, C, ACCENT } from "../theme";
 import { WINDOW_RADIUS, type Rect } from "../lib/layout";
 import { APPS, type Kind } from "./apps";
@@ -14,11 +14,19 @@ export type WinProps = {
   squareTop?: boolean;
   /** Pop-in scale for windows that open. */
   scale?: number;
+  /** 0…1: picked up by the pointer (slightly larger, deeper shadow). */
+  lift?: number;
+  /** Rotation in degrees, e.g. inertia while dragged. */
+  tilt?: number;
+  /** Blur in px (depth of field in the launch cut's 3D views). */
+  blur?: number;
+  /** 0…1: darkened, for windows deep in a pile. */
+  shade?: number;
 };
 
 const TITLE_BAR = 30;
 
-export const Window: React.FC<WinProps> = ({ kind, rect, z, focused = false, opacity = 1, squareTop = false, scale = 1 }) => {
+export const Window: React.FC<WinProps> = ({ kind, rect, z, focused = false, opacity = 1, squareTop = false, scale = 1, lift = 0, tilt = 0, blur = 0, shade = 0 }) => {
   const r = WINDOW_RADIUS;
   return (
     <div
@@ -30,14 +38,18 @@ export const Window: React.FC<WinProps> = ({ kind, rect, z, focused = false, opa
         height: rect.h,
         zIndex: z,
         opacity,
-        scale: String(scale),
+        scale: String(scale * (1 + 0.016 * lift)),
+        rotate: tilt ? `${tilt}deg` : undefined,
         borderRadius: squareTop ? `0 0 ${r}px ${r}px` : r,
         background: UI.windowChrome,
-        boxShadow: focused
-          ? "0 24px 60px rgba(0,0,0,0.55), 0 6px 18px rgba(0,0,0,0.35), 0 0 0 0.5px rgba(0,0,0,0.7)"
-          : "0 12px 32px rgba(0,0,0,0.42), 0 0 0 0.5px rgba(0,0,0,0.6)",
+        boxShadow: lift > 0
+          ? `0 ${24 + 26 * lift}px ${60 + 50 * lift}px rgba(0,0,0,${0.55 + 0.1 * lift}), 0 ${6 + 8 * lift}px ${18 + 12 * lift}px rgba(0,0,0,0.35), 0 0 0 0.5px rgba(0,0,0,0.7)`
+          : focused
+            ? "0 24px 60px rgba(0,0,0,0.55), 0 6px 18px rgba(0,0,0,0.35), 0 0 0 0.5px rgba(0,0,0,0.7)"
+            : "0 12px 32px rgba(0,0,0,0.42), 0 0 0 0.5px rgba(0,0,0,0.6)",
         overflow: "hidden",
         fontFamily: FONT,
+        filter: blur > 0.05 ? `blur(${blur}px)` : undefined,
       }}
     >
       <TitleBar kind={kind} focused={focused} />
@@ -46,7 +58,17 @@ export const Window: React.FC<WinProps> = ({ kind, rect, z, focused = false, opa
         {kind === "browser" && <BrowserContent />}
         {kind === "notes" && <NotesContent />}
         {kind === "terminal" && <TerminalContent />}
+        {kind === "mail" && <MailContent />}
+        {kind === "sheet" && <SheetContent />}
+        {kind === "chat" && <ChatContent />}
+        {kind === "calendar" && <CalendarContent />}
+        {kind === "code" && <CodeContent />}
+        {kind === "gallery" && <GalleryContent />}
+        {kind === "player" && <PlayerContent />}
+        {kind === "map" && <MapContent />}
+        {kind === "design" && <DesignContent />}
       </div>
+      {shade > 0 && <div style={{ position: "absolute", inset: 0, background: `rgba(6,10,18,${shade})`, pointerEvents: "none" }} />}
       <div
         style={{
           position: "absolute",
@@ -262,7 +284,7 @@ const NotesContent: React.FC = () => (
 );
 
 const TerminalContent: React.FC = () => {
-  const frame = useCurrentFrame();
+  const frame = Math.floor(useT());
   const lines: [string, string][] = [
     ["$ ", "ls"],
     ["", "notes.md   outline.txt   references/"],
@@ -288,3 +310,221 @@ const TerminalContent: React.FC = () => {
     </div>
   );
 };
+
+// ---------------------------------------------------------------- stand-ins added for the launch cut
+
+const MAILS: [string, string, boolean][] = [
+  ["Priya", "Notes from the review", true],
+  ["Build bot", "Nightly finished", false],
+  ["Marco", "Re: outline for chapter 3", false],
+  ["Library", "Your hold is ready", false],
+  ["Ana", "Lunch on Thursday?", false],
+  ["Newsletter", "Five links for the week", false],
+];
+
+const MailContent: React.FC = () => (
+  <div style={{ position: "absolute", inset: 0, background: "#F6F8FC", display: "flex" }}>
+    <div style={{ width: "42%", minWidth: 190, borderRight: "1px solid #E1E7F0", background: "#FFFFFF" }}>
+      {MAILS.map(([from, subject, on], i) => (
+        <div key={i} style={{ padding: "11px 14px", borderBottom: "1px solid #EEF2F7", background: on ? "#E8EDFF" : "transparent", whiteSpace: "nowrap", overflow: "hidden" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+            {i < 2 && <div style={{ width: 7, height: 7, borderRadius: 4, background: "#4B59D6", flexShrink: 0 }} />}
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: C.ink900 }}>{from}</div>
+          </div>
+          <div style={{ fontSize: 11.5, color: C.slate700, marginTop: 3 }}>{subject}</div>
+        </div>
+      ))}
+    </div>
+    <div style={{ flex: 1, padding: "20px 22px", overflow: "hidden" }}>
+      <div style={{ fontSize: 18, fontWeight: 750, color: C.ink900, letterSpacing: "-0.02em", marginBottom: 6, whiteSpace: "nowrap" }}>Notes from the review</div>
+      <div style={{ fontSize: 11, color: C.slate500, marginBottom: 18 }}>Priya · 9:12</div>
+      {["96%", "88%", "92%", "54%"].map((w, i) => (
+        <Bar key={i} w={w} c="#D3DBE8" h={7} mb={10} />
+      ))}
+      <div style={{ height: 14 }} />
+      {["90%", "97%", "70%"].map((w, i) => (
+        <Bar key={i} w={w} c="#D3DBE8" h={7} mb={10} />
+      ))}
+    </div>
+  </div>
+);
+
+const SHEET_ROWS = ["Rent", "Tools", "Travel", "Books", "Hosting", "Coffee", "Printing", "Misc"];
+
+const SheetContent: React.FC = () => (
+  <div style={{ position: "absolute", inset: 0, background: "#FFFFFF", fontSize: 11.5, color: C.ink900 }}>
+    <div style={{ display: "flex", height: 26, background: "#E7F6ED", borderBottom: "1px solid #CFE8DA", fontWeight: 700 }}>
+      {["Item", "Plan", "Spent", "Left"].map((h, i) => (
+        <div key={h} style={{ flex: i === 0 ? 1.6 : 1, padding: "0 10px", display: "flex", alignItems: "center", borderRight: "1px solid #D6EBDF" }}>{h}</div>
+      ))}
+    </div>
+    {SHEET_ROWS.map((r, i) => (
+      <div key={r} style={{ display: "flex", height: 25, borderBottom: "1px solid #EDF1F5", background: i === 2 ? "#F1FAF5" : "transparent" }}>
+        <div style={{ flex: 1.6, padding: "0 10px", display: "flex", alignItems: "center", borderRight: "1px solid #EDF1F5" }}>{r}</div>
+        {[0, 1, 2].map((k) => (
+          <div key={k} style={{ flex: 1, padding: "0 10px", display: "flex", alignItems: "center", borderRight: "1px solid #EDF1F5" }}>
+            <div style={{ width: `${38 + ((i * 29 + k * 17) % 46)}%`, height: 6, borderRadius: 3, background: k === 2 ? "#8FD3AD" : "#CBD5E2" }} />
+          </div>
+        ))}
+      </div>
+    ))}
+    <div style={{ display: "flex", alignItems: "flex-end", gap: "3.5%", height: 96, margin: "18px 12px 0", padding: "12px 5% 10px", borderRadius: 8, background: "#F3F7FA" }}>
+      {[52, 70, 44, 82, 60, 36, 74, 58].map((h, i) => (
+        <div key={i} style={{ flex: 1, height: `${h}%`, borderRadius: 3, background: i === 3 ? "#2C9A60" : "#9ED9B8" }} />
+      ))}
+    </div>
+  </div>
+);
+
+const CHAT: [boolean, string][] = [
+  [false, "Did the outline land?"],
+  [true, "Yes, chapter 3 is the long one"],
+  [false, "Send me the reference when you can"],
+  [true, "It's the PDF on my left"],
+  [false, "Perfect, thanks"],
+];
+
+const ChatContent: React.FC = () => (
+  <div style={{ position: "absolute", inset: 0, background: "#F7F5FC", padding: "18px 18px 0", display: "flex", flexDirection: "column", gap: 9 }}>
+    {CHAT.map(([mine, text], i) => (
+      <div
+        key={i}
+        style={{
+          alignSelf: mine ? "flex-end" : "flex-start",
+          maxWidth: "78%",
+          padding: "8px 12px",
+          borderRadius: 14,
+          fontSize: 12.5,
+          whiteSpace: "nowrap",
+          overflow: "hidden",
+          color: mine ? "#FFFFFF" : C.ink900,
+          background: mine ? "#7C4FD0" : "#E6E1F2",
+        }}
+      >
+        {text}
+      </div>
+    ))}
+    <div style={{ marginTop: "auto", marginBottom: 14, height: 32, borderRadius: 16, background: "#FFFFFF", boxShadow: "inset 0 0 0 1px #DDD6EC" }} />
+  </div>
+);
+
+const EVENTS: [number, number, number, string][] = [
+  [0, 1, 2, "#F6B9C1"],
+  [1, 3, 1.5, "#BFD0FA"],
+  [2, 0.5, 1.5, "#F6B9C1"],
+  [2, 4, 2, "#C9E9D6"],
+  [3, 2, 2.5, "#BFD0FA"],
+  [4, 1, 1, "#F3DDA4"],
+  [4, 3.5, 2, "#F6B9C1"],
+];
+
+const CalendarContent: React.FC = () => (
+  <div style={{ position: "absolute", inset: 0, background: "#FFFFFF" }}>
+    <div style={{ display: "flex", height: 30, borderBottom: "1px solid #E7ECF3", fontSize: 11.5, fontWeight: 650, color: C.slate700 }}>
+      {["Mon", "Tue", "Wed", "Thu", "Fri"].map((d, i) => (
+        <div key={d} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: i === 1 ? "#D8475B" : undefined }}>{d}</div>
+      ))}
+    </div>
+    <div style={{ position: "absolute", left: 0, right: 0, top: 30, bottom: 0, backgroundImage: "linear-gradient(#EEF2F7 1px, transparent 1px)", backgroundSize: "100% 44px" }}>
+      {EVENTS.map(([day, start, len, color], i) => (
+        <div key={i} style={{ position: "absolute", left: `${day * 20 + 1}%`, width: "18%", top: start * 44 + 4, height: len * 44 - 6, borderRadius: 6, background: color, padding: "6px 7px", boxSizing: "border-box" }}>
+          <div style={{ width: "70%", height: 5, borderRadius: 3, background: "rgba(16,27,45,0.45)" }} />
+          <div style={{ width: "45%", height: 5, borderRadius: 3, background: "rgba(16,27,45,0.22)", marginTop: 5 }} />
+        </div>
+      ))}
+    </div>
+  </div>
+);
+
+const CODE: [number, [string, number][]][] = [
+  [0, [["#C792EA", 44], ["#E6EDF7", 86]]],
+  [1, [["#82AAFF", 30], ["#E6EDF7", 62], ["#C3E88D", 48]]],
+  [1, [["#82AAFF", 30], ["#E6EDF7", 74]]],
+  [0, []],
+  [1, [["#C792EA", 36], ["#E6EDF7", 96], ["#F78C6C", 26]]],
+  [2, [["#89DDFF", 54], ["#E6EDF7", 70]]],
+  [2, [["#C792EA", 46], ["#C3E88D", 110]]],
+  [1, [["#E6EDF7", 12]]],
+  [0, []],
+  [1, [["#C792EA", 36], ["#E6EDF7", 80]]],
+  [2, [["#89DDFF", 40], ["#E6EDF7", 52], ["#F78C6C", 30]]],
+  [1, [["#E6EDF7", 12]]],
+  [0, [["#E6EDF7", 12]]],
+];
+
+const CodeContent: React.FC = () => (
+  <div style={{ position: "absolute", inset: 0, background: "#131A28", padding: "16px 0", fontFamily: MONO }}>
+    {CODE.map(([indent, tokens], i) => (
+      <div key={i} style={{ display: "flex", alignItems: "center", height: 22, gap: 8 }}>
+        <div style={{ width: 34, textAlign: "right", fontSize: 11, color: "rgba(191,211,245,0.3)" }}>{i + 1}</div>
+        <div style={{ width: indent * 20 }} />
+        {tokens.map(([color, wd], k) => (
+          <div key={k} style={{ width: wd, height: 7, borderRadius: 3.5, background: color, opacity: 0.85 }} />
+        ))}
+      </div>
+    ))}
+  </div>
+);
+
+const TILES = ["#F6C28B", "#9CC7F2", "#B9E3C6", "#F2A7B5", "#C9B8F0", "#F3DDA4", "#8FD3CF", "#F0B39A", "#AFC4F5"];
+
+const GalleryContent: React.FC = () => (
+  <div style={{ position: "absolute", inset: 0, background: "#161C29", padding: 14, display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10, alignContent: "start" }}>
+    {TILES.map((c, i) => (
+      <div key={i} style={{ aspectRatio: "4 / 3", borderRadius: 8, background: `linear-gradient(150deg, ${c}, rgba(20,28,44,0.35) 140%)`, boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.08)" }} />
+    ))}
+  </div>
+);
+
+const PlayerContent: React.FC = () => (
+  <div style={{ position: "absolute", inset: 0, background: "linear-gradient(180deg, #2A1B33, #151A28)", display: "flex", flexDirection: "column", alignItems: "center", padding: "30px 24px 0" }}>
+    <div style={{ width: "62%", aspectRatio: "1 / 1", borderRadius: 14, background: "linear-gradient(140deg, #F06FA7, #7C4FD0 60%, #4A7DE0)", boxShadow: "0 18px 40px rgba(0,0,0,0.45)" }} />
+    <div style={{ marginTop: 22, width: "58%", height: 9, borderRadius: 4.5, background: "rgba(244,247,251,0.85)" }} />
+    <div style={{ marginTop: 10, width: "36%", height: 7, borderRadius: 3.5, background: "rgba(244,247,251,0.4)" }} />
+    <div style={{ marginTop: 26, width: "82%", height: 4, borderRadius: 2, background: "rgba(244,247,251,0.16)" }}>
+      <div style={{ width: "38%", height: 4, borderRadius: 2, background: "#F06FA7" }} />
+    </div>
+    <div style={{ marginTop: 22, display: "flex", gap: 26, alignItems: "center" }}>
+      <div style={{ width: 16, height: 16, borderRadius: 4, background: "rgba(244,247,251,0.5)" }} />
+      <div style={{ width: 40, height: 40, borderRadius: 20, background: "rgba(244,247,251,0.92)" }} />
+      <div style={{ width: 16, height: 16, borderRadius: 4, background: "rgba(244,247,251,0.5)" }} />
+    </div>
+  </div>
+);
+
+const MapContent: React.FC = () => (
+  <div style={{ position: "absolute", inset: 0, background: "#E9F3EC", overflow: "hidden" }}>
+    <svg width="100%" height="100%" viewBox="0 0 400 600" preserveAspectRatio="xMidYMid slice" style={{ position: "absolute", inset: 0 }}>
+      <rect width="400" height="600" fill="#E9F3EC" />
+      <path d="M-20 430 C 80 380, 150 470, 240 420 S 380 360, 430 400 V 620 H -20 Z" fill="#BFE1F2" />
+      <path d="M250 -10 C 300 80, 260 150, 330 210 S 420 250, 430 240 V -10 Z" fill="#D5EBCF" />
+      <g stroke="#FFFFFF" strokeWidth="9" fill="none" strokeLinecap="round">
+        <path d="M-10 150 H 410" />
+        <path d="M120 -10 V 390" />
+        <path d="M-10 290 L 410 250" />
+        <path d="M250 60 L 300 380" />
+      </g>
+      <path d="M70 330 L 120 290 L 120 150 L 255 150 L 268 215" stroke="#2F9C7A" strokeWidth="7" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="70" cy="330" r="9" fill="#FFFFFF" stroke="#2F9C7A" strokeWidth="5" />
+      <circle cx="268" cy="215" r="11" fill="#E15A6E" stroke="#FFFFFF" strokeWidth="4" />
+    </svg>
+  </div>
+);
+
+const DesignContent: React.FC = () => (
+  <div style={{ position: "absolute", inset: 0, background: "#232B3B", display: "flex" }}>
+    <div style={{ width: 44, borderRight: "1px solid rgba(255,255,255,0.08)", display: "flex", flexDirection: "column", alignItems: "center", gap: 12, paddingTop: 14 }}>
+      {[0, 1, 2, 3, 4].map((i) => (
+        <div key={i} style={{ width: 20, height: 20, borderRadius: 6, background: i === 1 ? "#3E86DA" : "rgba(244,247,251,0.16)" }} />
+      ))}
+    </div>
+    <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>
+      <div style={{ width: "62%", aspectRatio: "3 / 4", borderRadius: 6, background: "#F6EFE3", boxShadow: "0 16px 40px rgba(0,0,0,0.45)", position: "relative", overflow: "hidden" }}>
+        <div style={{ position: "absolute", left: "12%", top: "10%", width: "46%", aspectRatio: "1 / 1", borderRadius: "50%", background: "#F2A65A" }} />
+        <div style={{ position: "absolute", right: "8%", top: "30%", width: "52%", height: "38%", background: "#3E86DA", clipPath: "polygon(50% 0, 100% 100%, 0 100%)" }} />
+        <div style={{ position: "absolute", left: "12%", bottom: "16%", width: "60%", height: 10, borderRadius: 5, background: "#1A2942" }} />
+        <div style={{ position: "absolute", left: "12%", bottom: "9%", width: "36%", height: 7, borderRadius: 3.5, background: "rgba(26,41,66,0.45)" }} />
+      </div>
+    </div>
+  </div>
+);
