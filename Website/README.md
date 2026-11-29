@@ -5,11 +5,11 @@ A static, single-page site with no build step:
 - `index.html`, `styles.css` and `site.js`;
 - `assets/` for the app icon and favicons;
 - `media/` for the trailer and the clips;
-- `functions/api/waitlist.js`, the waitlist sign-up, which runs on Cloudflare Pages;
-- `build.sh`, which copies the published files into `dist/` for Cloudflare Pages;
+- `functions/api/waitlist.js`, the waitlist sign-up, and `worker.js` and `wrangler.jsonc`, which run it on Cloudflare;
+- `build.sh`, which copies the published files into `dist/` for Cloudflare;
 - `preview.py`, a small local server for previewing (not part of the site).
 
-It follows the system's light or dark appearance and works without JavaScript. The page makes no requests to other sites: no web fonts, no analytics and no cookies. It isn't deployed yet; it is set up for Cloudflare Pages at multisway.com (see [Waitlist and hosting](#waitlist-and-hosting)).
+It follows the system's light or dark appearance and works without JavaScript. The page makes no requests to other sites: no web fonts, no analytics and no cookies. It isn't deployed yet; it is set up for Cloudflare Workers at multisway.com (see [Waitlist and hosting](#waitlist-and-hosting)).
 
 ## Preview
 
@@ -65,7 +65,7 @@ The page no longer says where waiting windows go. The app parks them off-screen 
 Search `index.html` for `TODO(`:
 
 - **Waitlist and hosting:** follow [Waitlist and hosting](#waitlist-and-hosting) below. Until the Resend key is set, the form answers "That didn't go through".
-- **Trailer seeking:** the trailer plays from the site, so the host must answer byte-range requests, or visitors can't jump around in it. Whether Cloudflare Pages does was not confirmed from its docs; the check is in the steps below.
+- **Trailer seeking:** the trailer plays from the site, so the host must answer byte-range requests, or visitors can't jump around in it. `worker.js` answers them for the videos; the check is in the steps below.
 - The canonical address and Open Graph tags name `https://multisway.com/`. The trailer ends on multisway.com, so the page should be live there before the trailer is published.
 - `TODO(developer name)`: the name in the footer.
 
@@ -86,39 +86,41 @@ In the local preview, `preview.py` answers `/api/waitlist` itself: nothing is sa
 
 `hello@multisway.com` can send without having an inbox. To receive replies, turn on Cloudflare **Email Routing** for the domain and forward `hello@` to an address you read, then set `WAITLIST_REPLY_TO`.
 
-### Cloudflare Pages
+### Cloudflare Workers
 
-Use a Git-connected project or a Wrangler upload. As far as I know, dragging a folder into the dashboard publishes the files but not the function; this was not confirmed from the docs. Menu names below are as last known and may differ a little in the dashboards.
+The site runs as a Cloudflare Worker named `multisway`, connected to this repository (created 2026-11-30). `wrangler.jsonc` tells Cloudflare what to publish: the files in `dist/`, with `worker.js` in front of `/api/*` and `/media/*`. `worker.js` runs the sign-up and answers byte-range requests for the videos itself, in case Cloudflare's file serving does not.
 
-1. Push this repository to GitHub, then in Cloudflare: **Workers & Pages → Create → Pages → Connect to Git**, and pick the repository and branch.
-2. Build settings: root directory `Website`, build command `sh build.sh`, build output directory `dist`.
-3. **Settings → Variables and Secrets**, for Production:
-   - `RESEND_API_KEY`: the key from Resend, added as a secret (encrypted). Required.
-   - `RESEND_SEGMENT_ID`: the segment id. Optional.
-   - `WAITLIST_FROM`: optional; the default is `Multisway <hello@multisway.com>`.
-   - `WAITLIST_REPLY_TO`: optional; an address someone reads. When set, the email says "reply to be taken off the list".
-4. Deploy again after changing a variable; they apply to new deployments only.
-5. **Custom domains → Set up a domain →** `multisway.com`.
+In the Worker's **Settings → Build**:
 
-Without Git, from this folder on your own Mac (this downloads Cloudflare's Wrangler tool and asks you to log in):
+- Branch: the branch that holds this folder.
+- Root directory: `Website`
+- Build command: `sh build.sh`
+- Deploy command: `npx wrangler deploy`
 
-```bash
-sh build.sh && npx wrangler pages deploy dist --project-name multisway
-```
+In **Settings → Variables and Secrets**:
+
+- `RESEND_API_KEY`: the key from Resend, added as a secret. Required.
+- `RESEND_SEGMENT_ID`: the segment id. Optional.
+- `WAITLIST_FROM`: optional; the default is `Multisway <hello@multisway.com>`.
+- `WAITLIST_REPLY_TO`: optional; an address someone reads. When set, the email says "reply to be taken off the list".
+
+Then attach `multisway.com` under **Settings → Domains & Routes → Add → Custom domain**. Menu names are as last known and may differ a little.
+
+`functions/api/waitlist.js` keeps the shape of a Cloudflare Pages Function, so the folder would also deploy as a Pages project (root `Website`, build `sh build.sh`, output `dist`), without `worker.js`.
 
 ### Check after the first deploy
 
 - Sign up with your own address: the card should change to "You're on the list", the contact should appear in Resend, and the email should arrive.
-- Sign up with the same address again. The card should say the same thing. Resend's docs don't say what it answers for an address it already has; the function treats `409` as "already there". If the second try shows "That didn't go through", look at the function's log in Cloudflare (**Deployments → the deployment → Functions → Real-time logs**) for the status Resend returned, and add it next to `409` in `waitlist.js`.
+- Sign up with the same address again. The card should say the same thing. Resend's docs don't say what it answers for an address it already has; the function treats `409` as "already there". If the second try shows "That didn't go through", look at the Worker's log in Cloudflare (**Observability** or **Logs**) for the status Resend returned, and add it next to `409` in `waitlist.js`.
 - Trailer seeking:
 
   ```bash
   curl -sI -r 0-99 https://multisway.com/media/trailer.mp4 | head -1
   ```
 
-  It should print `206`. If it prints `200`, the scrubber can't jump; move `trailer.mp4` to a Cloudflare R2 bucket on a custom domain and point the `<source>` at it.
+  It should print `206`. If it prints `200`, the scrubber can't jump and `worker.js` is not being reached for `/media/`; check `run_worker_first` in `wrangler.jsonc`.
 
-The function was tested with Resend stubbed out (new address, repeat, bad address, hidden field, another site's post, missing key, Resend failing, no JavaScript). It has not run on Cloudflare or against the real Resend yet.
+The function and `worker.js` were tested in Node with Resend and Cloudflare's file serving stubbed out (new address, repeat, bad address, hidden field, another site's post, missing key, Resend failing, no JavaScript). It has not run on Cloudflare or against the real Resend yet.
 
 The page no longer states a minimum macOS version or the permission the app needs. Add them back before a public release if the store page or download doesn't already say so.
 

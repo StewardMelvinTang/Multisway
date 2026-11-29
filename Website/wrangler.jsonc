@@ -1,0 +1,15 @@
+// Cloudflare Workers settings for the landing page. "name" must match the Worker's name in the
+// Cloudflare dashboard. build.sh fills dist/ before `npx wrangler deploy` runs.
+{
+  "name": "multisway",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  // Keep variables that were set in the dashboard when a deploy runs.
+  "keep_vars": true,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    // The Worker answers these itself; every other address is served straight from dist/.
+    "run_worker_first": ["/api/*", "/media/*"]
+  }
+}
