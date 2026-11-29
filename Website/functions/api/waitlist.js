@@ -24,11 +24,13 @@ const MESSAGES = {
 
 export async function onRequestPost({ request, env }) {
   const wantsJSON = (request.headers.get('Accept') || '').includes('application/json');
-  const reply = (status, key) => respond(status, key, wantsJSON);
+  // A failure carries a short code that says where it stopped, shown after the message, so a
+  // report of "it didn't work" can be traced without the logs. It never holds an address or a key.
+  const reply = (status, key, code) => respond(status, key, wantsJSON, code);
 
   // Only this site's own page may post here.
   const origin = request.headers.get('Origin');
-  if (origin && hostOf(origin) !== hostOf(request.url)) return reply(403, 'failed');
+  if (origin && hostOf(origin) !== hostOf(request.url)) return reply(403, 'failed', 'origin');
 
   let fields;
   try {
@@ -46,7 +48,7 @@ export async function onRequestPost({ request, env }) {
 
   if (!env.RESEND_API_KEY) {
     console.error('waitlist: RESEND_API_KEY is not set');
-    return reply(503, 'failed');
+    return reply(503, 'failed', 'key-missing');
   }
 
   const contact = { email, unsubscribed: false };
@@ -57,15 +59,16 @@ export async function onRequestPost({ request, env }) {
     saved = await resend(env, '/contacts', contact);
   } catch (error) {
     console.error('waitlist: could not reach Resend', error);
-    return reply(502, 'failed');
+    return reply(502, 'failed', 'resend-unreachable');
   }
 
   // 409 is taken to mean the address is already there. The answer is the same either way, so the
   // form never tells a stranger who is on the list.
   if (saved.status === 409) return reply(200, 'joined');
   if (!saved.ok) {
-    console.error('waitlist: contact not saved', saved.status, await saved.text());
-    return reply(502, 'failed');
+    const detail = await saved.text();
+    console.error('waitlist: contact not saved', saved.status, detail);
+    return reply(502, 'failed', `contact-${saved.status}${errorName(detail)}`);
   }
 
   // The address is saved, so this is a success even if the thank-you fails (the free plan stops
@@ -142,9 +145,9 @@ async function readFields(request) {
   return Object.fromEntries(await request.formData());
 }
 
-function respond(status, key, wantsJSON) {
+function respond(status, key, wantsJSON, code) {
   const ok = status === 200;
-  const message = MESSAGES[key];
+  const message = code ? `${MESSAGES[key]} (Code: ${code})` : MESSAGES[key];
   if (wantsJSON) {
     return new Response(JSON.stringify({ ok, message }), {
       status,
@@ -179,6 +182,16 @@ function respond(status, key, wantsJSON) {
 </html>`,
     { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } },
   );
+}
+
+// The name Resend gives an error, such as "restricted_api_key", if its answer has one.
+function errorName(detail) {
+  try {
+    const name = JSON.parse(detail).name;
+    return typeof name === 'string' && /^[a-z0-9_]{1,60}$/i.test(name) ? `-${name}` : '';
+  } catch {
+    return '';
+  }
 }
 
 function hostOf(address) {
