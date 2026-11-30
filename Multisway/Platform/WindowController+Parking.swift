@@ -297,7 +297,7 @@ extension WindowController {
             if let id = id(for: window), let zone = stacks.zone(of: id), let layout = settledLayouts,
                let display = settledDisplays.first(where: { $0.id == zone.display }),
                let region = layout.layout(for: display.id).region(zone, in: display.usableBounds) {
-                target = fittedFrame(for: id, zone: stackFrame(zone, zoneFrame: region.frame), within: region.frame, on: display)
+                target = fittedFrame(for: id, zone: stackFrame(zone, zoneFrame: region.frame, for: id), within: region.frame, on: display)
                 offscreen[id] = nil
             } else {
                 let display = self.display(for: server.frame, in: settledDisplays) ?? settledDisplays[0]
@@ -392,7 +392,7 @@ extension WindowController {
     @discardableResult
     func bringIn(_ id: WindowID, in zone: ZoneID, zoneFrame: CGRect, on display: WindowDisplay) -> Bool {
         guard let parked = offscreen[id], let window = windows[id] else { return false }
-        let target = fittedFrame(for: id, zone: stackFrame(zone, zoneFrame: zoneFrame), within: zoneFrame, on: display)
+        let target = fittedFrame(for: id, zone: stackFrame(zone, zoneFrame: zoneFrame, for: id), within: zoneFrame, on: display)
         _ = AXUIElementSetMessagingTimeout(window.element, 0.25)
         let current = readFrame(of: window, timeout: 0.25) ?? parked.frame
         // From here on its moves are its way into the zone, not the user's.
@@ -467,7 +467,7 @@ extension WindowController {
         if target == nil, let zone = stacks.zone(of: id), let layout = settledLayouts,
            let display = settledDisplays.first(where: { $0.id == zone.display }),
            let region = layout.layout(for: display.id).region(zone, in: display.usableBounds) {
-            goal = fittedFrame(for: id, zone: stackFrame(zone, zoneFrame: region.frame), within: region.frame, on: display)
+            goal = fittedFrame(for: id, zone: stackFrame(zone, zoneFrame: region.frame, for: id), within: region.frame, on: display)
         }
         _ = AXUIElementSetMessagingTimeout(window.element, 0.2)
         let current = readFrame(of: window, timeout: 0.2) ?? parked.frame

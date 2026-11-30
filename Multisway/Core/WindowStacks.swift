@@ -59,6 +59,14 @@ struct WindowStacks {
         zones[zone]?.members ?? []
     }
 
+    /// The members of `zone` that show as tabs: every one except those in `hidden` (minimized, their app
+    /// hidden, closed, or otherwise waiting to be placed again), and always `including`, a member being placed
+    /// now. The tab bar, and the room each member leaves for it (`StackFrames.windowFrame`), follow this one
+    /// count: below two, no tab bar shows and the window fills its zone.
+    func shownMembers(in zone: ZoneID, hidden: Set<WindowID>, including: WindowID? = nil) -> [Member] {
+        members(in: zone).filter { !hidden.contains($0.id) || $0.id == including }
+    }
+
     func member(_ id: WindowID) -> Member? {
         guard let zone = zone(of: id) else { return nil }
         return members(in: zone).first { $0.id == id }

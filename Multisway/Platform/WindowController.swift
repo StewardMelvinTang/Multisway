@@ -297,6 +297,10 @@ final class WindowController: @unchecked Sendable {
     /// Multisway's last write to each window's frame, and the last size it asked for: a smaller frame soon
     /// after, or at that size, is the window's answer, not something else making it smaller.
     var ownWrites: [WindowID: (time: TimeInterval, size: CGSize?)] = [:]
+    /// Stacked windows that are minimized, whose app is hidden, or that closed: while they also wait to be
+    /// placed again (`pendingRecovery`), they show no tab and leave no room for the strip (`shownMembers`).
+    /// A window that is only slow, or reads as closed while the screen is locked, is not in here.
+    var unshown: Set<WindowID> = []
     let status: @MainActor @Sendable (String?) -> Void
 
     let linkedLayoutChanged: @MainActor @Sendable (DisplayLayouts, DisplayLayouts, String, WindowLayout) -> Void

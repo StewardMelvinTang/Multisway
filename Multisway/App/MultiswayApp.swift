@@ -212,6 +212,10 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
                               name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         workspace.addObserver(self, selector: #selector(terminated(_:)),
                               name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(visibilityChanged(_:)),
+                              name: NSWorkspace.didHideApplicationNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(visibilityChanged(_:)),
+                              name: NSWorkspace.didUnhideApplicationNotification, object: nil)
         workspace.addObserver(self, selector: #selector(launched(_:)),
                               name: NSWorkspace.didLaunchApplicationNotification, object: nil)
         // Lets a click on a window decide over an app focusing a parked window of its own meanwhile.

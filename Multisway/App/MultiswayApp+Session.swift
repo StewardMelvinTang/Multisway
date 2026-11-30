@@ -76,6 +76,12 @@ extension MultiswayApp {
         }
     }
 
+    /// An app was hidden (⌘H) or shown again: its stacked windows stop or start showing as tabs.
+    @objc func visibilityChanged(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+        windows.appVisibilityChanged(app.processIdentifier, hidden: notification.name == NSWorkspace.didHideApplicationNotification)
+    }
+
     @objc func terminated(_ notification: Notification) {
         guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         else { return }

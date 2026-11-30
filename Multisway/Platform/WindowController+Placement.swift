@@ -33,8 +33,9 @@ extension WindowController {
         let parked = existingID.flatMap { offscreen.removeValue(forKey: $0) }
         if let existingID { parkRetries[existingID] = nil }
         let slide = display.hasReachableTitleBar(original) ? motionRevision : nil
-        // The zone's member count once this window is in it decides whether it sits below a tab bar.
-        let others = stacks.members(in: region.id).filter { $0.id != existingID }.count
+        // The zone's shown members once this window is in it decide whether it sits below a tab bar: members
+        // that are minimized or whose app is hidden show no tab, so with only those it fills the zone.
+        let others = shownMembers(in: region.id).filter { $0.id != existingID }.count
         let target = stackFrame(region.id, zoneFrame: region.frame, members: others + 1)
         var placedFrame = place(focused, from: original, at: target, motionRevision: slide,
                                 interactive: interactive, rollback: false)
@@ -349,7 +350,9 @@ extension WindowController {
             guard displaysAreCurrent else { return }
             let observed: CGRect
             switch reading {
-            case .frame(let frame): observed = frame
+            case .frame(let frame):
+                observed = frame
+                unshown.remove(member.id)
             case .closed:
                 // While the screen is locked, windows can read as closed; decide after the unlock.
                 if pendingOnly, !screenLocked, ProcessInfo.processInfo.systemUptime >= sessionSettlingUntil,
@@ -365,6 +368,8 @@ extension WindowController {
                 continue
             case .parked, .unavailable:
                 pendingRecovery.insert(member.id)
+                // Minimized or its app hidden: no tab, no room for the strip. Only slow: still a tab.
+                if case .parked = reading { unshown.insert(member.id) }
                 waiting += 1
                 continue
             }
@@ -383,7 +388,7 @@ extension WindowController {
                     || !observed.matchesWindowFrame(member.frame) else { inPlace += 1; continue }
             guard let zoneFrame = selected.region(source, in: destination.usableBounds)?.frame, !zoneFrame.isEmpty else { continue }
             // A window that keeps its own size is asked for that size, so it is not nudged on every reflow.
-            let target = fittedFrame(for: member.id, zone: stackFrame(source, zoneFrame: zoneFrame),
+            let target = fittedFrame(for: member.id, zone: stackFrame(source, zoneFrame: zoneFrame, for: member.id),
                                      within: zoneFrame, on: destination)
             // A slow app gets a moment before its size counts as refused (`placeConfirmed`).
             let result = placeConfirmed(window, from: observed, at: target, usable: destination.usableBounds, context: "reflow")

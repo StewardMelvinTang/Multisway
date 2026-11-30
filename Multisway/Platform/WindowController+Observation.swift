@@ -59,12 +59,19 @@ extension WindowController {
             if notification == kAXUIElementDestroyedNotification {
                 self.trace("AX destroyed: pid \(self.windows[id]?.pid ?? 0)")
                 self.pendingRecovery.insert(id)
+                // While the screen is locked windows can report themselves gone; a real close is caught by the
+                // `.closed` read that follows.
+                if !self.screenLocked { self.unshown.insert(id) }
                 if self.displaysAreReady, let layout = self.settledLayouts {
                     let revision = self.displayState.withLock { $0.revision }
                     self.retryRecovery(layout, displays: self.settledDisplays, revision: revision)
                 }
             }
-            if notification == kAXWindowMiniaturizedNotification { self.pendingRecovery.insert(id) }
+            if notification == kAXWindowMiniaturizedNotification {
+                self.pendingRecovery.insert(id)
+                self.unshown.insert(id)
+            }
+            if notification == kAXWindowDeminiaturizedNotification { self.unshown.remove(id) }
             self.dirtyWindows.insert(id)
             if !self.reconcileScheduled {
                 self.reconcileScheduled = true
@@ -91,6 +98,7 @@ extension WindowController {
         switch frame(of: window, checkingParked: true) {
         case .frame(let observed):
             guard displaysAreReady else { return nil }
+            unshown.remove(id)
             // A parked window belongs where its stack puts it, wherever its app moved it: it is never dropped
             // from its stack for a move it didn't make itself.
             if let parked = offscreen[id] {
@@ -107,7 +115,7 @@ extension WindowController {
                       let zone = stacks.zone(of: id),
                       let display = settledDisplays.first(where: { $0.id == zone.display }) else { return nil }
                 let target = layout.layout(for: zone.display).region(zone, in: display.usableBounds)
-                    .map { stackFrame(zone, zoneFrame: $0.frame) }
+                    .map { stackFrame(zone, zoneFrame: $0.frame, for: id) }
                 if let target, observed.matchesWindowFrame(target) {
                     pendingRecovery.remove(id)
                     stacks.updateFrame(of: id, in: zone, to: observed)
@@ -162,6 +170,7 @@ extension WindowController {
             return isResized ? nil : observed
         case .closed:
             trace("reconcile: pid \(window.pid) reads as closed (locked=\(screenLocked))")
+            if !screenLocked { unshown.insert(id) }
             if !pendingRecovery.contains(id), let layout = settledLayouts {
                 pendingRecovery.insert(id)
                 let revision = displayState.withLock { $0.revision }
@@ -170,6 +179,7 @@ extension WindowController {
             return nil
         case .parked:
             pendingRecovery.insert(id)
+            unshown.insert(id)
             return nil
         case .unavailable:
             // An unresponsive app can still own its window. Try again on a future event or action.
@@ -226,6 +236,7 @@ extension WindowController {
         restoreFrames[id] = nil
         verifiedFrames[id] = nil
         ownWrites[id] = nil
+        unshown.remove(id)
         guard let window = windows.removeValue(forKey: id) else { return }
         notifyStackChanged()
         guard let observer = observers[window.pid] else { return }

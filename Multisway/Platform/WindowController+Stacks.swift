@@ -24,13 +24,14 @@ extension WindowController {
         guard members.count >= 2, let display = displays.first(where: { $0.id == zone.display }),
               let region = layout.layout(for: display.id).region(zone, in: display.usableBounds)
         else { return nil }
-        let choices = members.enumerated().compactMap { index, member -> StackChoice? in
-            // A member stays a tab while its window is open and not minimized or hidden: also when it
-            // sits somewhere else for now (out of rotation; choosing it brings it back) or when its app is
-            // slow to answer. Dropping those made a stack of two vanish on a switch.
-            _ = reconcile(member.id)
-            guard stacks.zone(of: member.id) == zone, !pendingRecovery.contains(member.id),
-                  let window = windows[member.id] else { return nil }
+        // A member stays a tab while its window is open and not minimized or hidden: also when it sits
+        // somewhere else for now (out of rotation; choosing it brings it back) or when its app is slow to
+        // answer. Dropping those made a stack of two vanish on a switch. The same members decide the room
+        // the windows leave for the strip (`stackFrame`).
+        for member in members { _ = reconcile(member.id) }
+        let shown = shownMembers(in: zone)
+        let choices = shown.enumerated().compactMap { index, member -> StackChoice? in
+            guard let window = windows[member.id] else { return nil }
             let title = attribute(window.element, kAXTitleAttribute, as: String.self)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let app = NSRunningApplication(processIdentifier: window.pid)?.localizedName ?? "Application"
@@ -188,7 +189,7 @@ extension WindowController {
     func fitChosenWindow(_ window: Window, id: WindowID, in zone: ZoneID) {
         guard let member = stacks.member(id), let place = zonePlace(zone),
               case .frame(let observed) = frame(of: window, timeout: 0.1) else { return }
-        let target = stackFrame(zone, zoneFrame: place.frame)
+        let target = stackFrame(zone, zoneFrame: place.frame, for: id)
         let goal = fittedFrame(for: id, zone: target, within: place.frame, on: place.display)
         guard member.isResized || StackFrames.isInZone(observed, zone: place.frame),
               StackFrames.needsRefit(observed, goal: goal, usable: place.display.usableBounds),
@@ -215,10 +216,43 @@ extension WindowController {
 // still exactly where Multisway put it (the full zone or the space below the strip), and a window
 // that refuses the size keeps the size it has. Nothing here retries or polls.
 extension WindowController {
-    /// The frame a member of `zone` takes, for the current style and the zone's member count.
-    func stackFrame(_ zone: ZoneID, zoneFrame: CGRect, members: Int? = nil) -> CGRect {
+    /// The frame a member of `zone` takes, for the current style and the number of members that show as
+    /// tabs (`shownMembers`), counting `id`, the member being placed, whatever its state.
+    func stackFrame(_ zone: ZoneID, zoneFrame: CGRect, members: Int? = nil, for id: WindowID? = nil) -> CGRect {
         StackFrames.windowFrame(zone: zoneFrame, style: stackStyle,
-                                members: members ?? stacks.members(in: zone).count)
+                                members: members ?? shownMembers(in: zone, including: id).count)
+    }
+
+    /// The members of `zone` that show as tabs: all but those waiting to be placed again (`pendingRecovery`)
+    /// because they are minimized, their app is hidden or they closed (`unshown`). A window that is only
+    /// slow, or reads as closed while the screen is locked, keeps its tab, so members coming back together
+    /// (an app shown again, an unlock) are each placed below the strip at once. Windows Multisway parks for
+    /// its stack are shown members.
+    func shownMembers(in zone: ZoneID, including id: WindowID? = nil) -> [WindowStacks.Member] {
+        stacks.shownMembers(in: zone, hidden: pendingRecovery.intersection(unshown), including: id).filter { windows[$0.id] != nil }
+    }
+
+    /// The user hid an app (⌘H) or showed it again. A hidden app's stacked windows don't show as tabs, so the
+    /// stack's other window takes its whole zone; shown again, they are checked and placed as tabs once more.
+    func appVisibilityChanged(_ pid: pid_t, hidden: Bool) {
+        queue.async {
+            let ids = self.windows.filter { $0.value.pid == pid && self.stacks.zone(of: $0.key) != nil }.map(\.key)
+            guard !ids.isEmpty else { return }
+            if hidden {
+                let shown = ids.filter { self.offscreen[$0] == nil }
+                self.pendingRecovery.formUnion(shown)
+                self.unshown.formUnion(shown)
+                self.notifyStackChanged()
+            } else {
+                // All of them at once, so each is placed again as one of the stack's tabs.
+                self.unshown.subtract(ids)
+                self.dirtyWindows.formUnion(ids)
+                if !self.reconcileScheduled {
+                    self.reconcileScheduled = true
+                    self.queue.asyncAfter(deadline: .now() + .milliseconds(120)) { self.flushDirtyWindows() }
+                }
+            }
+        }
     }
 
     func setStackStyle(_ style: StackStyle) {
@@ -235,7 +269,7 @@ extension WindowController {
     /// (in Tab bar style, 1 → 2 windows makes room for the strip and 2 → 1 gives the room back).
     func scheduleRefitForCountChanges() {
         var counts: [ZoneID: Int] = [:]
-        for zone in stacks.occupiedZones { counts[zone] = stacks.members(in: zone).count }
+        for zone in stacks.occupiedZones { counts[zone] = shownMembers(in: zone).count }
         let changed = counts.filter { stackCounts[$0.key] != $0.value }.map(\.key)
         stackCounts = counts
         guard stackStyle == .tabBar, !changed.isEmpty else { return }

@@ -28,6 +28,7 @@ struct CoreChecks {
         checkDockOverlap()
         checkDockReveal()
         checkShrinkLeaves()
+        checkShownMembers()
         checkDisplayLayouts()
         checkAudioOwners()
         checkScreenLock()
@@ -660,6 +661,43 @@ struct CoreChecks {
 
     /// Stacked windows under the Dock (Part 36), with this Mac's geometry: usable area 0,39 1800x1073 with
     /// the Dock shown, 0,39 1800x1130 with it hidden; left zone 607 wide.
+    static func checkShownMembers() {
+        // One count for the tab bar and the room it takes: members that show as tabs.
+        let zoneID = ZoneID(display: "d", key: "left")
+        let zone = CGRect(x: 0, y: 39, width: 626, height: 1073)
+        var stacks = WindowStacks()
+        let a = WindowID(), b = WindowID(), c = WindowID()
+        stacks.place(a, in: zoneID, frame: zone)
+        stacks.place(b, in: zoneID, frame: zone)
+        // Both shown: a tab bar, and the windows below it.
+        precondition(stacks.shownMembers(in: zoneID, hidden: []).count == 2)
+        precondition(StackFrames.windowFrame(zone: zone, style: .tabBar, members: 2) == CGRect(x: 0, y: 69, width: 626, height: 1043))
+        // b minimized (or its app hidden, or closed and waiting): one shown, no tab bar, the whole zone.
+        let one = stacks.shownMembers(in: zoneID, hidden: [b])
+        precondition(one.map(\.id) == [a])
+        precondition(StackFrames.windowFrame(zone: zone, style: .tabBar, members: one.count) == zone)
+        // b being placed again (unminimized): it counts itself, so it and a go back below the strip.
+        precondition(stacks.shownMembers(in: zoneID, hidden: [b], including: b).count == 2)
+        // Two members coming back together (their app shown again): neither is hidden any more, so each is
+        // placed below the strip at once, and nothing goes to the full zone and back.
+        precondition(stacks.shownMembers(in: zoneID, hidden: [], including: a).count == 2)
+        precondition(StackFrames.windowFrame(zone: zone, style: .tabBar, members: stacks.shownMembers(in: zoneID, hidden: [], including: a).count)
+                     == CGRect(x: 0, y: 69, width: 626, height: 1043))
+        // Snapping a third window into a zone whose others are all minimized: the zone, with no strip.
+        let snapped = stacks.shownMembers(in: zoneID, hidden: [a, b]).filter { $0.id != c }.count + 1
+        precondition(StackFrames.windowFrame(zone: zone, style: .tabBar, members: snapped) == zone)
+        // Three windows, one minimized: still a tab bar for the other two.
+        stacks.place(c, in: zoneID, frame: zone)
+        precondition(stacks.shownMembers(in: zoneID, hidden: [b]).count == 2)
+        precondition(StackFrames.topInset(zone: zone, style: .tabBar, members: 2) == StackFrames.tabBarHeight)
+        // Pill style and zones too short for the strip: no inset at any count.
+        precondition(StackFrames.topInset(zone: zone, style: .pill, members: 3) == 0)
+        precondition(StackFrames.topInset(zone: CGRect(x: 0, y: 0, width: 600, height: 110), style: .tabBar, members: 3) == 0)
+        // Out of rotation is still shown (its tab stays).
+        _ = stacks.reconcile(c, observedFrame: CGRect(x: 900, y: 500, width: 640, height: 452), zoneFrame: zone, movedByUser: false)
+        precondition(stacks.member(c)?.isResized == true && stacks.shownMembers(in: zoneID, hidden: []).count == 3)
+    }
+
     static func checkShrinkLeaves() {
         // The user's screen: zone left+right is the whole usable area; tab bar members sit below the strip.
         let zoneID = ZoneID(display: "d", keys: ["left", "right"])

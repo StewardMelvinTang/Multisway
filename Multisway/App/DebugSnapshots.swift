@@ -1036,6 +1036,41 @@ enum DebugSnapshots {
                         try? await Task.sleep(for: .milliseconds(500))
                         continue
                     }
+                    if step.hasPrefix("minimize:") || step.hasPrefix("unminimize:") || step.hasPrefix("closewin:") {
+                        // "minimize:X-1" / "unminimize:X-1": the window with that title is minimized to the Dock or
+                        // brought back, from outside Multisway (as its yellow button or the Dock would).
+                        // "closewin:X-1" presses its close button.
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        let minimize = step.hasPrefix("minimize:"), close = step.hasPrefix("closewin:")
+                        let title = String(step.drop(while: { $0 != ":" }).dropFirst())
+                        var value: CFTypeRef?
+                        if AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXWindowsAttribute as CFString, &value) == .success,
+                           let window = (value as? [AXUIElement])?.first(where: { item in
+                               var name: CFTypeRef?
+                               return AXUIElementCopyAttributeValue(item, kAXTitleAttribute as CFString, &name) == .success
+                                   && (name as? String) == title
+                           }) {
+                            if close {
+                                var button: CFTypeRef?
+                                if AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &button) == .success, let button {
+                                    _ = AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString)
+                                }
+                            } else {
+                                _ = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString,
+                                                                 (minimize ? kCFBooleanTrue : kCFBooleanFalse) as CFTypeRef)
+                            }
+                        }
+                        try? await Task.sleep(for: .milliseconds(400))
+                        continue
+                    }
+                    if step == "hideapp" || step == "unhideapp" {
+                        // The app is hidden (⌘H) or shown again, from outside Multisway.
+                        print(String(format: "CMD %.4f %@ %d", ProcessInfo.processInfo.systemUptime, step, pid)); fflush(stdout)
+                        if step == "hideapp" { NSRunningApplication(processIdentifier: pid)?.hide() }
+                        else { NSRunningApplication(processIdentifier: pid)?.unhide() }
+                        try? await Task.sleep(for: .milliseconds(400))
+                        continue
+                    }
                     if step.hasPrefix("axfocus:") {
                         // "axfocus:X-2": focuses that window from outside Multisway (as App Exposé or the app's
                         // Window menu would): makes it main and focused, raises it and activates its app.
