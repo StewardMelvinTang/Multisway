@@ -6,6 +6,8 @@
   "compatibility_date": "2026-11-01",
   // Keep variables that were set in the dashboard when a deploy runs.
   "keep_vars": true,
+  // Replies to the thank-you email go here. Cloudflare Email Routing forwards the address.
+  "vars": { "WAITLIST_REPLY_TO": "hello@multisway.com" },
   // Keep the Worker's logs, so a failed sign-up can be looked up under Observability.
   "observability": { "enabled": true },
   "assets": {
