@@ -20,6 +20,9 @@ import AppKit
 //   FIXTURE_FREE=1       sizes from outside are taken as asked, even past the visible part of the screen
 //                        (AppKit's own Accessibility handler holds a window inside it; Terminal and Chromium don't)
 //   FIXTURE_SLOWAX=ms    the app's main thread stalls for ms every 400 ms (slow AX replies)
+//   FIXTURE_BUSY=ms      each new size takes the main thread ms to apply (Chromium and Electron lay out and draw
+//                        the new size before answering), so Accessibility requests queue up behind it; logs
+//                        each size it takes ("SIZED")
 //   FIXTURE_NUDGE=pt     each time the window becomes key it moves pt to the right
 //   FIXTURE_RETITLE=ms   the title changes every ms
 //   FIXTURE_ONSCREEN=1   when a window that is mostly off its screen becomes key, it animates itself back on
@@ -99,6 +102,10 @@ final class HostileWindow: NSWindow {
             }
         } else {
             super.setFrame(target, display: flag)
+        }
+        if let busy = num("FIXTURE_BUSY"), frame.size != previous.size {
+            Thread.sleep(forTimeInterval: busy / 1000)
+            log("SIZED \(title) \(Int(frame.width))x\(Int(frame.height))")
         }
         if let revert = num("FIXTURE_REVERTSIZE"), frame.height < previous.height - 2 {
             let oldHeight = previous.height

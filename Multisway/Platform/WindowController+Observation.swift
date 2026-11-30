@@ -244,6 +244,7 @@ extension WindowController {
         unshown.remove(id)
         dragCatchUp.remove(id)
         dragWatches[id] = nil
+        releaseWatches[id] = nil
         dragFitRetries[id] = nil
         limitHoldLogged[id] = nil
         guard let window = windows.removeValue(forKey: id) else { return }

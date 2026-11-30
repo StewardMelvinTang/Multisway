@@ -294,8 +294,11 @@ enum TabStrip {
 /// Tells, during a divider drag, a window at its minimum size from one that is only slow. Drag steps don't
 /// wait for windows, so each step reports the size the window has now and the size just asked. A window that
 /// stays at one size while every ask is smaller, for longer than it takes to answer (`wait`), is at its
-/// minimum in that dimension. Any change of size, an ask that isn't smaller, or a pause between steps (a new
-/// drag) starts over.
+/// minimum in that dimension. Any change of size, or an ask that isn't smaller, starts over. A pause of up to
+/// `rest` doesn't: while the pointer rests, the last ask stands and the window has all that time to take it.
+/// When the drag ends, the window is looked at once more, and again at `decision` if it is still asked for
+/// less: the divider goes back as soon as the window has held long enough, counted from the drag, not from the
+/// release.
 ///
 /// How long a window takes to answer is timed from its own changes of size, from the oldest ask it hadn't
 /// answered that the new size answers (lies between the old size and the new one): a window that applies
@@ -314,8 +317,15 @@ struct DragSizeWatch: Equatable, Sendable {
     /// Answers timed in this long count; at least `timedAnswers` of them before any is trusted.
     static let memory: Double = 120
     static let timedAnswers = 3
-    /// Longer than this between two steps: a new drag.
+    /// Longer than this between two looks: an answer can't be timed across it.
     static let gap: Double = 1.0
+    /// Larger than asked by at most this, a window may only be rounding to its own steps (a terminal's rows
+    /// or columns, 1043 asked and 1048 taken): never a minimum, however long it stays. The clock still starts
+    /// at 2 pt, so a window at its minimum is found once the asks pass this.
+    static let rounding: CGFloat = 16
+    /// A pause up to this long keeps the clock of a window that kept its size; a longer one starts over (it may
+    /// span two drags). Longer than the looks after a drag take (`WindowController.decisionLimit`).
+    static let rest: Double = 4
 
     struct Ask: Equatable, Sendable {
         var time: Double
@@ -333,6 +343,8 @@ struct DragSizeWatch: Equatable, Sendable {
     private(set) var smallerHeightSince: Double?
     private(set) var last: Double
     private(set) var asks: [Ask] = []
+    /// The size asked at the last look.
+    private(set) var lastAsked: CGSize?
     /// Asks made up to this time are answered, or overtaken by a newer one the window took.
     private(set) var answeredUntil = -Double.infinity
     private(set) var answers: [Answer] = []
@@ -351,7 +363,14 @@ struct DragSizeWatch: Equatable, Sendable {
         smallerWidthSince = nil
         smallerHeightSince = nil
         asks.removeAll()
+        lastAsked = nil
         answeredUntil = time
+    }
+
+    /// How many answers count at `time`, and the slowest of them (for the log).
+    func timing(at time: Double) -> (count: Int, slowest: Double?) {
+        let timed = answers.filter { time - $0.time <= Self.memory }
+        return (timed.count, timed.map(\.took).max())
     }
 
     /// How long a size must hold under smaller asks to be the window's minimum.
@@ -361,11 +380,34 @@ struct DragSizeWatch: Equatable, Sendable {
         return min(Self.confirm, max(Self.quickest, Self.margin * slowest))
     }
 
+    /// When the window, asked for less and unchanged since, will have held long enough to be at its minimum if it
+    /// still hasn't changed by then; nil when nothing smaller is asked.
+    func decision(at time: Double) -> Double? {
+        guard let lastAsked else { return nil }
+        var starts: [Double] = []
+        if let since = smallerWidthSince, size.width - lastAsked.width > Self.rounding { starts.append(max(since, changed)) }
+        if let since = smallerHeightSince, size.height - lastAsked.height > Self.rounding { starts.append(max(since, changed)) }
+        return starts.min().map { $0 + wait(at: time) }
+    }
+
     /// The minimum it has shown, when confirmed: the dimension(s) it wouldn't go below, the other one 0.
-    mutating func observe(_ now: CGSize, asked: CGSize, at time: Double) -> CGSize? {
+    /// `rest`: the longest pause that keeps the clock (the looks after a drag pass infinity: the watch they use
+    /// was taken from that drag when it ended).
+    mutating func observe(_ now: CGSize, asked: CGSize, at time: Double, rest: Double = Self.rest) -> CGSize? {
         let widthMoved = abs(now.width - size.width) > 2, heightMoved = abs(now.height - size.height) > 2
-        if time - last > Self.gap {
+        if time - last > rest {
             restart(size: now, at: time)
+        } else if time - last > Self.gap {
+            // A pause (the pointer rested, or the drag ended): what an answer took can't be told across it, so the
+            // asks are forgotten. A window that kept its size all along keeps its clock.
+            asks.removeAll()
+            answeredUntil = time
+            if widthMoved || heightMoved {
+                size = now
+                changed = time
+                smallerWidthSince = nil
+                smallerHeightSince = nil
+            }
         } else if widthMoved || heightMoved {
             timeAnswer(from: size, to: now, at: time, width: widthMoved, height: heightMoved)
             // The asks stay: a slow window's next size answers one of them.
@@ -381,9 +423,13 @@ struct DragSizeWatch: Equatable, Sendable {
         if abs(asked.width - now.width) <= 2, abs(asked.height - now.height) <= 2 { answeredUntil = time }
         asks.append(Ask(time: time, size: asked))
         asks.removeAll { time - $0.time > Self.confirm + Self.gap }
+        lastAsked = asked
         let wait = wait(at: time)
-        func held(_ since: Double?) -> Bool { since.map { time - max($0, changed) >= wait } ?? false }
-        let width = held(smallerWidthSince), height = held(smallerHeightSince)
+        func held(_ since: Double?, over: CGFloat) -> Bool {
+            over > Self.rounding && since.map { time - max($0, changed) >= wait } ?? false
+        }
+        let width = held(smallerWidthSince, over: size.width - asked.width)
+        let height = held(smallerHeightSince, over: size.height - asked.height)
         guard width || height else { return nil }
         return CGSize(width: width ? size.width : 0, height: height ? size.height : 0)
     }

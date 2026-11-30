@@ -686,12 +686,42 @@ struct CoreChecks {
         // Terminal's rows: asked a few points less than its row, it stays; that isn't asking for less (within 2 pt).
         var rows = DragSizeWatch(size: CGSize(width: 700, height: 1039), at: 0)
         for i in 1...80 { precondition(rows.observe(CGSize(width: 700, height: 1039), asked: CGSize(width: 700, height: 1040), at: Double(i) * 0.03) == nil) }
-        // A pause longer than a second between steps is a new drag: the clock starts over.
-        var paused = DragSizeWatch(size: CGSize(width: 560, height: 1043), at: 0)
-        precondition(paused.observe(CGSize(width: 560, height: 1043), asked: CGSize(width: 540, height: 1043), at: 0.8) == nil)
-        precondition(paused.observe(CGSize(width: 560, height: 1043), asked: CGSize(width: 540, height: 1043), at: 2.0) == nil)
-        precondition(paused.observe(CGSize(width: 560, height: 1043), asked: CGSize(width: 540, height: 1043), at: 3.0) == nil)
-        precondition(paused.observe(CGSize(width: 560, height: 1043), asked: CGSize(width: 540, height: 1043), at: 3.25) != nil)
+        // The pointer rests (no step for over a second): the last ask stands, so a window that keeps its size keeps
+        // its clock. Asked for less at 0.8 and still unchanged 1.2 s later: at its minimum, whether the next look
+        // is a step or the look when the drag ends.
+        let at560 = CGSize(width: 560, height: 1043), ask540 = CGSize(width: 540, height: 1043)
+        var paused = DragSizeWatch(size: at560, at: 0)
+        precondition(paused.observe(at560, asked: ask540, at: 0.8) == nil)
+        precondition(abs(paused.decision(at: 0.8)! - 2.0) < 1e-9)
+        precondition(paused.observe(at560, asked: ask540, at: 1.95) == nil)
+        precondition(paused.observe(at560, asked: ask540, at: 2.05) == CGSize(width: 560, height: 0))
+        // One that took a size while the pointer rested (a slow window catching up) starts over from that look.
+        var caught = DragSizeWatch(size: CGSize(width: 900, height: 1043), at: 0)
+        precondition(caught.observe(CGSize(width: 900, height: 1043), asked: CGSize(width: 800, height: 1043), at: 0.8) == nil)
+        precondition(caught.observe(CGSize(width: 850, height: 1043), asked: CGSize(width: 800, height: 1043), at: 2.0) == nil)
+        precondition(abs(caught.decision(at: 2.0)! - 3.2) < 1e-9)
+        precondition(caught.observe(CGSize(width: 850, height: 1043), asked: CGSize(width: 800, height: 1043), at: 3.15) == nil)
+        precondition(caught.observe(CGSize(width: 850, height: 1043), asked: CGSize(width: 800, height: 1043), at: 3.25) == CGSize(width: 850, height: 0))
+        // A pause longer than `rest` (it may span two drags) starts over; the looks after a drag keep the clock.
+        var long = DragSizeWatch(size: at560, at: 0)
+        precondition(long.observe(at560, asked: ask540, at: 0.8) == nil)
+        var released = long
+        precondition(long.observe(at560, asked: ask540, at: 5.0) == nil)
+        precondition(abs(long.decision(at: 5.0)! - 6.2) < 1e-9)
+        precondition(released.observe(at560, asked: ask540, at: 5.0, rest: .infinity) == CGSize(width: 560, height: 0))
+        // A window rounding to its own rows (1043 asked, 1048 taken) is never at a minimum, and no decision is
+        // coming, however long it stays; 17 pt over is.
+        var rounds = DragSizeWatch(size: CGSize(width: 900, height: 1048), at: 0)
+        for i in 1...100 { precondition(rounds.observe(CGSize(width: 900, height: 1048), asked: CGSize(width: 900, height: 1043), at: Double(i) * 0.03) == nil) }
+        precondition(rounds.decision(at: 3) == nil)
+        precondition(rounds.observe(CGSize(width: 900, height: 1048), asked: CGSize(width: 900, height: 1043), at: 6, rest: .infinity) == nil)
+        var over = DragSizeWatch(size: CGSize(width: 900, height: 1060), at: 0)
+        _ = over.observe(CGSize(width: 900, height: 1060), asked: CGSize(width: 900, height: 1043), at: 0.1)
+        precondition(over.observe(CGSize(width: 900, height: 1060), asked: CGSize(width: 900, height: 1043), at: 1.35) == CGSize(width: 0, height: 1060))
+        // Asked for its own size or more: no decision is coming.
+        var level = DragSizeWatch(size: at560, at: 0)
+        _ = level.observe(at560, asked: CGSize(width: 600, height: 1043), at: 0.1)
+        precondition(level.decision(at: 0.1) == nil)
 
         // An app that applies each width asked `late` s after it was asked, in turn, never below `minimum`; with
         // `newest`, each ask's timer applies the newest width asked by then instead (the test fixture's
@@ -768,6 +798,34 @@ struct CoreChecks {
             precondition(drag(pushes, late: 0.45, minimum: 300, watch: &jumps, newest: true).found == nil)
             precondition(jumps.wait(at: 10) == DragSizeWatch.confirm)
         }
+        // Both kinds of slow window, pushed, rested 1.5 s (longer than a pause between steps), pushed again: they
+        // catch up while the pointer rests, so never at a minimum (300 is never reached).
+        for newest in [false, true] {
+            var rested = DragSizeWatch(size: CGSize(width: 1100, height: 1043), at: 0)
+            var pushes: [CGFloat?] = []
+            var rw: CGFloat = 1100
+            for _ in 0..<70 { rw -= 3; pushes.append(rw) }
+            pushes += Array(repeating: nil, count: 50)
+            for _ in 0..<70 { rw -= 3; pushes.append(rw) }
+            precondition(drag(pushes, late: 0.45, minimum: 300, watch: &rested, newest: newest).found == nil)
+        }
+        // A window not timed yet, pushed past its 600 minimum, then the pointer rests 1.5 s: the next look (a step,
+        // or the look when the drag ends) finds it at once, not 1.2 s later.
+        var restsAtMinimum = DragSizeWatch(size: CGSize(width: 640, height: 1043), at: 0)
+        var stuckRun: [CGFloat?] = (1...10).map { CGFloat(640 - 5 * $0) }
+        stuckRun += Array(repeating: nil, count: 50)
+        stuckRun.append(560)
+        let rest = drag(stuckRun, late: 0, minimum: 600, watch: &restsAtMinimum)
+        precondition(rest.found?.size == CGSize(width: 600, height: 0) && abs(rest.found!.time - 61 * 0.03) < 0.001)
+        // A quick flick: the same window, timed as quick, passes its minimum for 0.1 s, then the drag ends. The
+        // look when it ends knows when 0.3 s will have passed since it stopped.
+        var flick = DragSizeWatch(size: CGSize(width: 900, height: 1043), at: 0)
+        let flickRun = drag((1...35).map { CGFloat(900 - 10 * $0) }, late: 0, minimum: 600, watch: &flick)
+        precondition(flickRun.found == nil && flick.wait(at: 1.05) == DragSizeWatch.quickest)
+        let stopped = flick.decision(at: 1.05)! - DragSizeWatch.quickest
+        precondition(stopped > flickRun.stuck! - 0.031 && stopped <= flickRun.stuck! + 0.031)
+        precondition(flick.observe(CGSize(width: 600, height: 1043), asked: CGSize(width: 550, height: 1043), at: stopped + 0.29) == nil)
+        precondition(flick.observe(CGSize(width: 600, height: 1043), asked: CGSize(width: 550, height: 1043), at: stopped + 0.31) == CGSize(width: 600, height: 0))
         // The same app at a 900 minimum: found, after the full 1.2 s.
         var jumpsMin = DragSizeWatch(size: CGSize(width: 1100, height: 1043), at: 0)
         let jumpRun = drag((1...120).map { CGFloat(1100 - 5 * $0) }, late: 0.45, minimum: 900, watch: &jumpsMin, newest: true)

@@ -308,7 +308,11 @@ extension WindowController {
         queue.async {
             self.commandDisplayRevision = revision
             guard let elements = self.attribute(self.application(pid), kAXWindowsAttribute, as: [AXUIElement].self),
-                  let element = elements.first(where: { self.attribute($0, kAXTitleAttribute, as: String.self) == title }),
+                  let element = elements.first(where: { element in
+                      // "E-1*": a title that starts with E-1 (a browser adds its own name and profile).
+                      let actual = self.attribute(element, kAXTitleAttribute, as: String.self)
+                      return title.hasSuffix("*") ? actual?.hasPrefix(String(title.dropLast())) == true : actual == title
+                  }),
                   let window = self.standardWindow(element, pid: pid), case .frame(let original) = self.frame(of: window),
                   let screen = self.settledDisplays.first(where: { $0.id == display }) else { return }
             let zones = layout.layout(for: display).zones
@@ -460,6 +464,13 @@ extension WindowController {
     /// fitting (`refitStacks`), not by membership checks; well past the few seconds that fitting takes.
     static let dragCatchUpLimit: TimeInterval = 5
     static let overflowRetries = 2
+    /// After a drag, a window in front still larger than asked is looked at again until it has held long enough
+    /// (`DragSizeWatch.decision`): every `catchUpLook` while it is still changing, at most `decisionLooks` times
+    /// and until `decisionLimit` after the last drag step (well inside `dragCatchUpLimit`); then the usual
+    /// fitting decides.
+    static let decisionLooks = 8
+    static let catchUpLook: TimeInterval = 0.3
+    static let decisionLimit: TimeInterval = 3
 
     /// Fits each member of the zones in `refitZones` to its zone, once: every window in its zone that isn't
     /// at its frame or reaches past the usable area (under the Dock) is asked for it, hidden members
@@ -472,9 +483,10 @@ extension WindowController {
         guard displaysAreReady, displaysAreCurrent, permissionAvailable(), let layout = settledLayouts else { return }
         var changed = false
         var atMinimum: Set<WindowID> = []
-        // A new divider drag asked for meanwhile: what the last one left is checked when that one ends.
-        let steps = dragStepRequests.withLock { $0 }
-        let dragResumed = { [dragStepRequests] in dragStepRequests.withLock { $0 } != steps }
+        // A divider drag going on, or asked for since the last one ended (`fitDragCatchUp`), also one that begins
+        // while this runs: what the last one left is checked when that one ends.
+        let released = releasedSteps
+        let dragResumed = { [dragStepRequests] in dragStepRequests.withLock { $0 } != released }
         // Windows a drag left that haven't landed are looked at again, all after the shortest wait any asked for.
         var lookAgain: (zones: Set<ZoneID>, delay: Int)?
         defer {
@@ -525,7 +537,11 @@ extension WindowController {
                              : StackFrames.shouldRefit(observed, goal: goal, zone: zoneFrame, usable: display.usableBounds) else {
                 // At its frame: nothing left to check for this drag.
                 dragFitRetries[member.id] = nil
-                dragFront.remove(member.id)
+                if dragFront.remove(member.id) != nil {
+                    logReleaseLook(window, observed: observed, goal: goal, watch: releaseWatches[member.id], now: now,
+                                   outcome: "in its zone")
+                }
+                releaseWatches[member.id] = nil
                 if !observed.matchesWindowFrame(member.frame), StackFrames.isInZone(observed, zone: zoneFrame) {
                     stacks.updateFrame(of: member.id, in: zone, to: observed)
                     changed = true
@@ -534,6 +550,44 @@ extension WindowController {
             }
             if let failed = lastRefit[member.id], now - failed < Self.refitCooldown { continue }
             if hasRefused(member.id, target: target, observed: observed) { continue }
+            // The window in front during the drag, still larger than asked: the drag's watch goes on. Unchanged
+            // under smaller asks for as long as it takes to answer, counted from the drag (not from the release),
+            // it is at its minimum now, and the divider goes back to where it fits. Not that long yet: asked again,
+            // and looked at again the moment it will have been.
+            if leftByDrag, dragFront.contains(member.id), var watch = releaseWatches[member.id] {
+                let before = watch
+                if let minimum = watch.observe(observed.size, asked: goal.size, at: now, rest: .infinity) {
+                    logReleaseLook(window, observed: observed, goal: goal, watch: before, now: now,
+                                   outcome: "at its minimum (unchanged under smaller asks since the drag)")
+                    releaseWatches[member.id] = nil
+                    dragFront.remove(member.id)
+                    dragFitRetries[member.id] = nil
+                    learnMinimum(member.id, minimum)
+                    atMinimum.insert(member.id)
+                    changed = true
+                    continue
+                }
+                if let decision = watch.decision(at: now), (dragFitRetries[member.id] ?? 0) < Self.decisionLooks,
+                   now - lastLinkedResize < Self.decisionLimit {
+                    // Asked once more, without waiting, in case the drag's last ask didn't reach it.
+                    if dragFitRetries[member.id] == nil {
+                        _ = submitInteractiveFrame(goal, of: window, from: observed, canMove: true, canResize: true)
+                    }
+                    dragFitRetries[member.id, default: 0] += 1
+                    releaseWatches[member.id] = watch
+                    dragCatchUp.insert(member.id)
+                    // Still catching up (it changed since the last look): looked at again soon, to see when it stops.
+                    let next = watch.changed >= now ? min(decision, now + Self.catchUpLook) : decision
+                    let delay = min(1_300, max(40, Int(((next - now) * 1000).rounded(.up)) + 15))
+                    logReleaseLook(window, observed: observed, goal: goal, watch: before, now: now,
+                                   outcome: "larger than asked\(watch.changed >= now ? ", still changing" : ""); looked at again in \(delay) ms")
+                    lookAgain = ((lookAgain?.zones ?? []).union([zone]), min(lookAgain?.delay ?? delay, delay))
+                    continue
+                }
+                // Not asked for less (it is still growing into its zone), or undecided for too long: fitted below.
+                releaseWatches[member.id] = nil
+                dragFitRetries[member.id] = nil
+            }
             // How long the window in front takes to answer, when the drag timed it (`DragSizeWatch`).
             let answerWait = dragWatches[member.id].map { $0.wait(at: now) } ?? DragSizeWatch.confirm
             let quick = answerWait < DragSizeWatch.confirm
@@ -639,20 +693,43 @@ extension WindowController {
         guard applyLinkedResize(from: layouts, to: proposed, displays: settledDisplays, revision: revision) == .applied else { return }
         log.notice("Divider: moved back from \(String(format: "%.3f", current), privacy: .public) to \(String(format: "%.3f", fits), privacy: .public) after the drag, so the window in front fits at its minimum size")
         dragFront.removeAll()
+        releaseWatches.removeAll()
         let display = drag.display, settled = dividerSettled
         DispatchQueue.main.async { settled?(layouts, proposed, display, changedLayout) }
         scheduleRefit(Set(stacks.occupiedZones.filter { $0.display == display }), delay: 120)
     }
 
+    /// One line per look after a drag at a window that was in front during it: what it has against what it was
+    /// asked, how its answers were timed, and what that look concluded.
+    func logReleaseLook(_ window: Window, observed: CGRect, goal: CGRect, watch: DragSizeWatch?, now: TimeInterval,
+                        outcome: String) {
+        var timed = "not watched"
+        if let watch {
+            let timing = watch.timing(at: now)
+            let slowest = timing.slowest.map { String(format: ", slowest %.0f ms", $0 * 1000) } ?? ""
+            timed = "\(timing.count) answers timed\(slowest), waits \(String(format: "%.1f", watch.wait(at: now))) s"
+        }
+        let since = Int((now - releasedAt) * 1000)
+        log.notice("Divider: \(since, privacy: .public) ms after the release, pid \(window.pid, privacy: .public)'s window is \(Int(observed.width), privacy: .public)x\(Int(observed.height), privacy: .public), asked \(Int(goal.width), privacy: .public)x\(Int(goal.height), privacy: .public) (\(timed, privacy: .public)): \(outcome, privacy: .public)")
+    }
+
     /// A divider drag ended: every member it touched is fitted and checked (`refitStacks`), and the size watch
     /// starts over for the next drag.
     func fitDragCatchUp(delay: Int = 120) {
+        let steps = dragStepRequests.withLock { $0 }
         queue.async {
-            // The next drag starts its watch over; what each window's answers took is kept.
+            // The check of the windows in front goes on from what the drag saw; the next drag starts its watch
+            // over. What each window's answers took is kept. Once per drag: called again with no step since (the
+            // overlay settling twice), the watches taken at the release stay.
             let now = ProcessInfo.processInfo.systemUptime
-            for (id, var watch) in self.dragWatches {
-                watch.restart(size: watch.size, at: now)
-                self.dragWatches[id] = watch
+            if steps != self.releasedSteps {
+                self.releasedSteps = steps
+                self.releasedAt = now
+                self.releaseWatches = self.dragWatches.filter { self.dragFront.contains($0.key) }
+                for (id, var watch) in self.dragWatches {
+                    watch.restart(size: watch.size, at: now)
+                    self.dragWatches[id] = watch
+                }
             }
             let zones = Set(self.dragCatchUp.compactMap { self.stacks.zone(of: $0) })
             if !zones.isEmpty { self.scheduleRefit(zones, delay: delay) }

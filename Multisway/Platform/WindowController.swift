@@ -308,6 +308,12 @@ final class WindowController: @unchecked Sendable {
     var dragWatches: [WindowID: DragSizeWatch] = [:]
     /// The windows in front during the last divider drag, checked once when it ends; and that divider.
     var dragFront: Set<WindowID> = []
+    /// Each one's watch as the drag left it: the check when the drag ends goes on from what the drag saw (a
+    /// window that already held long enough is at its minimum at once), while `dragWatches` start over.
+    var releaseWatches: [WindowID: DragSizeWatch] = [:]
+    /// When the last drag ended (for the log), and how many steps had been asked for by then.
+    var releasedAt: TimeInterval = 0
+    var releasedSteps = 0
     var lastDividerDrag: (display: String, divider: String)?
     /// Counts divider drag steps as they are asked for, before they reach `queue`: the fitting after a drag
     /// (`refitStacks`) stops waiting for a slow window as soon as this changes, so a new drag never waits behind it.
