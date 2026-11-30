@@ -443,6 +443,16 @@ extension WindowController {
                 guard displaysAreCurrent else { return }
                 guard !member.isResized, !pendingRecovery.contains(member.id), offscreen[member.id] == nil,
                       let window = windows[member.id], case .frame(let observed) = frame(of: window) else { continue }
+                // Something else made it clearly smaller than its zone since it was placed (another tiler, macOS
+                // tiling): it leaves its stack where it is, rather than being fitted back.
+                if StackFrames.isInZone(observed, zone: zoneFrame),
+                   StackFrames.leavesByShrinking(observed, placed: member.placed, zone: zoneFrame,
+                                                 maximum: limit(for: member.id)?.maximum ?? CGSize(width: CGFloat.infinity, height: CGFloat.infinity)),
+                   !answersOwnWrite(member.id, observed: observed, zone: zoneFrame) {
+                    _ = reconcile(member.id)
+                    changed = true
+                    continue
+                }
                 let goal = fittedFrame(for: member.id, zone: target, within: zoneFrame, on: display)
                 guard StackFrames.shouldRefit(observed, goal: goal, zone: zoneFrame, usable: display.usableBounds) else {
                     if !observed.matchesWindowFrame(member.frame), StackFrames.isInZone(observed, zone: zoneFrame) {

@@ -128,12 +128,21 @@ extension WindowController {
             let zone = stacks.zone(of: id)
             let place = zone.flatMap(zonePlace)
             let byUser = movedByUser.contains(id)
-            let outcome = stacks.reconcile(id, observedFrame: observed, zoneFrame: place?.frame, movedByUser: byUser)
+            let outcome = stacks.reconcile(id, observedFrame: observed, zoneFrame: place?.frame, movedByUser: byUser,
+                                           answered: answersOwnWrite(id, observed: observed, zone: place?.frame),
+                                           maximum: limit(for: id)?.maximum ?? CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
             if outcome != .inPlace, let zone {
                 log.notice("Membership: pid \(window.pid, privacy: .public)'s window in \(zone.keys.joined(separator: "+"), privacy: .public) is at \(Self.text(observed), privacy: .public), expected \(Self.text(stored), privacy: .public): \(String(describing: outcome ?? .removed), privacy: .public)\(byUser ? " (dragged by the user)" : "", privacy: .public)")
             }
             guard stacks.zone(of: id) != nil else {
-                remove(id, reason: "dragged out of its zone by the user")
+                // The stack has already let it go, so say here why and what is left.
+                if let zone {
+                    let left = stacks.members(in: zone).count
+                    let reason = outcome == .madeSmaller ? "made smaller than its zone outside Multisway (another tiler, macOS tiling or a resize)"
+                                                         : "dragged out of its zone by the user"
+                    log.notice("Membership: pid \(window.pid, privacy: .public)'s window left \(zone.keys.joined(separator: "+"), privacy: .public): \(reason, privacy: .public)\(left == 1 ? "; the stack is down to one window" : left == 0 ? "; the zone is empty" : "", privacy: .public)")
+                }
+                remove(id)
                 return nil
             }
             // A window in its zone that reaches past the usable area (under the Dock) is fitted again.
@@ -216,6 +225,7 @@ extension WindowController {
         refusals[id] = nil
         restoreFrames[id] = nil
         verifiedFrames[id] = nil
+        ownWrites[id] = nil
         guard let window = windows.removeValue(forKey: id) else { return }
         notifyStackChanged()
         guard let observer = observers[window.pid] else { return }

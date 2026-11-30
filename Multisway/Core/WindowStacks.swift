@@ -16,6 +16,18 @@ struct WindowStacks {
         let frame: CGRect
         let restoreSize: CGSize
         var isResized = false
+        /// The frame Multisway put the window at, or accepted as its answer. A frame the window takes on its
+        /// own (`keptInZone`) doesn't replace it, so a tile that animates in small steps is still measured
+        /// against the frame from before it.
+        var placed: CGRect
+
+        init(id: WindowID, frame: CGRect, restoreSize: CGSize, isResized: Bool = false, placed: CGRect? = nil) {
+            self.id = id
+            self.frame = frame
+            self.restoreSize = restoreSize
+            self.isResized = isResized
+            self.placed = placed ?? frame
+        }
     }
 
     private enum Cursor {
@@ -100,11 +112,18 @@ struct WindowStacks {
     /// - `movedByUser`: the user dragged this window (by its title bar or with the move keys). Only then
     ///   does a window that left its zone leave its stack; any other move (an app's own, a resize that
     ///   came late or was refused, the system's) keeps it a member, out of rotation.
+    /// - `answered`: Multisway asked this window for a frame a moment ago (or for this size), so a frame it
+    ///   takes now may be its answer: it never leaves for being smaller, and its frame is taken as placed.
+    /// - `maximum`: the largest size the window is known to take; a window at it is not made smaller.
+    /// A window in its zone that something else made clearly smaller than both the frame it was placed at
+    /// and its zone (`StackFrames.leavesByShrinking`: another tiler, macOS tiling, the user resizing it)
+    /// leaves its stack, dragged or not.
     /// Without a zone frame, a window that kept its size but moved counts as moved out only when
     /// `movedByUser` (the default, for callers that track drags themselves).
     @discardableResult
     mutating func reconcile(_ id: WindowID, observedFrame: CGRect, zoneFrame: CGRect? = nil,
-                            movedByUser: Bool = true) -> StackReconcile? {
+                            movedByUser: Bool = true, answered: Bool = false,
+                            maximum: CGSize = CGSize(width: CGFloat.infinity, height: CGFloat.infinity)) -> StackReconcile? {
         guard let zone = zone(of: id),
               let index = zones[zone]?.members.firstIndex(where: { $0.id == id }),
               let member = zones[zone]?.members[index] else { return nil }
@@ -112,8 +131,14 @@ struct WindowStacks {
             zones[zone]?.members[index].isResized = false
             return .inPlace
         }
+        if let zoneFrame, !answered, StackFrames.isInZone(observedFrame, zone: zoneFrame),
+           StackFrames.leavesByShrinking(observedFrame, placed: member.placed, zone: zoneFrame, maximum: maximum) {
+            remove(id)
+            return .madeSmaller
+        }
         if let zoneFrame, !movedByUser, StackFrames.isInZone(observedFrame, zone: zoneFrame) {
-            zones[zone]?.members[index] = Member(id: id, frame: observedFrame, restoreSize: member.restoreSize)
+            zones[zone]?.members[index] = Member(id: id, frame: observedFrame, restoreSize: member.restoreSize,
+                                                 placed: answered ? observedFrame : member.placed)
             return .keptInZone
         }
         let sizeChanged = abs(observedFrame.width - member.frame.width) > 2

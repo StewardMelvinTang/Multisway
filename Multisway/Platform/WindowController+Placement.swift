@@ -370,7 +370,8 @@ extension WindowController {
             }
             if member.isResized {
                 let zoneFrame = layout.layout(for: source.display).region(source, in: destination.usableBounds)?.frame
-                stacks.reconcile(member.id, observedFrame: observed, zoneFrame: zoneFrame, movedByUser: false)
+                // Part of a recovery: whatever frame the window has, it never leaves its stack for its size here.
+                stacks.reconcile(member.id, observedFrame: observed, zoneFrame: zoneFrame, movedByUser: false, answered: true)
                 if stacks.member(member.id)?.isResized != false {
                     if geometryChanged || layoutChanged, stacks.member(member.id) != nil { pendingRecovery.insert(member.id) }
                     waiting += 1

@@ -90,6 +90,28 @@ extension WindowController {
         windows.first { $0.value.matches(window) }?.key
     }
 
+    func recordOwnWrite(_ window: Window, size: CGSize?) {
+        guard let id = id(for: window) else { return }
+        ownWrites[id] = (ProcessInfo.processInfo.systemUptime, size ?? ownWrites[id]?.size)
+    }
+
+    /// How long after Multisway moved or resized a window a smaller frame still counts as its answer.
+    static let ownWriteGrace = 1.0
+
+    /// Whether `observed` may be the window's answer to Multisway: at the size Multisway last asked for, give
+    /// or take an app's size steps, however late; or written a moment ago and not clearly smaller than what
+    /// Multisway asked (a late answer goes toward the size asked, a tile in that moment goes well below it).
+    func answersOwnWrite(_ id: WindowID, observed: CGRect, zone: CGRect?) -> Bool {
+        guard let write = ownWrites[id] else { return false }
+        if let size = write.size, abs(observed.width - size.width) <= Self.stepTolerance,
+           abs(observed.height - size.height) <= Self.stepTolerance { return true }
+        guard ProcessInfo.processInfo.systemUptime - write.time < Self.ownWriteGrace else { return false }
+        guard let zone else { return true }
+        let asked = write.size ?? stacks.member(id)?.placed.size ?? observed.size
+        return !StackFrames.leavesByShrinking(observed, placed: CGRect(origin: observed.origin, size: asked), zone: zone,
+                                              maximum: CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
+    }
+
 
     func application(_ pid: pid_t) -> AXUIElement {
         let app = AXUIElementCreateApplication(pid)
@@ -317,6 +339,7 @@ extension WindowController {
     }
 
     func setPosition(_ point: CGPoint, of window: Window) -> Bool {
+        recordOwnWrite(window, size: nil)
         var origin = point
         guard let value = AXValueCreate(.cgPoint, &origin) else { return false }
         return AXUIElementSetAttributeValue(window.element, kAXPositionAttribute as CFString, value) == .success
@@ -390,6 +413,7 @@ extension WindowController {
     }
 
     func setSize(_ dimensions: CGSize, of window: Window) -> Bool {
+        recordOwnWrite(window, size: dimensions)
         var size = dimensions
         guard let value = AXValueCreate(.cgSize, &size) else { return false }
         lastSizeWrite = AXUIElementSetAttributeValue(window.element, kAXSizeAttribute as CFString, value)

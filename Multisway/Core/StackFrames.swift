@@ -91,6 +91,24 @@ enum StackFrames {
         return !overlap.isNull && overlap.width * overlap.height >= inZoneShare * frame.width * frame.height
     }
 
+    /// A dimension counts as made smaller when it is at most this share of both the frame the window was
+    /// placed at and its zone. A half tile is 0.5; the Dock (57 pt), the tab bar strip (30 pt) and an app's
+    /// size steps are far above it.
+    static let leaveShare: CGFloat = 0.75
+    /// …and when it lost at least this much.
+    static let leaveShrink: CGFloat = 80
+
+    /// Whether a window now at `observed` was made clearly smaller than the frame it was placed at (`placed`)
+    /// and than its zone (`zone`), in width or in height. A window at its known `maximum` in that dimension
+    /// is not: its size is its app's limit.
+    static func leavesByShrinking(_ observed: CGRect, placed: CGRect, zone: CGRect, maximum: CGSize) -> Bool {
+        func shrank(_ now: CGFloat, _ before: CGFloat, _ room: CGFloat, _ most: CGFloat) -> Bool {
+            now <= leaveShare * before && before - now >= leaveShrink && now <= leaveShare * room && now < most - 2
+        }
+        return shrank(observed.width, placed.width, zone.width, maximum.width)
+            || shrank(observed.height, placed.height, zone.height, maximum.height)
+    }
+
     /// Whether a window in its zone at `frame` should be fitted again to `goal` (the frame Multisway asks
     /// for): it isn't there, give or take an app's size steps, or it reaches past the usable area of its
     /// display (under the Dock, or off its side).
@@ -192,6 +210,9 @@ enum StackReconcile: Equatable, Sendable {
     case outOfRotation
     /// The user dragged it out of its zone: it leaves its stack.
     case removed
+    /// Something besides Multisway made it clearly smaller than its zone, in its zone (another tiler, macOS
+    /// tiling, the user resizing it): it leaves its stack and stays where it is.
+    case madeSmaller
 }
 
 /// Resizing a window by dragging anywhere inside it (the "hold to move" keys plus the right mouse

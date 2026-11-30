@@ -8,6 +8,7 @@ import AppKit
 //   FIXTURE_REVERTSIZE=ms ms after the window is made shorter from outside, it takes its old height back,
 //                        keeping its top-left corner (once per change)
 //   FIXTURE_MINW=pt      minimum width
+//   FIXTURE_MAXW=pt      maximum width (a window that can't fill a wide zone)
 //   FIXTURE_GRID=pt      heights snap down to multiples of pt (a terminal's rows)
 //   FIXTURE_GRIDNEAR=pt  heights round to the nearest FIXTURE_GRIDBASE + n × pt, up or down (Terminal:
 //                        13 pt rows, base 12, so 1100 → 1104 and 1043 → 1039); the top edge stays put, and the
@@ -74,6 +75,7 @@ final class HostileWindow: NSWindow {
             target.size.height = snapped
         }
         if let minW = num("FIXTURE_MINW"), target.width < minW { target.size.width = minW }
+        if let maxW = num("FIXTURE_MAXW"), target.width > maxW { target.size.width = maxW }
         let previous = frame
         if let late = num("FIXTURE_LATE"), target.size != frame.size,
            ProcessInfo.processInfo.systemUptime - fixtureStarted >= num("FIXTURE_LATESTART") ?? 0 {
@@ -131,6 +133,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
             w.delegate = self
             w.hostile = hostileTitles?.contains(title) ?? true
             if w.hostile, let minW = num("FIXTURE_MINW") { w.minSize = NSSize(width: minW, height: 120) }
+            if w.hostile, let maxW = num("FIXTURE_MAXW") { w.maxSize = NSSize(width: maxW, height: 100_000) }
             let label = NSTextField(labelWithString: title)
             label.font = .systemFont(ofSize: 40, weight: .bold)
             label.frame = NSRect(x: 40, y: 160, width: 400, height: 60)

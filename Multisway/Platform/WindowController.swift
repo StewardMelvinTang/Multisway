@@ -294,6 +294,9 @@ final class WindowController: @unchecked Sendable {
     var pointerResize: PointerResizeTarget?
     /// Frames written and read back by the last step of a drag, so the next step need not read them again.
     var verifiedFrames: [WindowID: (frame: CGRect, time: TimeInterval)] = [:]
+    /// Multisway's last write to each window's frame, and the last size it asked for: a smaller frame soon
+    /// after, or at that size, is the window's answer, not something else making it smaller.
+    var ownWrites: [WindowID: (time: TimeInterval, size: CGSize?)] = [:]
     let status: @MainActor @Sendable (String?) -> Void
 
     let linkedLayoutChanged: @MainActor @Sendable (DisplayLayouts, DisplayLayouts, String, WindowLayout) -> Void

@@ -246,6 +246,45 @@ enum DebugSnapshots {
                         try? await Task.sleep(for: .seconds(0.6))
                         continue
                     }
+                    if step.hasPrefix("tile:") {
+                        // "tile:0;39;900;1072[;steps]": another tool tiles the app's focused window there, with direct
+                        // Accessibility writes from outside the window controller (so Multisway doesn't count them as its
+                        // own), in `steps` frames 130 ms apart (an animated tile), position before size each time.
+                        let n = step.dropFirst(5).split(separator: ";").compactMap { Double($0) }
+                        guard n.count == 4 || n.count == 5 else { continue }
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        var focused: CFTypeRef?
+                        guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute as CFString,
+                                                            &focused) == .success, let focused else {
+                            print("TILE no focused window"); fflush(stdout); continue
+                        }
+                        let window = focused as! AXUIElement
+                        var position: CFTypeRef?, size: CFTypeRef?
+                        var point = CGPoint.zero, dimensions = CGSize.zero
+                        guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &position) == .success,
+                              AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &size) == .success,
+                              AXValueGetValue(position as! AXValue, .cgPoint, &point),
+                              AXValueGetValue(size as! AXValue, .cgSize, &dimensions) else { continue }
+                        let start = CGRect(origin: point, size: dimensions)
+                        let end = CGRect(x: n[0], y: n[1], width: n[2], height: n[3])
+                        let steps = max(1, Int(n.count == 5 ? n[4] : 1))
+                        for index in 1...steps {
+                            let t = CGFloat(index) / CGFloat(steps)
+                            var origin = CGPoint(x: start.minX + (end.minX - start.minX) * t, y: start.minY + (end.minY - start.minY) * t)
+                            var extent = CGSize(width: start.width + (end.width - start.width) * t,
+                                                height: start.height + (end.height - start.height) * t)
+                            if let value = AXValueCreate(.cgPoint, &origin) {
+                                _ = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value)
+                            }
+                            if let value = AXValueCreate(.cgSize, &extent) {
+                                _ = AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value)
+                            }
+                            print(String(format: "TILE %.4f %.0f,%.0f %.0fx%.0f", ProcessInfo.processInfo.systemUptime,
+                                         origin.x, origin.y, extent.width, extent.height)); fflush(stdout)
+                            if index < steps { try? await Task.sleep(for: .milliseconds(130)) }
+                        }
+                        continue
+                    }
                     if step.hasPrefix("setframe:") {
                         // "setframe:0;30;994;382[;fromX;fromY;fromW;fromH]": moves the app's focused window there, or
                         // the app's window currently at the second frame.

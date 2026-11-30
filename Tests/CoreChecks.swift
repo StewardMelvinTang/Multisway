@@ -27,6 +27,7 @@ struct CoreChecks {
         checkParkingArrival()
         checkDockOverlap()
         checkDockReveal()
+        checkShrinkLeaves()
         checkDisplayLayouts()
         checkAudioOwners()
         checkScreenLock()
@@ -659,6 +660,107 @@ struct CoreChecks {
 
     /// Stacked windows under the Dock (Part 36), with this Mac's geometry: usable area 0,39 1800x1073 with
     /// the Dock shown, 0,39 1800x1130 with it hidden; left zone 607 wide.
+    static func checkShrinkLeaves() {
+        // The user's screen: zone left+right is the whole usable area; tab bar members sit below the strip.
+        let zoneID = ZoneID(display: "d", keys: ["left", "right"])
+        let zone = CGRect(x: 0, y: 39, width: 1800, height: 1073)
+        let member = CGRect(x: 0, y: 69, width: 1800, height: 1043)
+        let none = CGSize(width: CGFloat.infinity, height: CGFloat.infinity)
+        func pair() -> (WindowStacks, WindowID, WindowID) {
+            var stacks = WindowStacks()
+            let edge = WindowID(), claude = WindowID()
+            stacks.place(edge, in: zoneID, frame: member)
+            stacks.place(claude, in: zoneID, frame: member)
+            return (stacks, edge, claude)
+        }
+
+        // ⌘⌥← and ⌘⌥→ from another tool: each half leaves, and the zone ends empty.
+        var (stacks, edge, claude) = pair()
+        precondition(stacks.reconcile(edge, observedFrame: CGRect(x: 0, y: 39, width: 900, height: 1072), zoneFrame: zone,
+                                      movedByUser: false) == .madeSmaller)
+        precondition(stacks.zone(of: edge) == nil && stacks.members(in: zoneID).count == 1)
+        precondition(stacks.reconcile(claude, observedFrame: CGRect(x: 900, y: 39, width: 900, height: 1072), zoneFrame: zone,
+                                      movedByUser: false) == .madeSmaller)
+        precondition(stacks.occupiedZones.isEmpty)
+        // A top half (height only) leaves too.
+        (stacks, edge, claude) = pair()
+        precondition(stacks.reconcile(edge, observedFrame: CGRect(x: 0, y: 39, width: 1800, height: 536), zoneFrame: zone,
+                                      movedByUser: false) == .madeSmaller)
+
+        // macOS tiling a dropped window at the screen edge: the first frame after the drop already leaves.
+        (stacks, edge, claude) = pair()
+        precondition(stacks.reconcile(edge, observedFrame: CGRect(x: -18, y: 71, width: 1074, height: 1068), zoneFrame: zone,
+                                      movedByUser: true) == .madeSmaller)
+
+        // A tile that animates in small steps: each frame is kept until the shrink from the placed frame is clear.
+        (stacks, edge, claude) = pair()
+        for width: CGFloat in [1700, 1550, 1400] {
+            precondition(stacks.reconcile(edge, observedFrame: CGRect(x: 0, y: 39, width: width, height: 1072), zoneFrame: zone,
+                                          movedByUser: false) == .keptInZone)
+            precondition(stacks.member(edge)?.placed == member)
+        }
+        precondition(stacks.reconcile(edge, observedFrame: CGRect(x: 0, y: 39, width: 1250, height: 1072), zoneFrame: zone,
+                                      movedByUser: false) == .madeSmaller)
+        precondition(StackFrames.leavesByShrinking(CGRect(x: 0, y: 0, width: 1350, height: 1043), placed: member, zone: zone, maximum: none))
+        precondition(!StackFrames.leavesByShrinking(CGRect(x: 0, y: 0, width: 1351, height: 1043), placed: member, zone: zone, maximum: none))
+
+        // Guards: each keeps the window in its stack.
+        // Terminal's rows, the tab strip coming, the Dock coming back: a few dozen points.
+        for observed in [CGRect(x: 0, y: 69, width: 1800, height: 1039), CGRect(x: 0, y: 69, width: 1800, height: 1043 - 30),
+                         CGRect(x: 0, y: 69, width: 1800, height: 1043 - 57), CGRect(x: 0, y: 69, width: 1790, height: 1043)] {
+            (stacks, edge, claude) = pair()
+            precondition(stacks.reconcile(edge, observedFrame: observed, zoneFrame: zone, movedByUser: false) == .keptInZone)
+        }
+        // Chromium moved up inside the usable area while it shrinks, then down.
+        (stacks, edge, claude) = pair()
+        precondition(stacks.reconcile(edge, observedFrame: CGRect(x: 0, y: 40, width: 1800, height: 1043), zoneFrame: zone,
+                                      movedByUser: false) == .keptInZone)
+        // A window that keeps its own size (a learned maximum, placed at 640x452) moved within its zone.
+        var small = WindowStacks()
+        let fixed = WindowID()
+        small.place(fixed, in: zoneID, frame: CGRect(x: 0, y: 69, width: 640, height: 452))
+        precondition(small.reconcile(fixed, observedFrame: CGRect(x: 10, y: 80, width: 640, height: 452), zoneFrame: zone,
+                                     movedByUser: false) == .keptInZone)
+        // A window placed at the zone's size that comes back at its known maximum.
+        (stacks, edge, claude) = pair()
+        precondition(stacks.reconcile(edge, observedFrame: CGRect(x: 0, y: 69, width: 1200, height: 1043), zoneFrame: zone,
+                                      movedByUser: false, maximum: CGSize(width: 1200, height: CGFloat.infinity)) == .keptInZone)
+        // Multisway's own write a moment ago (a slow or late answer, a refit, a split): kept, and that frame becomes
+        // the one later changes are measured from.
+        (stacks, edge, claude) = pair()
+        let late = CGRect(x: 0, y: 69, width: 900, height: 1043)
+        precondition(stacks.reconcile(edge, observedFrame: late, zoneFrame: zone, movedByUser: false, answered: true) == .keptInZone)
+        precondition(stacks.member(edge)?.placed == late)
+        precondition(stacks.reconcile(edge, observedFrame: late.offsetBy(dx: 5, dy: 0), zoneFrame: zone, movedByUser: false) == .keptInZone)
+        // Display changes and Dock changes: the new zone and the frame placed for it change together
+        // (`updateFrame`), so a smaller display or a divider moved to a quarter is no shrink.
+        (stacks, edge, claude) = pair()
+        let quarter = CGRect(x: 0, y: 69, width: 450, height: 1043)
+        stacks.updateFrame(of: edge, in: zoneID, to: quarter)
+        precondition(stacks.member(edge)?.placed == quarter)
+        precondition(stacks.reconcile(edge, observedFrame: quarter, zoneFrame: CGRect(x: 0, y: 39, width: 450, height: 1073),
+                                      movedByUser: false) == .inPlace)
+        precondition(stacks.reconcile(edge, observedFrame: CGRect(x: 0, y: 69, width: 447, height: 1043),
+                                      zoneFrame: CGRect(x: 0, y: 39, width: 450, height: 1073), movedByUser: false) == .keptInZone)
+        // Moved mostly out of its zone without being dragged (an app's own revert): out of rotation, as before.
+        let right = CGRect(x: 900, y: 39, width: 900, height: 1073)
+        var halves = WindowStacks()
+        let a = WindowID()
+        halves.place(a, in: ZoneID(display: "d", key: "right"), frame: CGRect(x: 900, y: 69, width: 900, height: 1043))
+        precondition(halves.reconcile(a, observedFrame: CGRect(x: 200, y: 300, width: 640, height: 452), zoneFrame: right,
+                                      movedByUser: false) == .outOfRotation)
+        // The test for a frame right after Multisway's own write: measured against the size Multisway asked for.
+        // The last window of a stack, just moved up into the room the strip left (asked 1181x1072), then halved
+        // by another tool 0.96 s later, is not an answer; one still on its way to 1181 wide is.
+        let asked = CGRect(x: 0, y: 0, width: 1181, height: 1072)
+        let rightZone = CGRect(x: 619, y: 39, width: 1181, height: 1073)
+        precondition(StackFrames.leavesByShrinking(CGRect(x: 619, y: 39, width: 590, height: 1072), placed: asked, zone: rightZone, maximum: none))
+        precondition(!StackFrames.leavesByShrinking(CGRect(x: 619, y: 39, width: 1100, height: 1060), placed: asked, zone: rightZone, maximum: none))
+        // Without a zone frame (callers that only record a frame), nothing leaves for its size.
+        (stacks, edge, claude) = pair()
+        precondition(stacks.reconcile(edge, observedFrame: CGRect(x: 0, y: 39, width: 900, height: 1072), movedByUser: false) != .madeSmaller)
+    }
+
     static func checkDockReveal() {
         // The user's display: 1800x1169, menu bar 39; the Dock at the bottom takes 57 pt when it shows.
         let screen = CGRect(x: 0, y: 0, width: 1800, height: 1169)
