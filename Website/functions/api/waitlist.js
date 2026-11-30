@@ -18,6 +18,7 @@ const EMAIL_SHAPE = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]{2,}$/;
 
 const MESSAGES = {
   joined: 'You’re on the list. We’ve sent you a short hello.',
+  already: 'You’re already on the list. We’ll email you when the private beta opens.',
   invalid: 'That email address doesn’t look right.',
   failed: 'That didn’t go through. Please try again in a moment.',
 };
@@ -54,17 +55,20 @@ export async function onRequestPost({ request, env }) {
   const contact = { email, unsubscribed: false };
   if (env.RESEND_SEGMENT_ID) contact.segments = [{ id: env.RESEND_SEGMENT_ID }];
 
+  // An address that is already on the list gets its own answer and no second email. That does
+  // tell whoever types an address whether it is on the list, which the product owner accepted.
   let saved;
   try {
+    const known = await resend(env, `/contacts/${encodeURIComponent(email)}`);
+    if (known.ok) return reply(200, 'already');
     saved = await resend(env, '/contacts', contact);
   } catch (error) {
     console.error('waitlist: could not reach Resend', error);
     return reply(502, 'failed', 'resend-unreachable');
   }
 
-  // 409 is taken to mean the address is already there. The answer is the same either way, so the
-  // form never tells a stranger who is on the list.
-  if (saved.status === 409) return reply(200, 'joined');
+  // Two sign-ups at the same moment can both miss the look-up; Resend refuses the second.
+  if (saved.status === 409) return reply(200, 'already');
   if (!saved.ok) {
     const detail = await saved.text();
     console.error('waitlist: contact not saved', saved.status, detail);
@@ -90,16 +94,17 @@ export function onRequest() {
   return new Response('Method not allowed', { status: 405, headers: { Allow: 'POST' } });
 }
 
+// With a body this is a POST, without one a GET.
 function resend(env, path, body, headers = {}) {
   return fetch(RESEND + path, {
-    method: 'POST',
+    method: body ? 'POST' : 'GET',
     headers: {
       Authorization: `Bearer ${env.RESEND_API_KEY}`,
       'Content-Type': 'application/json',
       'User-Agent': USER_AGENT,
       ...headers,
     },
-    body: JSON.stringify(body),
+    body: body ? JSON.stringify(body) : undefined,
   });
 }
 
@@ -119,17 +124,43 @@ function thankYou(email, env) {
     to: [email],
     subject: 'You’re on the Multisway waitlist',
     text: `${lines.join('\n\n')}\n\nMultisway\nhttps://multisway.com\n`,
+    // Tables and inline styles, because mail apps ignore most CSS. The one picture is the app
+    // icon, served from this site; the email reads the same with pictures turned off.
     html: `<!doctype html>
 <html lang="en">
-<body style="margin:0;padding:32px 16px;background:#f4f5f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#1b1d22;">
-  <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:16px;padding:32px;">
-    <p style="margin:0 0 20px;font-size:20px;font-weight:700;">Multisway</p>
-    <p style="margin:0 0 16px;font-size:16px;line-height:1.55;"><strong>${lines[0]}</strong></p>
-    <p style="margin:0 0 16px;font-size:16px;line-height:1.55;">${lines[1]}</p>
-    <p style="margin:0 0 16px;font-size:16px;line-height:1.55;">${lines[2]}</p>
-    <p style="margin:24px 0 0;font-size:14px;line-height:1.5;color:#6a6f7a;">${lines[3]}</p>
-    <p style="margin:8px 0 0;font-size:14px;line-height:1.5;"><a href="https://multisway.com" style="color:#2f6bdc;">multisway.com</a></p>
-  </div>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>You’re on the Multisway waitlist</title>
+</head>
+<body style="margin:0;padding:0;background:#f4f5f7;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">We’ll email you when there’s a spot for you in the private beta.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f4f5f7;">
+<tr><td align="center" style="padding:40px 16px;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#1b1d22;">
+    <tr><td align="center" style="padding:0 0 20px;">
+      <img src="https://multisway.com/assets/app-icon-256.png" width="72" height="72" alt="Multisway" style="display:block;border:0;width:72px;height:72px;">
+    </td></tr>
+    <tr><td style="background:#ffffff;border-radius:18px;padding:36px 32px 32px;">
+      <p style="margin:0 0 8px;font-size:13px;line-height:1.4;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:#2f6bdc;text-align:center;">Multisway waitlist</p>
+      <h1 style="margin:0 0 20px;font-size:26px;line-height:1.25;font-weight:700;text-align:center;color:#1b1d22;">You’re on the list</h1>
+      <p style="margin:0 0 16px;font-size:16px;line-height:1.6;">${lines[0]}</p>
+      <p style="margin:0 0 16px;font-size:16px;line-height:1.6;">${lines[1]}</p>
+      <p style="margin:0 0 28px;font-size:16px;line-height:1.6;">${lines[2]}</p>
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:0 auto;">
+        <tr><td style="background:#1b1d22;border-radius:999px;">
+          <a href="https://multisway.com" style="display:inline-block;padding:12px 24px;font-size:15px;line-height:1.2;font-weight:600;color:#ffffff;text-decoration:none;">See how it works</a>
+        </td></tr>
+      </table>
+    </td></tr>
+    <tr><td align="center" style="padding:20px 16px 0;font-size:13px;line-height:1.55;color:#6a6f7a;">
+      ${lines[3]}<br>
+      <a href="https://multisway.com" style="color:#6a6f7a;">multisway.com</a>
+    </td></tr>
+  </table>
+</td></tr>
+</table>
 </body>
 </html>`,
   };
