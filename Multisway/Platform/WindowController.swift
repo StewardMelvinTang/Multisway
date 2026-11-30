@@ -301,6 +301,23 @@ final class WindowController: @unchecked Sendable {
     /// placed again (`pendingRecovery`), they show no tab and leave no room for the strip (`shownMembers`).
     /// A window that is only slow, or reads as closed while the screen is locked, is not in here.
     var unshown: Set<WindowID> = []
+    /// Members a divider drag left for later: hidden ones, and shown ones that hadn't grown yet. The next
+    /// refit (when the drag ends) fits them wherever they are, not only when they are still in their zone.
+    var dragCatchUp: Set<WindowID> = []
+    /// The window in front of each zone during a divider drag, watched for a size it won't go below.
+    var dragWatches: [WindowID: DragSizeWatch] = [:]
+    /// The windows in front during the last divider drag, checked once when it ends; and that divider.
+    var dragFront: Set<WindowID> = []
+    var lastDividerDrag: (display: String, divider: String)?
+    /// Counts divider drag steps as they are asked for, before they reach `queue`: the fitting after a drag
+    /// (`refitStacks`) stops waiting for a slow window as soon as this changes, so a new drag never waits behind it.
+    let dragStepRequests = OSAllocatedUnfairLock(initialState: 0)
+    /// Called when the divider is moved back after a drag so a window fits: the app takes the layout and saves it.
+    var dividerSettled: (@MainActor @Sendable (DisplayLayouts, DisplayLayouts, String, WindowLayout) -> Void)?
+    /// How many times the fit after a drag has waited for a slow window.
+    var dragFitRetries: [WindowID: Int] = [:]
+    /// When the line was last held by each window's known limit, so that is logged once per drag.
+    var limitHoldLogged: [WindowID: TimeInterval] = [:]
     let status: @MainActor @Sendable (String?) -> Void
 
     let linkedLayoutChanged: @MainActor @Sendable (DisplayLayouts, DisplayLayouts, String, WindowLayout) -> Void

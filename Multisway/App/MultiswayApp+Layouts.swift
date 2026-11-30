@@ -40,7 +40,7 @@ extension MultiswayApp {
     /// windows of other displays that use the dragged layout.
     func finishLayoutDrag() {
         // Windows the drag couldn't resize (slow, out of rotation, waiting) are fitted to the new zones.
-        if layoutSavePending { windows.refitAllStacks(delay: 120) }
+        windows.fitDragCatchUp()
         if layoutSavePending { persistLayouts() }
         if layoutReflowPending {
             layoutReflowPending = false

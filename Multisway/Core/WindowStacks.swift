@@ -264,10 +264,13 @@ struct WindowStacks {
         zones[zone] = stack
     }
 
-    mutating func updateFrame(of id: WindowID, in zone: ZoneID, to frame: CGRect) {
+    /// `keepingPlaced`: `frame` was asked for but not seen yet (a divider drag step), so the frame the window
+    /// was placed at stays its measure for `StackFrames.leavesByShrinking`.
+    mutating func updateFrame(of id: WindowID, in zone: ZoneID, to frame: CGRect, keepingPlaced: Bool = false) {
         guard let index = zones[zone]?.members.firstIndex(where: { $0.id == id }) else { return }
         guard let member = zones[zone]?.members[index] else { return }
-        zones[zone]?.members[index] = Member(id: id, frame: frame, restoreSize: member.restoreSize)
+        zones[zone]?.members[index] = Member(id: id, frame: frame, restoreSize: member.restoreSize,
+                                             placed: keepingPlaced ? member.placed : frame)
     }
 }
 

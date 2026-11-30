@@ -189,9 +189,11 @@ extension WindowController {
     /// Electron apps can apply a size a few hundred milliseconds late; without this wait such a window
     /// read as refusing the size, and the old size was learned as its minimum (a window that then stayed
     /// under the Dock).
-    func awaitFrame(of window: Window, at target: CGRect, patience: TimeInterval = 0.35) -> CGRect? {
+    /// `interrupted`: stops waiting (nil) as soon as it returns true.
+    func awaitFrame(of window: Window, at target: CGRect, patience: TimeInterval = 0.35,
+                    interrupted: (() -> Bool)? = nil) -> CGRect? {
         let started = ProcessInfo.processInfo.systemUptime
-        while displaysAreCurrent {
+        while displaysAreCurrent, interrupted?() != true {
             if let frame = readFrame(of: window, timeout: 0.1), frame.approximates(target) || frame.matchesWindowFrame(target) {
                 return frame
             }
@@ -209,8 +211,10 @@ extension WindowController {
     /// takes its new size inside it first (`fitFromInside`), before and, once more, after the usual attempt;
     /// one that rounded its size up past it is asked once for a size that rounds down (`stepDown`). Only
     /// what the window does after that counts as refusing.
+    /// `interrupted`: the wait ends as soon as it returns true, and nothing is concluded (nil, nil).
     func placeConfirmed(_ window: Window, from original: CGRect, at target: CGRect, usable: CGRect? = nil,
-                        context: String) -> (placed: CGRect?, obtained: CGRect?) {
+                        context: String, patience: TimeInterval = 0.35,
+                        interrupted: (() -> Bool)? = nil) -> (placed: CGRect?, obtained: CGRect?) {
         var start = original
         if let usable, let fitted = fitFromInside(window, from: original, at: target, usable: usable) {
             if fitted.approximates(target) { return (fitted, fitted) }
@@ -226,7 +230,8 @@ extension WindowController {
            let stepped = stepDown(window, from: answered, asked: target, before: original.size, usable: usable) {
             return (stepped, stepped)
         }
-        if let settled = awaitFrame(of: window, at: target) { return (settled, settled) }
+        if let settled = awaitFrame(of: window, at: target, patience: patience, interrupted: interrupted) { return (settled, settled) }
+        if interrupted?() == true { return (nil, nil) }
         var obtained = readFrame(of: window, timeout: 0.1)
         if let usable, var current = obtained {
             // The attempt itself may have left it reaching past (moved down before a slow shrink landed).

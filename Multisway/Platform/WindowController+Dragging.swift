@@ -66,6 +66,7 @@ extension WindowController {
             defer { DispatchQueue.main.async { completion() } }
             self.applyEdgeResize(token, finished: finished, cancelled: cancelled)
         }
+        if !finished { dragStepRequests.withLock { $0 += 1 } }
         if finished {
             // The app may still be committing its native frame when mouse-up reaches us.
             queue.asyncAfter(deadline: .now() + .milliseconds(70), execute: DispatchWorkItem(block: work))
@@ -90,6 +91,7 @@ extension WindowController {
               let member = stacks.member(drag.id) else { return }
         let observed = windowServerFrame(drag.number, pid: window.pid)
         if !cancelled, let observed, let fraction = drag.edge.fraction(afterResizeFrom: drag.original, to: observed) {
+            lastDividerDrag = (drag.zone.display, drag.edge.divider.id)
             if !observed.matchesWindowFrame(drag.original) { drag.hasResized = true }
             if !observed.matchesWindowFrame(member.frame), finished || drag.lastAttempt != observed {
                 drag.lastAttempt = observed

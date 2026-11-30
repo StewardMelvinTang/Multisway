@@ -19,7 +19,9 @@ final class ZoneDividers {
     private var localEscape: Any?
     private var globalEscape: Any?
     private var grab: Grab?
-    private var pending: (handle: Handle, fraction: Double)?
+    /// The next drag sample, with the divider it was measured on: a slow step can still be running when
+    /// the mouse comes up and the hover goes away, and the sample where it came up must still be sent.
+    private var pending: (handle: Handle, fraction: Double, divider: WindowLayout.Divider?)?
     private var inFlight = false
     private var manual = false
     private var automaticEnabled = false
@@ -458,7 +460,7 @@ final class ZoneDividers {
         view.onAdjust = { [weak self] delta in
             guard let self, let divider = self.divider(for: key) else { return false }
             self.onGrab()
-            self.pending = (key, divider.fraction + delta)
+            self.pending = (key, divider.fraction + delta, divider)
             self.flush()
             return true
         }
@@ -501,13 +503,13 @@ final class ZoneDividers {
             let frame = WindowDisplay.appKitFrame(hoverBounds(seam, coordinate: origin + (length * fraction).rounded(.down)))
             if panel.frame != frame { panel.setFrame(frame, display: true) }
         }
-        pending = (key, fraction)
+        pending = (key, fraction, divider)
         flush()
     }
 
     private func flush() {
         guard !inFlight else { return }
-        guard let sample = pending, let divider = divider(for: sample.handle) else {
+        guard let sample = pending, let divider = divider(for: sample.handle) ?? sample.divider else {
             if grab == nil {
                 realignHover()
                 onSettled()
@@ -531,6 +533,9 @@ final class ZoneDividers {
             self.inFlight = false
             if let applied, self.grab?.handle == handle, abs(applied - fraction) * Double(length) > 1.5 {
                 // A window would not go as far as asked. Hold the line there until the pointer comes back.
+                if self.limit == nil {
+                    self.log.notice("Divider: line held at \(String(format: "%.3f", applied), privacy: .public) (asked \(String(format: "%.3f", fraction), privacy: .public)): a window would not go further")
+                }
                 self.limit = (applied, fraction > applied ? 1 : -1)
             }
             self.flush()

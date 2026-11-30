@@ -36,13 +36,19 @@ extension WindowController {
     /// relaxed its limit) is out of date: lower it to what the window is now. Reads the frame with a
     /// short timeout; no limit is learned here.
     func refreshLimit(_ id: WindowID) {
-        guard let limit = limit(for: id), let window = windows[id],
+        guard limit(for: id) != nil, let window = windows[id],
               let current = readFrame(of: window, timeout: 0.1) else { return }
+        lowerMinimum(id, toAtMost: current.size)
+    }
+
+    /// The window is at `size`: a learned minimum above it is out of date and comes down to it.
+    func lowerMinimum(_ id: WindowID, toAtMost size: CGSize) {
+        guard let limit = limit(for: id) else { return }
         var updated = limit
-        if current.width < limit.minimum.width - 2 { updated.minimum.width = current.width }
-        if current.height < limit.minimum.height - 2 { updated.minimum.height = current.height }
+        if size.width < limit.minimum.width - 2 { updated.minimum.width = size.width }
+        if size.height < limit.minimum.height - 2 { updated.minimum.height = size.height }
         guard updated.minimum != limit.minimum else { return }
-        trace("limit: pid \(window.pid) is now \(current.size), below its learned minimum \(limit.minimum); lowered")
+        trace("limit: pid \(windows[id]?.pid ?? 0) is now \(size), below its learned minimum \(limit.minimum); lowered")
         sizeLimits[id] = updated
     }
 
@@ -87,6 +93,14 @@ extension WindowController {
         return StackFrames.keptSizeFrame(size: size, target: zone, zone: zoneFrame ?? zone, on: display)
     }
 
+    /// A minimum a divider drag found (`DragSizeWatch`): the dimensions given (non-zero) become at least that.
+    func learnMinimum(_ id: WindowID, _ minimum: CGSize) {
+        var limit = self.limit(for: id) ?? SizeLimit()
+        limit.minimum = CGSize(width: max(limit.minimum.width, minimum.width), height: max(limit.minimum.height, minimum.height))
+        limit.learned = ProcessInfo.processInfo.systemUptime
+        sizeLimits[id] = limit
+    }
+
     func dividerFraction(display: String, divider: String, in layouts: DisplayLayouts,
                          displays: [WindowDisplay]) -> Double? {
         guard let screen = displays.first(where: { $0.id == display }) else { return nil }
@@ -96,36 +110,68 @@ extension WindowController {
 
     /// The fraction closest to `requested` that no window which currently fits its zone has recently
     /// refused. Windows that already keep their own size never hold a divider back.
+    /// `including`: windows whose limit counts even though they don't fit their zone now (after a drag, the
+    /// window in front found to be at its minimum).
     func feasibleFraction(_ requested: Double, display: String, divider: String, from previous: DisplayLayouts,
-                          displays: [WindowDisplay]) -> Double {
+                          displays: [WindowDisplay], including: Set<WindowID> = []) -> Double {
         guard let screen = displays.first(where: { $0.id == display }),
               let current = dividerFraction(display: display, divider: divider, in: previous, displays: displays)
         else { return requested }
         let layout = previous.layout(for: display)
-        var constrained: [(zone: ZoneID, limit: SizeLimit)] = []
+        var constrained: [(zone: ZoneID, id: WindowID, limit: SizeLimit)] = []
         for zone in stacks.occupiedZones where zone.display == display {
             guard let zoneFrame = layout.region(zone, in: screen.usableBounds)?.frame else { continue }
             let frame = stackFrame(zone, zoneFrame: zoneFrame)
             for member in stacks.members(in: zone) {
-                guard !member.isResized, !pendingRecovery.contains(member.id), member.frame.approximates(frame),
+                guard !member.isResized, !pendingRecovery.contains(member.id),
+                      member.frame.approximates(frame) || including.contains(member.id),
                       let limit = limit(for: member.id) else { continue }
-                constrained.append((zone, limit))
+                constrained.append((zone, member.id, limit))
             }
         }
         guard !constrained.isEmpty else { return requested }
+        func fits(_ item: (zone: ZoneID, id: WindowID, limit: SizeLimit), _ candidate: WindowLayout) -> Bool {
+            guard let zoneFrame = candidate.region(item.zone, in: screen.usableBounds)?.frame else { return true }
+            let size = stackFrame(item.zone, zoneFrame: zoneFrame).size
+            return size.width >= item.limit.minimum.width - 1 && size.height >= item.limit.minimum.height - 1
+                && size.width <= item.limit.maximum.width + 1 && size.height <= item.limit.maximum.height + 1
+        }
+        /// The layout with the divider at `fraction` (the current layout at the current fraction, where
+        /// `resizing` has nothing to change).
+        func layoutWithDivider(at fraction: Double) -> WindowLayout? {
+            if abs(fraction - current) < 0.0001 { return previous.layout(for: display) }
+            return previous.resizing(display: display, divider: divider, fraction: fraction)?.0.layout(for: display)
+        }
         func allowed(_ fraction: Double) -> Bool {
-            guard let (proposed, _) = previous.resizing(display: display, divider: divider, fraction: fraction)
-            else { return true }
-            let candidate = proposed.layout(for: display)
-            return constrained.allSatisfy { item in
-                guard let zoneFrame = candidate.region(item.zone, in: screen.usableBounds)?.frame else { return true }
-                let size = stackFrame(item.zone, zoneFrame: zoneFrame).size
-                return size.width >= item.limit.minimum.width - 1 && size.height >= item.limit.minimum.height - 1
-                    && size.width <= item.limit.maximum.width + 1 && size.height <= item.limit.maximum.height + 1
-            }
+            guard let candidate = layoutWithDivider(at: fraction) else { return true }
+            return constrained.allSatisfy { fits($0, candidate) }
         }
         if allowed(requested) { return requested }
-        var inside = current, outside = requested
+        // The layout may already be past a limit just learned (drag steps don't wait for windows): then the
+        // end of the range that lets every window fit is the side to come back from.
+        var anchor = current
+        if !allowed(current) {
+            // The nearest fraction, either side, where a valid layout lets every window fit.
+            func valid(_ fraction: Double) -> Bool {
+                guard let candidate = layoutWithDivider(at: fraction) else { return false }
+                return constrained.allSatisfy { fits($0, candidate) }
+            }
+            for step in 1...80 {
+                let delta = Double(step) * 0.01
+                if valid(current + delta) { anchor = current + delta; break }
+                if valid(current - delta) { anchor = current - delta; break }
+            }
+        }
+        // Held by a limit already known: say which window, once per drag (a drag's samples come within 2 s).
+        if let (proposed, _) = previous.resizing(display: display, divider: divider, fraction: requested) {
+            let now = ProcessInfo.processInfo.systemUptime
+            for item in constrained where !fits(item, proposed.layout(for: display)) {
+                guard now - (limitHoldLogged[item.id] ?? -.infinity) > 2 else { limitHoldLogged[item.id] = now; continue }
+                limitHoldLogged[item.id] = now
+                log.notice("Divider: held by pid \(self.windows[item.id]?.pid ?? 0, privacy: .public)'s window, whose known size limits are \(Int(item.limit.minimum.width), privacy: .public)x\(Int(item.limit.minimum.height), privacy: .public) to \(item.limit.maximum.width.isFinite ? "\(Int(item.limit.maximum.width))" : "any", privacy: .public)x\(item.limit.maximum.height.isFinite ? "\(Int(item.limit.maximum.height))" : "any", privacy: .public)")
+            }
+        }
+        var inside = anchor, outside = requested
         for _ in 0..<16 {
             let middle = (inside + outside) / 2
             if allowed(middle) { inside = middle } else { outside = middle }

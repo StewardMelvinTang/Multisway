@@ -132,10 +132,15 @@ extension WindowController {
                 pendingRecovery.insert(id)
                 return nil
             }
+            let byUser = movedByUser.contains(id)
+            // A window a divider drag is resizing may trail its zone, or stay at its minimum while the line moves
+            // on past it: it is fitted and checked when the drag ends (`refitStacks`), which also moves the line
+            // back to where it fits. Until then it keeps its place in its stack, never out of rotation for it.
+            if dragCatchUp.contains(id), !byUser,
+               ProcessInfo.processInfo.systemUptime - lastLinkedResize < Self.dragCatchUpLimit { return wasResized ? nil : observed }
             let stored = stacks.member(id)?.frame
             let zone = stacks.zone(of: id)
             let place = zone.flatMap(zonePlace)
-            let byUser = movedByUser.contains(id)
             let outcome = stacks.reconcile(id, observedFrame: observed, zoneFrame: place?.frame, movedByUser: byUser,
                                            answered: answersOwnWrite(id, observed: observed, zone: place?.frame),
                                            maximum: limit(for: id)?.maximum ?? CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
@@ -237,6 +242,10 @@ extension WindowController {
         verifiedFrames[id] = nil
         ownWrites[id] = nil
         unshown.remove(id)
+        dragCatchUp.remove(id)
+        dragWatches[id] = nil
+        dragFitRetries[id] = nil
+        limitHoldLogged[id] = nil
         guard let window = windows.removeValue(forKey: id) else { return }
         notifyStackChanged()
         guard let observer = observers[window.pid] else { return }

@@ -272,6 +272,11 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         moveItem.submenu = buildMoveMenu()
         moveItem.image = Self.menuSymbol("arrow.up.and.down.and.arrow.left.and.right")
         windows.stacksSummary = { [weak self] summaries in self?.stackSummaries = summaries }
+        windows.dividerSettled = { [weak self] previous, proposed, display, changed in
+            guard let self else { return }
+            self.acceptLinkedLayout(previous: previous, proposed: proposed, display: display, changed: changed)
+            if self.layoutSavePending { self.persistLayouts() }
+        }
         windows.selectionsChanged = { [weak self] selections in self?.stackBar.applySelections(selections) }
         let numbers = windows
         stackBar.readWindowNumbers = { done in numbers.selectedWindowNumbers(completion: done) }

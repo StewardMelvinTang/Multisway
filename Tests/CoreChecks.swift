@@ -29,6 +29,7 @@ struct CoreChecks {
         checkDockReveal()
         checkShrinkLeaves()
         checkShownMembers()
+        checkDragSizeWatch()
         checkDisplayLayouts()
         checkAudioOwners()
         checkScreenLock()
@@ -661,6 +662,120 @@ struct CoreChecks {
 
     /// Stacked windows under the Dock (Part 36), with this Mac's geometry: usable area 0,39 1800x1073 with
     /// the Dock shown, 0,39 1800x1130 with it hidden; left zone 607 wide.
+    static func checkDragSizeWatch() {
+        // Edge in the user's log: asked for less on every step, it answers after about half a second. Never a minimum.
+        var edge = DragSizeWatch(size: CGSize(width: 1113, height: 1043), at: 0)
+        var t = 0.0, width: CGFloat = 1113
+        for step in 1...40 {
+            t += 0.03
+            if step % 15 == 0 { width -= 20 }            // a late answer lands now and then
+            precondition(edge.observe(CGSize(width: width, height: 1043), asked: CGSize(width: width - 30, height: 1043), at: t) == nil)
+        }
+        // A window at its minimum (560): asked for less, it never changes. After 1.2 s, that is its minimum.
+        var minimum = DragSizeWatch(size: CGSize(width: 560, height: 1043), at: 0)
+        var found: CGSize?
+        t = 0
+        while found == nil, t < 3 {
+            t += 0.03
+            found = minimum.observe(CGSize(width: 560, height: 1043), asked: CGSize(width: 540, height: 1043), at: t)
+        }
+        precondition(found == CGSize(width: 560, height: 0) && t >= 1.2 && t < 1.3)
+        // Asked for more (the zone grows) or for the same size: never a minimum, however long it stays.
+        var growing = DragSizeWatch(size: CGSize(width: 900, height: 1043), at: 0)
+        for i in 1...80 { precondition(growing.observe(CGSize(width: 900, height: 1043), asked: CGSize(width: 950, height: 1043), at: Double(i) * 0.03) == nil) }
+        // Terminal's rows: asked a few points less than its row, it stays; that isn't asking for less (within 2 pt).
+        var rows = DragSizeWatch(size: CGSize(width: 700, height: 1039), at: 0)
+        for i in 1...80 { precondition(rows.observe(CGSize(width: 700, height: 1039), asked: CGSize(width: 700, height: 1040), at: Double(i) * 0.03) == nil) }
+        // A pause longer than a second between steps is a new drag: the clock starts over.
+        var paused = DragSizeWatch(size: CGSize(width: 560, height: 1043), at: 0)
+        precondition(paused.observe(CGSize(width: 560, height: 1043), asked: CGSize(width: 540, height: 1043), at: 0.8) == nil)
+        precondition(paused.observe(CGSize(width: 560, height: 1043), asked: CGSize(width: 540, height: 1043), at: 2.0) == nil)
+        precondition(paused.observe(CGSize(width: 560, height: 1043), asked: CGSize(width: 540, height: 1043), at: 3.0) == nil)
+        precondition(paused.observe(CGSize(width: 560, height: 1043), asked: CGSize(width: 540, height: 1043), at: 3.25) != nil)
+
+        // An app that applies each width asked `late` s after it was asked, in turn, never below `minimum`; with
+        // `newest`, each ask's timer applies the newest width asked by then instead (the test fixture's
+        // FIXTURE_LATE: half a second still, then it follows). A drag step every 0.03 s asks `widths` (nil: no
+        // step, the pointer rests). Returns when a minimum was found and when the window first sat at its minimum.
+        func drag(_ widths: [CGFloat?], late: Double, minimum: CGFloat, watch: inout DragSizeWatch,
+                  start: Double = 0, newest: Bool = false) -> (found: (time: Double, size: CGSize)?, stuck: Double?) {
+            var asks: [(time: Double, width: CGFloat)] = []
+            var pending: CGFloat?
+            var stuck: Double?
+            var current = watch.size.width
+            for (step, width) in widths.enumerated() {
+                let time = start + Double(step + 1) * 0.03
+                if newest {
+                    if let pendingWidth = pending, asks.contains(where: { $0.time <= time - late - 0.001 && $0.time > time - late - 0.031 }) {
+                        current = max(pendingWidth, minimum)
+                        pending = nil
+                    }
+                } else {
+                    current = max(asks.last { $0.time <= time - late - 0.001 }?.width ?? current, minimum)
+                }
+                if current == minimum, stuck == nil { stuck = time }
+                guard let width else { continue }
+                if let found = watch.observe(CGSize(width: current, height: 1043), asked: CGSize(width: width, height: 1043), at: time) {
+                    return ((time, found), stuck)
+                }
+                asks.append((time, width))
+                pending = width
+            }
+            return (nil, stuck)
+        }
+        // Claude in the user's log: it answers within a step, then stays at 600 while the line goes on. Its
+        // answers were timed on the way down, so 0.3 s at 600 is enough.
+        var quick = DragSizeWatch(size: CGSize(width: 900, height: 1043), at: 0)
+        let down = (1...80).map { CGFloat(900 - 10 * $0) }
+        let fast = drag(down, late: 0, minimum: 600, watch: &quick)
+        precondition(fast.found?.size == CGSize(width: 600, height: 0))
+        precondition(fast.found!.time - fast.stuck! >= 0.3 && fast.found!.time - fast.stuck! < 0.4)
+        precondition(quick.wait(at: fast.found!.time) == DragSizeWatch.quickest)
+        // The next drag (after a restart) knows it: a window already at its minimum is found as quickly.
+        quick.restart(size: CGSize(width: 600, height: 1043), at: 10)
+        let again = drag(Array(repeating: 560, count: 20), late: 0, minimum: 600, watch: &quick, start: 10)
+        precondition(again.found != nil && again.found!.time - 10 <= 0.4)
+        // Edge: in turn, about half a second late. Timed at that, it gets the full 1.2 s; never sooner, never
+        // before it is at its minimum.
+        var slow = DragSizeWatch(size: CGSize(width: 1100, height: 1043), at: 0)
+        let longDown = (1...200).map { CGFloat(1100 - 5 * $0) }
+        let edgeRun = drag(longDown, late: 0.45, minimum: 600, watch: &slow)
+        precondition(edgeRun.found?.size == CGSize(width: 600, height: 0))
+        precondition(edgeRun.found!.time - edgeRun.stuck! >= 1.2)
+        precondition(slow.wait(at: edgeRun.found!.time) == DragSizeWatch.confirm)
+        // Edge again, back and forth, a rest of 0.6 s, then on: always behind, never at a minimum (300 is never
+        // reached). A reversal times some answers short; the slowest is what counts.
+        var wiggle = DragSizeWatch(size: CGSize(width: 1100, height: 1043), at: 0)
+        var widths: [CGFloat?] = []
+        var w: CGFloat = 1100
+        for _ in 0..<30 { w -= 5; widths.append(w) }
+        for _ in 0..<15 { w += 5; widths.append(w) }
+        for _ in 0..<10 { w -= 5; widths.append(w) }
+        widths += Array(repeating: nil, count: 20)
+        for _ in 0..<60 { w -= 5; widths.append(w) }
+        precondition(drag(widths, late: 0.45, minimum: 300, watch: &wiggle).found == nil)
+        // An app that waits half a second, then takes the newest size asked and follows: its answers in the middle
+        // of a drag land within a step, but the wait at the start of each push is timed. Pushed, rested, pushed
+        // again: never at a minimum. (Timed from the newest ask of each size, it read as answering at once, and the
+        // second push's wait was taken for a minimum at 1044 in a live run.)
+        for rest in [0, 10, 20] {
+            var jumps = DragSizeWatch(size: CGSize(width: 1100, height: 1043), at: 0)
+            var pushes: [CGFloat?] = []
+            var jw: CGFloat = 1100
+            for _ in 0..<70 { jw -= 3; pushes.append(jw) }
+            pushes += Array(repeating: nil, count: rest)
+            for _ in 0..<70 { jw -= 3; pushes.append(jw) }
+            precondition(drag(pushes, late: 0.45, minimum: 300, watch: &jumps, newest: true).found == nil)
+            precondition(jumps.wait(at: 10) == DragSizeWatch.confirm)
+        }
+        // The same app at a 900 minimum: found, after the full 1.2 s.
+        var jumpsMin = DragSizeWatch(size: CGSize(width: 1100, height: 1043), at: 0)
+        let jumpRun = drag((1...120).map { CGFloat(1100 - 5 * $0) }, late: 0.45, minimum: 900, watch: &jumpsMin, newest: true)
+        precondition(jumpRun.found?.size == CGSize(width: 900, height: 0) && jumpRun.found!.time - jumpRun.stuck! >= 1.2)
+        // Not timed yet (fewer than three answers): the full wait.
+        precondition(DragSizeWatch(size: CGSize(width: 600, height: 1043), at: 0).wait(at: 0) == DragSizeWatch.confirm)
+    }
+
     static func checkShownMembers() {
         // One count for the tab bar and the room it takes: members that show as tabs.
         let zoneID = ZoneID(display: "d", key: "left")

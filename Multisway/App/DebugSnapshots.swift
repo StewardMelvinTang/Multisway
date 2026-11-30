@@ -1156,21 +1156,32 @@ enum DebugSnapshots {
                        let bounds = WindowDisplay.connected.first(where: { $0.id == display })?.usableBounds {
                         // "divider:main:0.55" drags that divider to the fraction in small steps, as the grip does.
                         let parts = step.split(separator: ":").map(String.init)
-                        guard parts.count == 3, let target = Double(parts[2]),
+                        guard parts.count >= 3, let target = Double(parts[2]),
                               let divider = app.selectedLayout.geometry(in: bounds).dividers.first(where: { parts[1] == "~" ? $0.id.count > 20 : $0.id.hasPrefix(parts[1]) }),
                               var fraction = Optional(divider.fraction)
                         else { continue }
                         print(String(format: "CMD %.4f %@ from %.4f", ProcessInfo.processInfo.systemUptime, step, fraction)); fflush(stdout)
                         var accepted: Double?
+                        var times: [Double] = [], short = 0
+                        let stepSize = parts.count > 3 ? (Double(parts[3]) ?? 0.004) : 0.004
                         while abs(target - fraction) > 0.0005 {
-                            fraction += max(-0.004, min(0.004, target - fraction))
+                            fraction += max(-stepSize, min(stepSize, target - fraction))
                             let requested = fraction
+                            let began = ProcessInfo.processInfo.systemUptime
                             accepted = await withCheckedContinuation { (done: CheckedContinuation<Double?, Never>) in
                                 app.resizeLayout(display: display, divider: divider.id, to: requested) { done.resume(returning: $0) }
                             }
+                            times.append((ProcessInfo.processInfo.systemUptime - began) * 1000)
+                            if let accepted, abs(accepted - requested) > 0.001 { short += 1; fraction = accepted }
+                            if short > 40 { break }
                             try? await Task.sleep(for: .milliseconds(12))
                         }
-                        print(String(format: "DIVIDER ended at %.4f", accepted ?? -1)); fflush(stdout)
+                        // As when the grip is released: windows the drag left behind are fitted.
+                        app.finishLayoutDrag()
+                        let sorted = times.sorted()
+                        print(String(format: "DIVIDER ended at %.4f; %d steps, %d short; step ms median %.0f, p90 %.0f, max %.0f",
+                                     accepted ?? -1, times.count, short, sorted.isEmpty ? 0 : sorted[sorted.count / 2],
+                                     sorted.isEmpty ? 0 : sorted[min(sorted.count - 1, sorted.count * 9 / 10)], sorted.last ?? 0)); fflush(stdout)
                         continue
                     }
                     if step == "quit" {

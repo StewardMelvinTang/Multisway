@@ -4,6 +4,8 @@ import AppKit
 // Hostile modes, for the windows listed in FIXTURE_HOSTILE (all windows when unset):
 //   FIXTURE_LATE=ms      a new size is applied ms later (Chromium, Electron); the move is immediate
 //   FIXTURE_LATESTART=s  FIXTURE_LATE only from that many seconds after launch (snap first, then be slow)
+//   FIXTURE_LATEORDER=1  with FIXTURE_LATE, every size asked is applied in turn, each that much later (an
+//                        Electron window catching up one drag step at a time), not only the newest
 //   FIXTURE_REVERT=ms    ms after a frame change from outside, the window goes back to its previous frame (once)
 //   FIXTURE_REVERTSIZE=ms ms after the window is made shorter from outside, it takes its old height back,
 //                        keeping its top-left corner (once per change)
@@ -84,9 +86,10 @@ final class HostileWindow: NSWindow {
             let now = NSRect(x: target.minX, y: top - frame.height, width: frame.width, height: frame.height)
             super.setFrame(now, display: flag)
             pendingSize = target.size
+            let asked = target.size, inOrder = env["FIXTURE_LATEORDER"] == "1"
             log("LATE \(title) asked \(Int(target.width))x\(Int(target.height)), applying in \(Int(late)) ms")
             DispatchQueue.main.asyncAfter(deadline: .now() + late / 1000) { [weak self] in
-                guard let self, let size = self.pendingSize else { return }
+                guard let self, let size = inOrder ? asked : self.pendingSize else { return }
                 self.pendingSize = nil
                 let top = self.frame.maxY
                 self.applying = true

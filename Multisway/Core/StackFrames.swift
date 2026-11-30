@@ -290,3 +290,122 @@ enum TabStrip {
         return min(max(stored, 0.2), 1.5)
     }
 }
+
+/// Tells, during a divider drag, a window at its minimum size from one that is only slow. Drag steps don't
+/// wait for windows, so each step reports the size the window has now and the size just asked. A window that
+/// stays at one size while every ask is smaller, for longer than it takes to answer (`wait`), is at its
+/// minimum in that dimension. Any change of size, an ask that isn't smaller, or a pause between steps (a new
+/// drag) starts over.
+///
+/// How long a window takes to answer is timed from its own changes of size, from the oldest ask it hadn't
+/// answered that the new size answers (lies between the old size and the new one): a window that applies
+/// every size in turn, half a second late, and one that waits half a second and then jumps to the newest size,
+/// are both timed at half a second. Asks it refused (below a minimum) are never between, so they time nothing.
+/// Most apps answer within a step and are believed after `quickest`; a slow one (Edge took about half a
+/// second), or one not timed yet, after up to `confirm`. The timings outlast a drag (`restart`), so the next
+/// drag already knows the window.
+struct DragSizeWatch: Equatable, Sendable {
+    /// The longest wait: for a window whose answers haven't been timed, or that answers slowly.
+    static let confirm: Double = 1.2
+    /// The shortest wait, for a window that answers within a step.
+    static let quickest: Double = 0.3
+    /// The wait is this many times the slowest answer timed.
+    static let margin: Double = 4
+    /// Answers timed in this long count; at least `timedAnswers` of them before any is trusted.
+    static let memory: Double = 120
+    static let timedAnswers = 3
+    /// Longer than this between two steps: a new drag.
+    static let gap: Double = 1.0
+
+    struct Ask: Equatable, Sendable {
+        var time: Double
+        var size: CGSize
+    }
+
+    struct Answer: Equatable, Sendable {
+        var time: Double
+        var took: Double
+    }
+
+    private(set) var size: CGSize
+    private(set) var changed: Double
+    private(set) var smallerWidthSince: Double?
+    private(set) var smallerHeightSince: Double?
+    private(set) var last: Double
+    private(set) var asks: [Ask] = []
+    /// Asks made up to this time are answered, or overtaken by a newer one the window took.
+    private(set) var answeredUntil = -Double.infinity
+    private(set) var answers: [Answer] = []
+
+    init(size: CGSize, at time: Double) {
+        self.size = size
+        changed = time
+        last = time
+    }
+
+    /// Starts over at `size` (a new drag, or a minimum just found), keeping what the window's answers took.
+    mutating func restart(size: CGSize, at time: Double) {
+        self.size = size
+        changed = time
+        last = time
+        smallerWidthSince = nil
+        smallerHeightSince = nil
+        asks.removeAll()
+        answeredUntil = time
+    }
+
+    /// How long a size must hold under smaller asks to be the window's minimum.
+    func wait(at time: Double) -> Double {
+        let timed = answers.filter { time - $0.time <= Self.memory }
+        guard timed.count >= Self.timedAnswers, let slowest = timed.map(\.took).max() else { return Self.confirm }
+        return min(Self.confirm, max(Self.quickest, Self.margin * slowest))
+    }
+
+    /// The minimum it has shown, when confirmed: the dimension(s) it wouldn't go below, the other one 0.
+    mutating func observe(_ now: CGSize, asked: CGSize, at time: Double) -> CGSize? {
+        let widthMoved = abs(now.width - size.width) > 2, heightMoved = abs(now.height - size.height) > 2
+        if time - last > Self.gap {
+            restart(size: now, at: time)
+        } else if widthMoved || heightMoved {
+            timeAnswer(from: size, to: now, at: time, width: widthMoved, height: heightMoved)
+            // The asks stay: a slow window's next size answers one of them.
+            size = now
+            changed = time
+            smallerWidthSince = nil
+            smallerHeightSince = nil
+        }
+        last = time
+        smallerWidthSince = asked.width < size.width - 2 ? (smallerWidthSince ?? time) : nil
+        smallerHeightSince = asked.height < size.height - 2 ? (smallerHeightSince ?? time) : nil
+        // Already at the size asked: nothing is waiting for an answer.
+        if abs(asked.width - now.width) <= 2, abs(asked.height - now.height) <= 2 { answeredUntil = time }
+        asks.append(Ask(time: time, size: asked))
+        asks.removeAll { time - $0.time > Self.confirm + Self.gap }
+        let wait = wait(at: time)
+        func held(_ since: Double?) -> Bool { since.map { time - max($0, changed) >= wait } ?? false }
+        let width = held(smallerWidthSince), height = held(smallerHeightSince)
+        guard width || height else { return nil }
+        return CGSize(width: width ? size.width : 0, height: height ? size.height : 0)
+    }
+
+    /// The window went from `old` to `new`: the oldest unanswered ask between the two (from just past `old` to
+    /// `new`, in each dimension that moved) says how long it took. It and every older ask count as answered from
+    /// then on, up to the oldest one at `new` itself when there is one.
+    private mutating func timeAnswer(from old: CGSize, to new: CGSize, at time: Double, width: Bool, height: Bool) {
+        func between(_ value: CGFloat, _ old: CGFloat, _ new: CGFloat) -> Bool {
+            new < old ? value >= new - 2 && value < old - 2 : value <= new + 2 && value > old + 2
+        }
+        let waiting = asks.filter {
+            $0.time > answeredUntil && (!width || between($0.size.width, old.width, new.width))
+                && (!height || between($0.size.height, old.height, new.height))
+        }
+        guard let oldest = waiting.first else { return }
+        answers.append(Answer(time: time, took: time - oldest.time))
+        answers.removeAll { time - $0.time > Self.memory }
+        if answers.count > 512 { answers.removeFirst(answers.count - 512) }
+        let taken = waiting.first {
+            (!width || abs($0.size.width - new.width) <= 2) && (!height || abs($0.size.height - new.height) <= 2)
+        }
+        answeredUntil = (taken ?? oldest).time
+    }
+}

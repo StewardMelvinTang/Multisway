@@ -456,6 +456,9 @@ extension WindowController {
     /// again (an app whose minimum is larger than the zone; a window under the Dock is asked again after
     /// this, not on every event).
     static let refitCooldown: TimeInterval = 10
+    /// How long after a divider drag's last step the windows it resized are still only checked by the drag's own
+    /// fitting (`refitStacks`), not by membership checks; well past the few seconds that fitting takes.
+    static let dragCatchUpLimit: TimeInterval = 5
     static let overflowRetries = 2
 
     /// Fits each member of the zones in `refitZones` to its zone, once: every window in its zone that isn't
@@ -468,56 +471,139 @@ extension WindowController {
         refitZones.removeAll()
         guard displaysAreReady, displaysAreCurrent, permissionAvailable(), let layout = settledLayouts else { return }
         var changed = false
+        var atMinimum: Set<WindowID> = []
+        // A new divider drag asked for meanwhile: what the last one left is checked when that one ends.
+        let steps = dragStepRequests.withLock { $0 }
+        let dragResumed = { [dragStepRequests] in dragStepRequests.withLock { $0 } != steps }
+        // Windows a drag left that haven't landed are looked at again, all after the shortest wait any asked for.
+        var lookAgain: (zones: Set<ZoneID>, delay: Int)?
+        defer {
+            if let lookAgain { scheduleRefit(lookAgain.zones, delay: lookAgain.delay) }
+            if !atMinimum.isEmpty, !dragResumed() { settleDraggedDivider(including: atMinimum) }
+        }
         let now = ProcessInfo.processInfo.systemUptime
+        // The windows in front during a drag go first: one found at its minimum moves the divider back, and the
+        // other members the drag left are then fitted once, to the zones they end up with.
+        var work: [(zone: ZoneID, display: WindowDisplay, zoneFrame: CGRect, id: WindowID)] = []
         for zone in zones {
             guard let display = settledDisplays.first(where: { $0.id == zone.display }),
                   let zoneFrame = layout.layout(for: display.id).region(zone, in: display.usableBounds)?.frame else { continue }
+            for member in stacks.members(in: zone) { work.append((zone, display, zoneFrame, member.id)) }
+        }
+        let fronts = work.filter { dragFront.contains($0.id) }
+        for (zone, display, zoneFrame, id) in fronts + work.filter({ !dragFront.contains($0.id) }) {
+            guard displaysAreCurrent else { return }
+            guard let member = stacks.member(id), stacks.zone(of: id) == zone else { continue }
             let target = stackFrame(zone, zoneFrame: zoneFrame)
-            for member in stacks.members(in: zone) {
-                guard displaysAreCurrent else { return }
-                guard !member.isResized, !pendingRecovery.contains(member.id), offscreen[member.id] == nil,
-                      let window = windows[member.id], case .frame(let observed) = frame(of: window) else { continue }
-                // Something else made it clearly smaller than its zone since it was placed (another tiler, macOS
-                // tiling): it leaves its stack where it is, rather than being fitted back.
-                if StackFrames.isInZone(observed, zone: zoneFrame),
-                   StackFrames.leavesByShrinking(observed, placed: member.placed, zone: zoneFrame,
-                                                 maximum: limit(for: member.id)?.maximum ?? CGSize(width: CGFloat.infinity, height: CGFloat.infinity)),
-                   !answersOwnWrite(member.id, observed: observed, zone: zoneFrame) {
-                    _ = reconcile(member.id)
+            // A member a divider drag left behind is fitted wherever it is (its zone may have halved). Taken off
+            // the drag's list first, so the checks below (and `reconcile`) treat it as usual.
+            let leftByDrag = dragCatchUp.remove(member.id) != nil
+            if leftByDrag, dragResumed() {
+                dragCatchUp.insert(member.id)
+                continue
+            }
+            // The divider is about to move back for a window in front at its minimum: fitted after that.
+            if leftByDrag, !atMinimum.isEmpty, zone.display == lastDividerDrag?.display {
+                dragCatchUp.insert(member.id)
+                lookAgain = ((lookAgain?.zones ?? []).union([zone]), min(lookAgain?.delay ?? 150, 150))
+                continue
+            }
+            guard !member.isResized, !pendingRecovery.contains(member.id), offscreen[member.id] == nil,
+                  let window = windows[member.id], case .frame(let observed) = frame(of: window) else { continue }
+            // Something else made it clearly smaller than its zone since it was placed (another tiler, macOS
+            // tiling): it leaves its stack where it is, rather than being fitted back.
+            if StackFrames.isInZone(observed, zone: zoneFrame),
+               StackFrames.leavesByShrinking(observed, placed: member.placed, zone: zoneFrame,
+                                             maximum: limit(for: member.id)?.maximum ?? CGSize(width: CGFloat.infinity, height: CGFloat.infinity)),
+               !answersOwnWrite(member.id, observed: observed, zone: zoneFrame) {
+                _ = reconcile(member.id)
+                changed = true
+                continue
+            }
+            let goal = fittedFrame(for: member.id, zone: target, within: zoneFrame, on: display)
+            guard leftByDrag ? StackFrames.needsRefit(observed, goal: goal, usable: display.usableBounds)
+                             : StackFrames.shouldRefit(observed, goal: goal, zone: zoneFrame, usable: display.usableBounds) else {
+                // At its frame: nothing left to check for this drag.
+                dragFitRetries[member.id] = nil
+                dragFront.remove(member.id)
+                if !observed.matchesWindowFrame(member.frame), StackFrames.isInZone(observed, zone: zoneFrame) {
+                    stacks.updateFrame(of: member.id, in: zone, to: observed)
                     changed = true
+                }
+                continue
+            }
+            if let failed = lastRefit[member.id], now - failed < Self.refitCooldown { continue }
+            if hasRefused(member.id, target: target, observed: observed) { continue }
+            // How long the window in front takes to answer, when the drag timed it (`DragSizeWatch`).
+            let answerWait = dragWatches[member.id].map { $0.wait(at: now) } ?? DragSizeWatch.confirm
+            let quick = answerWait < DragSizeWatch.confirm
+            if leftByDrag, dragFront.contains(member.id), quick || (dragFitRetries[member.id] ?? 0) >= 2 {
+                // The window in front during the drag: at once for one that answers quickly, given as long as
+                // its answers take; for a slow one (or one not timed), after two quick looks 0.6 s apart, given
+                // 0.6 s more. One that still keeps a larger size is at its minimum: that is learned, and the
+                // divider goes back to where it fits (a quick drag can pass a minimum before the drag can tell).
+                dragFront.remove(member.id)
+                dragFitRetries[member.id] = nil
+                let result = placeConfirmed(window, from: observed, at: goal, usable: display.usableBounds,
+                                            context: "after drag", patience: quick ? answerWait : 0.6,
+                                            interrupted: dragResumed)
+                if result.placed == nil, dragResumed() {
+                    // A new drag began: this window is checked again when that one ends.
+                    dragCatchUp.insert(member.id)
+                    dragFront.insert(member.id)
                     continue
                 }
-                let goal = fittedFrame(for: member.id, zone: target, within: zoneFrame, on: display)
-                guard StackFrames.shouldRefit(observed, goal: goal, zone: zoneFrame, usable: display.usableBounds) else {
-                    if !observed.matchesWindowFrame(member.frame), StackFrames.isInZone(observed, zone: zoneFrame) {
-                        stacks.updateFrame(of: member.id, in: zone, to: observed)
-                        changed = true
-                    }
-                    continue
-                }
-                if let failed = lastRefit[member.id], now - failed < Self.refitCooldown { continue }
-                if hasRefused(member.id, target: target, observed: observed) { continue }
-                let result = placeConfirmed(window, from: observed, at: goal, usable: display.usableBounds, context: "refit")
                 if let placed = result.placed {
-                    lastRefit[member.id] = nil
-                    refusals[member.id] = nil
                     stacks.updateFrame(of: member.id, in: zone, to: placed)
+                } else if let obtained = result.obtained,
+                          obtained.width > goal.width + Self.stepTolerance || obtained.height > goal.height + Self.stepTolerance {
+                    learnMinimum(member.id, CGSize(width: obtained.width > goal.width + Self.stepTolerance ? obtained.width : 0,
+                                                   height: obtained.height > goal.height + Self.stepTolerance ? obtained.height : 0))
+                    atMinimum.insert(member.id)
                 } else if let obtained = result.obtained {
-                    // The app keeps a size of its own (a minimum, or a size it won't change). Keep what it
-                    // allows, at the zone's corner, and don't ask again until its frame or the zone changes.
-                    lastRefit[member.id] = now
-                    learnLimit(member.id, requested: goal.size, actual: obtained.size, minimumOnly: true)
-                    let kept = StackFrames.keptSizeFrame(size: obtained.size, target: target, zone: zoneFrame, on: display)
-                    let settled = obtained.matchesWindowFrame(kept) ? obtained
-                        : place(window, from: obtained, at: kept, rollback: false) ?? readFrame(of: window) ?? obtained
-                    stacks.updateFrame(of: member.id, in: zone, to: settled)
-                    refusals[member.id] = (target, settled)
-                    if StackFrames.overflows(settled, usable: display.usableBounds) {
-                        log.notice("Fit: pid \(window.pid, privacy: .public)'s window in \(zone.keys.joined(separator: "+"), privacy: .public) is taller or wider than the room it has (\(Self.text(settled), privacy: .public)); its app kept that size")
-                    }
+                    stacks.updateFrame(of: member.id, in: zone, to: obtained)
                 }
                 changed = true
+                continue
             }
+            if leftByDrag, (dragFitRetries[member.id] ?? 0) < 2 {
+                // After a drag: asked without waiting, so the next drag never waits behind a slow app (which may
+                // still be working through the drag's sizes). One that hasn't landed is looked at again a second
+                // later; only the third look waits for it and concludes anything about its size.
+                // Written without waiting; the next look (0.6 s or 1 s on) sees whether it landed.
+                _ = submitInteractiveFrame(goal, of: window, from: observed, canMove: true, canResize: true)
+                dragFitRetries[member.id, default: 0] += 1
+                dragCatchUp.insert(member.id)
+                let delay = dragFront.contains(member.id) ? 600 : 1_000
+                lookAgain = ((lookAgain?.zones ?? []).union([zone]), min(lookAgain?.delay ?? delay, delay))
+                continue
+            }
+            dragFitRetries[member.id] = nil
+            let result = placeConfirmed(window, from: observed, at: goal, usable: display.usableBounds, context: "refit",
+                                        interrupted: leftByDrag ? dragResumed : nil)
+            if leftByDrag, result.placed == nil, dragResumed() {
+                dragCatchUp.insert(member.id)
+                continue
+            }
+            if let placed = result.placed {
+                lastRefit[member.id] = nil
+                refusals[member.id] = nil
+                stacks.updateFrame(of: member.id, in: zone, to: placed)
+            } else if let obtained = result.obtained {
+                // The app keeps a size of its own (a minimum, or a size it won't change). Keep what it
+                // allows, at the zone's corner, and don't ask again until its frame or the zone changes.
+                lastRefit[member.id] = now
+                learnLimit(member.id, requested: goal.size, actual: obtained.size, minimumOnly: true)
+                let kept = StackFrames.keptSizeFrame(size: obtained.size, target: target, zone: zoneFrame, on: display)
+                let settled = obtained.matchesWindowFrame(kept) ? obtained
+                    : place(window, from: obtained, at: kept, rollback: false) ?? readFrame(of: window) ?? obtained
+                stacks.updateFrame(of: member.id, in: zone, to: settled)
+                refusals[member.id] = (target, settled)
+                if StackFrames.overflows(settled, usable: display.usableBounds) {
+                    log.notice("Fit: pid \(window.pid, privacy: .public)'s window in \(zone.keys.joined(separator: "+"), privacy: .public) is taller or wider than the room it has (\(Self.text(settled), privacy: .public)); its app kept that size")
+                }
+            }
+            changed = true
         }
         if changed { notifyStackChanged() }
     }
@@ -533,6 +619,44 @@ extension WindowController {
     /// Every stack is fitted to its zone again (a divider drag ended, the displays settled).
     func refitAllStacks(delay: Int = 40) {
         queue.async { self.scheduleRefit(Set(self.stacks.occupiedZones), delay: delay) }
+    }
+
+    /// After a drag, a window in front turned out to be at its minimum in the zone it was left with: the dragged
+    /// divider goes back as far as needed for every window with a known limit to fit, and the app saves that.
+    func settleDraggedDivider(including atMinimum: Set<WindowID>) {
+        guard let drag = lastDividerDrag, let layouts = settledLayouts, displaysAreReady,
+              let current = dividerFraction(display: drag.display, divider: drag.divider, in: layouts, displays: settledDisplays)
+        else { return }
+        let fits = feasibleFraction(current, display: drag.display, divider: drag.divider, from: layouts,
+                                    displays: settledDisplays, including: atMinimum)
+        guard abs(fits - current) > 0.0005,
+              let (proposed, changedLayout) = layouts.resizing(display: drag.display, divider: drag.divider, fraction: fits)
+        else {
+            log.notice("Divider: a window in front is at its minimum after the drag, but no position of the divider at \(String(format: "%.3f", current), privacy: .public) lets it fit")
+            return
+        }
+        let revision = displayState.withLock { $0.revision }
+        guard applyLinkedResize(from: layouts, to: proposed, displays: settledDisplays, revision: revision) == .applied else { return }
+        log.notice("Divider: moved back from \(String(format: "%.3f", current), privacy: .public) to \(String(format: "%.3f", fits), privacy: .public) after the drag, so the window in front fits at its minimum size")
+        dragFront.removeAll()
+        let display = drag.display, settled = dividerSettled
+        DispatchQueue.main.async { settled?(layouts, proposed, display, changedLayout) }
+        scheduleRefit(Set(stacks.occupiedZones.filter { $0.display == display }), delay: 120)
+    }
+
+    /// A divider drag ended: every member it touched is fitted and checked (`refitStacks`), and the size watch
+    /// starts over for the next drag.
+    func fitDragCatchUp(delay: Int = 120) {
+        queue.async {
+            // The next drag starts its watch over; what each window's answers took is kept.
+            let now = ProcessInfo.processInfo.systemUptime
+            for (id, var watch) in self.dragWatches {
+                watch.restart(size: watch.size, at: now)
+                self.dragWatches[id] = watch
+            }
+            let zones = Set(self.dragCatchUp.compactMap { self.stacks.zone(of: $0) })
+            if !zones.isEmpty { self.scheduleRefit(zones, delay: delay) }
+        }
     }
 }
 
