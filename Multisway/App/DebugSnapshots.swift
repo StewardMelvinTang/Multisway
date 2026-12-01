@@ -548,8 +548,9 @@ enum DebugSnapshots {
                     if step.hasPrefix("pressactivate:") {
                         // "pressactivate:x;y": holds the mouse down at that point (a title bar), activates the app
                         // with all its windows meanwhile, and lets go 300 ms later.
+                        // A third number is how long the button stays down after the activation (300 ms without one).
                         let parts = step.dropFirst(14).split(separator: ";").compactMap { Double($0) }
-                        guard parts.count == 2 else { continue }
+                        guard parts.count >= 2 else { continue }
                         let point = CGPoint(x: parts[0], y: parts[1])
                         let back = CGEvent(source: nil)?.location
                         print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
@@ -557,7 +558,7 @@ enum DebugSnapshots {
                         CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
                         try? await Task.sleep(for: .milliseconds(40))
                         NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateAllWindows])
-                        try? await Task.sleep(for: .milliseconds(300))
+                        try? await Task.sleep(for: .milliseconds(parts.count >= 3 ? Int(parts[2]) : 300))
                         CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
                         if let back { CGWarpMouseCursorPosition(back) }
                         try? await Task.sleep(for: .milliseconds(300))
@@ -650,6 +651,15 @@ enum DebugSnapshots {
                         // apps' windows (#number), every 5 ms. Later steps run alongside.
                         let seconds = Double(step.dropFirst(7)) ?? 5
                         print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        // Each test window's number, app and place, to name the numbers in the lines that follow.
+                        for info in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [] {
+                            guard (info[kCGWindowLayer as String] as? Int) == 0, let number = info[kCGWindowNumber as String] as? Int,
+                                  let owner = info[kCGWindowOwnerPID as String] as? pid_t, testPIDs.contains(owner),
+                                  let frame = (info[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) })
+                            else { continue }
+                            print("WINLIST \(number) pid \(owner) x \(Int(frame.minX)) w \(Int(frame.width))")
+                        }
+                        fflush(stdout)
                         Task { @MainActor in
                             let end = ProcessInfo.processInfo.systemUptime + seconds
                             var last = ""
@@ -1082,13 +1092,96 @@ enum DebugSnapshots {
                            let list = value as? [AXUIElement],
                            let window = list.first(where: { item in
                                var name: CFTypeRef?
-                               return AXUIElementCopyAttributeValue(item, kAXTitleAttribute as CFString, &name) == .success
-                                   && (name as? String) == title
+                               guard AXUIElementCopyAttributeValue(item, kAXTitleAttribute as CFString, &name) == .success,
+                                     let actual = name as? String else { return false }
+                               // "E-2*": a title that starts with E-2.
+                               return title.hasSuffix("*") ? actual.hasPrefix(String(title.dropLast())) : actual == title
                            }) {
                             _ = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
                             _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
                             NSRunningApplication(processIdentifier: pid)?.activate(options: [])
                             _ = AXUIElementSetAttributeValue(window, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                        }
+                        try? await Task.sleep(for: .milliseconds(400))
+                        continue
+                    }
+                    if step.hasPrefix("display:"), let index = Int(step.dropFirst(8)), WindowDisplay.connected.indices.contains(index) {
+                        // "display:2": the zone steps that follow (snaptitle, tabdrag and the others) work on that
+                        // connected display, so a test can run on a display the user isn't working on.
+                        app.layoutDisplayID = WindowDisplay.connected[index].id
+                        print("DISPLAY \(index) \(WindowDisplay.name(of: WindowDisplay.connected[index].id)) usable \(WindowDisplay.connected[index].usableBounds)"); fflush(stdout)
+                        continue
+                    }
+                    if step.hasPrefix("choosethen:") {
+                        // "choosethen:X-1:X-2:40[:80]": a tab click on X-1; 40 ms later the app's focus goes to its
+                        // window X-2 from outside Multisway, as an app passing over the window it used last would
+                        // do; with a fourth part, back to X-1 that many ms after that.
+                        let parts = step.split(separator: ":").map(String.init)
+                        guard parts.count >= 4, let wait = Int(parts[3]) else { continue }
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        @MainActor func focusFromOutside(_ title: String) {
+                            var value: CFTypeRef?
+                            guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXWindowsAttribute as CFString, &value) == .success,
+                                  let window = (value as? [AXUIElement])?.first(where: { item in
+                                      var name: CFTypeRef?
+                                      return AXUIElementCopyAttributeValue(item, kAXTitleAttribute as CFString, &name) == .success
+                                          && (name as? String) == title
+                                  }) else { return }
+                            _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                            _ = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+                            _ = AXUIElementSetAttributeValue(window, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                        }
+                        // "choosethen:500;600:X-2:200": a real click at that point instead of the tab click.
+                        let point = parts[1].split(separator: ";").compactMap { Double($0) }
+                        if point.count == 2 {
+                            let at = CGPoint(x: point[0], y: point[1])
+                            let pointer = CGEvent(source: nil)?.location
+                            if refusesPress(at: at) { continue }
+                            // The same press as the "click:" step (60 ms down), so the two can be compared.
+                            for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                                CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
+                                try? await Task.sleep(for: .milliseconds(60))
+                            }
+                            if let pointer { CGWarpMouseCursorPosition(pointer) }
+                            print("CHOOSETHEN clicked; in front: \(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)"); fflush(stdout)
+                        } else {
+                            app.windows.debugChooseTab(pid: pid, title: parts[1], origin: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+                        }
+                        try? await Task.sleep(for: .milliseconds(wait))
+                        focusFromOutside(parts[2])
+                        if parts.count >= 5, let back = Int(parts[4]), point.count != 2 {
+                            try? await Task.sleep(for: .milliseconds(back))
+                            focusFromOutside(parts[1])
+                        }
+                        try? await Task.sleep(for: .milliseconds(700))
+                        continue
+                    }
+                    if step.hasPrefix("axswitch:") {
+                        // "axswitch:rmfa:X-1": brings that window forward from outside Multisway with the calls in that
+                        // order (r raise, m main, f focused, a activate its app, w wait 30 ms), to compare what its app
+                        // focuses on the way.
+                        let parts = step.split(separator: ":").map(String.init)
+                        guard parts.count == 3 else { continue }
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        let element = AXUIElementCreateApplication(pid)
+                        var value: CFTypeRef?
+                        if AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
+                           let list = value as? [AXUIElement],
+                           let window = list.first(where: { item in
+                               var name: CFTypeRef?
+                               return AXUIElementCopyAttributeValue(item, kAXTitleAttribute as CFString, &name) == .success
+                                   && (name as? String) == parts[2]
+                           }) {
+                            for call in parts[1] {
+                                switch call {
+                                case "r": _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                                case "m": _ = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+                                case "f": _ = AXUIElementSetAttributeValue(window, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                                case "a": NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+                                case "w": try? await Task.sleep(for: .milliseconds(30))
+                                default: break
+                                }
+                            }
                         }
                         try? await Task.sleep(for: .milliseconds(400))
                         continue

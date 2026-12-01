@@ -222,6 +222,11 @@ extension WindowController {
                 self.clearDrag(token)
                 return
             }
+            if let native = self.nativeDrag, native.token == token {
+                // The button is up: stacks the press's app covered as it came forward are put right now.
+                self.nativeDragReleased = token
+                self.coverAfterPress(native.pid)
+            }
             let generation = self.focusGeneration
             // The session tap sees mouse-up before the target app. Give the
             // native drag one frame to commit before writing our snap frame.
@@ -352,10 +357,13 @@ extension WindowController {
         if let native = nativeDrag, native.token == token {
             nativeDrag = nil
             for id in windows.keys.filter({ nativeDragMatches(native, id: $0) }) { reconcileMovedByUser(id) }
+            // Ended without a release seen here (cancelled, or replaced by a new press).
+            if nativeDragReleased != token { coverAfterPress(native.pid) }
         }
         guard let drag = dragTarget, drag.token == token else { return }
         dragTarget = nil
         if let id = id(for: drag.window) { reconcileMovedByUser(id) }
+        coverAfterPress(drag.window.pid)
     }
 
     func reconcileMovedByUser(_ id: WindowID) {

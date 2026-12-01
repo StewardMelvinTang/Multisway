@@ -21,6 +21,7 @@ struct CoreChecks {
         checkZoneSplit()
         checkCombineZones()
         checkStackCover()
+        checkFocusIntent()
         checkStackParking()
         checkTabLift()
         checkStackReliability()
@@ -1338,6 +1339,12 @@ struct CoreChecks {
                                                                    .init(id: hiddenFinder, pid: 2, frame: zoneA, isResized: true)])
         precondition(StackCover.selectionsToRaise([resized], onScreen: finderFront, activated: 2, focused: finderB).isEmpty)
         precondition(StackCover.selectionsToRaise([a], onScreen: [(2, zoneA)], activated: 2, focused: finderB).isEmpty)
+        // Whether anything of an app could come forward over another app's selection at all: Finder's hidden
+        // window behind Notes can; nothing of Notes or of a third app can; a window out of rotation can't.
+        precondition(StackCover.atRisk([a, b], activated: 2) && !StackCover.atRisk([a, b], activated: 1))
+        precondition(!StackCover.atRisk([a, b], activated: 3) && !StackCover.atRisk([b], activated: 2))
+        precondition(!StackCover.atRisk([resized], activated: 2) && !StackCover.atRisk([], activated: 2))
+        precondition(!StackCover.atRisk([StackCover.Stack(selected: nil, members: a.members)], activated: 2))
         // Each decision has its reason (for the log).
         precondition(StackCover.decide(a, onScreen: finderFront, activated: 2, focused: finderB) == .raise(notes))
         precondition(StackCover.decide(a, onScreen: fine, activated: 2, focused: finderB) == .alreadyCovered)
@@ -1359,6 +1366,65 @@ struct CoreChecks {
         precondition(StackCover.selectionToRestore(adoption, current: notes, activated: 2, focused: finderB, now: 100.2) == nil)
         precondition(StackCover.selectionToRestore(adoption, current: hiddenFinder, activated: 2, focused: finderB, now: 101.5) == nil)
         precondition(StackCover.selectionToRestore(nil, current: hiddenFinder, activated: 2, focused: finderB, now: 100.2) == nil)
+    }
+
+    static func checkFocusIntent() {
+        // Finder (pid 2) has F1 in a stack on one display and F2 hidden in a stack on another, behind Code (pid 1).
+        let big = CGRect(x: 0, y: 30, width: 999, height: 1053), mac = CGRect(x: -1800, y: 1070, width: 686, height: 1100)
+        let f1 = WindowID(), f2 = WindowID()
+        // Multisway switches to F1. While that is under way, Finder's focus on F2 is its own doing: ignored.
+        var switching = FocusIntent(pid: 2, window: f1, source: .switching, at: 100)
+        precondition(switching.verdict(pid: 2, window: f2, frame: mac, at: 100.02) == .ignore)
+        precondition(switching.verdict(pid: 2, window: f2, frame: mac, at: 100.3) == .ignore)
+        // The window being switched to is followed, and so is any other app's.
+        precondition(switching.verdict(pid: 2, window: f1, frame: big, at: 100.02) == .follow)
+        precondition(switching.verdict(pid: 1, window: f2, frame: mac, at: 100.02) == .follow)
+        // A switch that never confirms stops counting.
+        precondition(switching.verdict(pid: 2, window: f2, frame: mac, at: 101.1) == .follow)
+        precondition(!switching.isLive(at: 101.1) && switching.isLive(at: 100.9) && !switching.isLive(at: 99))
+        // Confirmed: focus on F2 soon after is held to see whether it lasts; later it is the user's choice.
+        switching.confirm(at: 100.18)
+        precondition(switching.verdict(pid: 2, window: f2, frame: mac, at: 100.3) == .settle)
+        precondition(switching.verdict(pid: 2, window: f2, frame: mac, at: 100.9) == .follow)
+        // The first confirmation counts.
+        switching.confirm(at: 100.7)
+        precondition(switching.confirmed == 100.18)
+
+        // A click on F1: focus on F2 within a second is held; on F1 itself, followed.
+        let click = FocusIntent(pid: 2, window: f1, frame: big, source: .click, at: 200)
+        precondition(click.verdict(pid: 2, window: f2, frame: mac, at: 200.05) == .settle)
+        precondition(click.verdict(pid: 2, window: f1, frame: big, at: 200.05) == .follow)
+        precondition(click.verdict(pid: 2, window: f2, frame: mac, at: 201.2) == .follow)
+        // A click on a window Multisway can't name: one at the clicked frame is taken as the clicked one.
+        let unnamed = FocusIntent(pid: 2, window: nil, frame: big, source: .click, at: 200)
+        precondition(unnamed.verdict(pid: 2, window: f1, frame: big.offsetBy(dx: 2, dy: -1), at: 200.05) == .follow)
+        precondition(unnamed.verdict(pid: 2, window: f2, frame: mac, at: 200.05) == .settle)
+        precondition(unnamed.verdict(pid: 2, window: f2, frame: nil, at: 200.05) == .settle)
+
+        // What a cover pass takes as the focused window: the one meant while focus passes over another.
+        let live = FocusIntent(pid: 2, window: f1, source: .switching, at: 100)
+        precondition(FocusIntent.coverFocus(live, pid: 2, reported: f2, frame: mac, at: 100.05) == f1)
+        precondition(FocusIntent.coverFocus(live, pid: 2, reported: f1, frame: big, at: 100.05) == f1)
+        precondition(FocusIntent.coverFocus(live, pid: 2, reported: nil, frame: nil, at: 100.05) == nil)
+        precondition(FocusIntent.coverFocus(live, pid: 2, reported: f2, frame: mac, at: 101.5) == f2)
+        precondition(FocusIntent.coverFocus(nil, pid: 2, reported: f2, frame: mac, at: 100.05) == f2)
+        precondition(FocusIntent.coverFocus(unnamed, pid: 2, reported: f2, frame: mac, at: 200.05) == nil)
+        precondition(FocusIntent.coverFocus(click, pid: 2, reported: f2, frame: mac, at: 200.05) == f1)
+        // The window to keep on top: only for a switch, while it counts.
+        precondition(live.switchTarget(pid: 2, at: 100.05) == f1 && live.switchTarget(pid: 1, at: 100.05) == nil)
+        precondition(live.switchTarget(pid: 2, at: 101.5) == nil && click.switchTarget(pid: 2, at: 200.05) == nil)
+        // Once the switch is confirmed nothing is pulled back to its window any more.
+        precondition(switching.switchTarget(pid: 2, at: 100.5) == nil && switching.switchTarget(pid: 2, at: 100.9) == nil)
+        // A click on one of the app's windows after the switch began ends it; one before doesn't.
+        precondition(live.isSuperseded(byClickAt: 100.2) && !live.isSuperseded(byClickAt: 99.8) && !click.isSuperseded(byClickAt: 300))
+
+        // With the passing focus set aside, the stack F2 is hidden in is covered again, not left alone.
+        let code = WindowID()
+        let macStack = StackCover.Stack(selected: code, members: [.init(id: code, pid: 1, frame: mac), .init(id: f2, pid: 2, frame: mac)])
+        let cameForward: [(pid: Int32, frame: CGRect)] = [(2, big), (2, mac), (1, mac)]
+        precondition(StackCover.decide(macStack, onScreen: cameForward, activated: 2, focused: f2) == .holdsFocused)
+        let taken = FocusIntent.coverFocus(live, pid: 2, reported: f2, frame: mac, at: 100.05)
+        precondition(StackCover.decide(macStack, onScreen: cameForward, activated: 2, focused: taken) == .raise(code))
     }
 
     static func checkCombineZones() {

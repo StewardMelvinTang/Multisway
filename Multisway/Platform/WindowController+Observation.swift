@@ -40,10 +40,16 @@ extension WindowController {
                 if notification == kAXFocusedWindowChangedNotification { self.adoptWindowOnQueue(element) }
                 self.queue.asyncAfter(deadline: .now() + .milliseconds(350)) { self.adoptWindowOnQueue(element) }
                 if notification == kAXFocusedWindowChangedNotification {
-                    // Focus moved to another window of an app Multisway watches: mark it in its stack.
-                    if let window = self.windows.values.first(where: { CFEqual($0.element, element) }),
-                       self.selectFocusedWindow(window, source: "focused window changed") {
-                        self.pendingFocus = nil
+                    // Focus moved to another window of an app Multisway watches: mark it in its stack. Only while
+                    // it is still that app's focused window: when the focus has left it again by now, the app was
+                    // passing over it, and the report of where it went follows.
+                    if let window = self.windows.values.first(where: { CFEqual($0.element, element) }) {
+                        if let current = self.attribute(self.application(window.pid), kAXFocusedWindowAttribute, as: AXUIElement.self),
+                           !CFEqual(current, element) {
+                            self.log.debug("Focus: pid \(window.pid, privacy: .public) reported a window as focused that no longer is; not acted on")
+                        } else {
+                            self.selectFocusedWindow(window, source: "focused window changed")
+                        }
                     }
                     // The app may have brought other windows forward with it, over a stack's selection.
                     var pid: pid_t = 0

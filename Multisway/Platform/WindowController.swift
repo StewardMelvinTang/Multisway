@@ -200,6 +200,9 @@ final class WindowController: @unchecked Sendable {
     var menuTarget: (token: UUID, window: Window?)?
     var dragTarget: DragTarget?
     var nativeDrag: NativeDragTarget?
+    /// The title-bar press whose mouse button has gone up (its token), while what it did is still being
+    /// worked out: from the release on it no longer holds anything back.
+    var nativeDragReleased: UUID?
     var edgeResize: EdgeResize?
     var focusGeneration = 0
     struct DisplayState {
@@ -248,9 +251,18 @@ final class WindowController: @unchecked Sendable {
     /// Each stack's selected window, sent as soon as it changes so the tabs' highlight moves at once,
     /// before the slower refresh that reads window titles. Set once at launch.
     var selectionsChanged: (@MainActor @Sendable ([ZoneID: WindowID]) -> Void)?
-    /// A switch in progress (stack window being focused). Until it settles, the window order on screen
-    /// still shows the previous window in front, so it must not move the selection back.
-    var pendingFocus: (zone: ZoneID, until: TimeInterval)?
+    /// Zones whose selection just changed by a switch or a focus report, and until when (uptime). The window
+    /// order on screen can still show the window from before in front, so the visibility check doesn't move the
+    /// selection back to it. An entry goes as soon as the screen shows the selection in front (the same
+    /// evidence the check reads), or when its time is up: then what is on screen wins.
+    var settling: [ZoneID: TimeInterval] = [:]
+    static let settleLimit: TimeInterval = 1.0
+    /// Multisway's own switch, under way or just confirmed (`FocusIntent`): the app's focus on another of its
+    /// windows meanwhile is not the user choosing that window.
+    var switchIntent: FocusIntent?
+    /// A stacked window that got the focus while its app came forward for another of its windows, waiting to
+    /// see whether that focus lasts (`considerSiblingFocus`).
+    var pendingSiblingFocus: (id: WindowID, token: UUID)?
     /// Keeping stacks covered (`keepStacksCovered`): the latest request, and for a moment after an app
     /// became active, which app and focused window, so the visibility check doesn't select that app's
     /// other windows that came forward with it.
@@ -385,10 +397,33 @@ final class WindowController: @unchecked Sendable {
 
     /// Makes `window` its stack's selection, when it is a stacked window in its zone. Used when focus
     /// moves by any route: ⌘-Tab, the Dock, a click, or Multisway's own switching.
+    ///
+    /// Not while its app is only passing over it: as an app comes forward for one of its windows (a switch
+    /// by Multisway, or a click on that window), it often focuses the window it used last for a moment
+    /// (`FocusIntent`). During Multisway's own switch that is ignored, and the switch decides when it ends;
+    /// after a click or a switch just confirmed, the window is selected only if the focus stays on it
+    /// (`considerSiblingFocus`). `settled`: that has been waited for, or doesn't apply.
     @discardableResult
-    func selectFocusedWindow(_ window: Window, source: String) -> Bool {
+    func selectFocusedWindow(_ window: Window, source: String, settled: Bool = false) -> Bool {
         guard let id = id(for: window), let zone = stacks.zone(of: id), stacks.member(id)?.isResized == false,
               stacks.selectedWindow(in: zone) != id else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        if !settled, let intent = focusIntent(for: window.pid, at: now) {
+            switch intent.verdict(pid: window.pid, window: id, frame: stacks.member(id)?.frame, at: now) {
+            case .follow:
+                break
+            case .ignore:
+                log.notice("Focus: pid \(window.pid, privacy: .public)'s window in \(zone.keys.joined(separator: "+").prefix(8), privacy: .public) has the focus for a moment while Multisway switches to another of its windows (\(source, privacy: .public)); its stack keeps its selection")
+                return false
+            case .settle:
+                // A parked window has its own rule for this (`considerParkedFocus`, below).
+                if !(parkingEnabled && offscreen[id] != nil) {
+                    considerSiblingFocus(window, id: id, in: zone, source: source,
+                                         after: intent.source == .click ? "a click on another of its windows" : "a switch to another of its windows")
+                    return false
+                }
+            }
+        }
         // A parked window that gets focus from outside comes in only once that focus has settled
         // (`considerParkedFocus`): an app can focus its last window for a moment before the one clicked.
         if parkingEnabled, offscreen[id] != nil {
@@ -397,7 +432,77 @@ final class WindowController: @unchecked Sendable {
         }
         log.notice("Focus: pid \(window.pid, privacy: .public)'s window is now the selection in \(zone.keys.joined(separator: "+").prefix(8), privacy: .public) (\(source, privacy: .public))")
         stacks.select(id, in: zone)
+        // Its app raises it in a moment; until the screen shows it in front, the visibility check waits.
+        settle(zone)
         return true
+    }
+
+    /// `zone`'s selection just changed: the visibility check leaves it alone until the screen shows it in front,
+    /// for `settleLimit` at most. If the screen never does, one look right after that lets what is on screen
+    /// win, without waiting for the next event.
+    func settle(_ zone: ZoneID) {
+        settling[zone] = ProcessInfo.processInfo.systemUptime + Self.settleLimit
+        queue.asyncAfter(deadline: .now() + .milliseconds(Int(Self.settleLimit * 1000) + 60)) {
+            guard let until = self.settling[zone], until <= ProcessInfo.processInfo.systemUptime, self.displaysAreReady,
+                  let layout = self.settledLayouts else { return }
+            _ = self.onScreenStackZones(layout: layout, displays: self.settledDisplays)
+        }
+    }
+
+    /// The window the user is on the way to in app `pid`, if any: Multisway's own switch while it counts, or
+    /// else a click on one of the app's windows within the last second (`ClickRecorder`).
+    func focusIntent(for pid: pid_t, at now: TimeInterval) -> FocusIntent? {
+        // Only a click on one of the app's own windows counts (`ClickRecorder.Click.window`).
+        let click = ClickRecorder.last.flatMap { click -> (time: TimeInterval, frame: CGRect)? in
+            guard click.time >= now - FocusIntent.clickLimit, let window = click.window, window.pid == pid else { return nil }
+            return (click.time, window.frame)
+        }
+        if let own = switchIntent, own.pid == pid, own.isLive(at: now) {
+            // The user clicked one of the app's windows after the switch began: they have moved on from it.
+            guard let click, own.isSuperseded(byClickAt: click.time) else { return own }
+            switchIntent = nil
+        }
+        guard let click else { return nil }
+        // The clicked window, when it is the only stacked window of the app at that frame.
+        let clicked = windows.filter { $0.value.pid == pid }.compactMap { stacks.member($0.key) }
+            .filter { !$0.isResized && $0.frame.matchesWindowFrame(click.frame, tolerance: 4) }
+        return FocusIntent(pid: pid, window: clicked.count == 1 ? clicked[0].id : nil, frame: click.frame, source: .click, at: click.time)
+    }
+
+    /// A stacked window that isn't its stack's selection got the focus just after its app came forward for
+    /// another of its windows (`reason`). It becomes the selection only when, `FocusIntent.settle` later, its
+    /// app is still in front with its focus on it and nothing newer was asked of Multisway: then it is the
+    /// window in use. Otherwise the app was passing over it, and its stack keeps its selection (a cover pass
+    /// puts that window back on top if this one came forward). Nothing is taken from the app: the focus is
+    /// left wherever the app put it. Every decision is logged.
+    func considerSiblingFocus(_ window: Window, id: WindowID, in zone: ZoneID, source: String, after reason: String) {
+        guard pendingSiblingFocus?.id != id else { return }
+        let token = UUID()
+        pendingSiblingFocus = (id, token)
+        let generation = focusGeneration
+        let place = String(zone.keys.joined(separator: "+").prefix(8))
+        queue.asyncAfter(deadline: .now() + .milliseconds(Int(FocusIntent.settle * 1000))) {
+            guard self.pendingSiblingFocus?.token == token else { return }
+            self.pendingSiblingFocus = nil
+            let pid = window.pid
+            @Sendable func decide(_ outcome: String) {
+                self.log.notice("Focus: pid \(pid, privacy: .public)'s window in \(place, privacy: .public) got the focus after \(reason, privacy: .public) (\(source, privacy: .public)): \(outcome, privacy: .public)")
+            }
+            guard self.stacks.zone(of: id) == zone, self.stacks.selectedWindow(in: zone) != id,
+                  self.stacks.member(id)?.isResized == false else { return }
+            guard generation == self.focusGeneration else { decide("its stack keeps its selection, newer input"); return }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  let focused = self.focusedWindow(pid: pid), focused.matches(window) else {
+                decide("only for a moment; its stack keeps its selection")
+                return
+            }
+            decide("the focus stayed on it; it is now the selection")
+            self.stacks.select(id, in: zone)
+            self.settle(zone)
+            // A cover pass may have put the window selected before back over it meanwhile.
+            _ = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
+            self.notifyStackChanged()
+        }
     }
 
     /// After an app is activated (⌘-Tab, the Dock, a click), selects its focused window in its stack.
@@ -411,7 +516,6 @@ final class WindowController: @unchecked Sendable {
                 self.bringBackOnActivation(pid: pid)
                 return
             }
-            self.pendingFocus = nil
             self.publishSelections()
         }
     }
@@ -496,7 +600,10 @@ final class WindowController: @unchecked Sendable {
             // window isn't a standard window; its main window still is the stacked one.
             if self.displaysAreReady, let pid, self.windows.values.contains(where: { $0.pid == pid }),
                self.permissionAvailable(),
-               let id = [self.focusedWindow(pid: pid), self.mainWindow(pid: pid)].lazy.compactMap({ $0 })
+               // The window Multisway is switching to counts before whatever the app focuses on the way.
+               let id = self.switchIntent?.switchTarget(pid: pid, at: ProcessInfo.processInfo.systemUptime)
+                   .flatMap({ self.stacks.zone(of: $0) != nil ? $0 : nil })
+                   ?? [self.focusedWindow(pid: pid), self.mainWindow(pid: pid)].lazy.compactMap({ $0 })
                    .compactMap({ self.id(for: $0) }).first(where: { self.stacks.zone(of: $0) != nil }),
                let zone = self.stacks.zone(of: id) {
                 snapshot = self.stackSnapshot(in: zone, focusedID: id, layout: layout, displays: displays)
@@ -552,6 +659,8 @@ final class WindowController: @unchecked Sendable {
         var shown: Set<ZoneID> = []
         var selectionMoved = false
         defer { if selectionMoved { publishSelections() } }
+        let now = ProcessInfo.processInfo.systemUptime
+        settling = settling.filter { $0.value > now }
         for zone in stacks.occupiedZones {
             let members = stacks.members(in: zone).filter { !$0.isResized && !pendingRecovery.contains($0.id) }
             guard members.count >= 2, displays.contains(where: { $0.id == zone.display }) else { continue }
@@ -562,13 +671,14 @@ final class WindowController: @unchecked Sendable {
             shown.insert(zone)
             // Two windows of one app at the same frame can't be told apart here.
             let matching = isMember(front)
+            // The screen shows the selection in front: whatever changed it has landed.
+            if matching.contains(where: { $0.id == stacks.selectedWindow(in: zone) }) { settling[zone] = nil }
             let comingForward = coverGuard.map { guardian in
-                ProcessInfo.processInfo.systemUptime < guardian.until && windows[matching.first?.id ?? WindowID()]?.pid == guardian.pid
+                now < guardian.until && windows[matching.first?.id ?? WindowID()]?.pid == guardian.pid
                     && matching.first?.id != guardian.focused
             } ?? false
             if matching.count == 1, stacks.selectedWindow(in: zone) != matching[0].id, !comingForward,
-               pendingFocus.map({ $0.zone != zone || ProcessInfo.processInfo.systemUptime > $0.until }) ?? true,
-               dragTarget == nil, nativeDrag == nil {
+               settling[zone] == nil, dragTarget == nil, nativeDrag == nil {
                 log.notice("Exposure: the front window of \(zone.keys.joined(separator: "+"), privacy: .public) is pid \(front.pid, privacy: .public)'s; marking it selected")
                 if let previous = stacks.selectedWindow(in: zone) {
                     exposureAdoptions[zone] = StackCover.Adoption(previous: previous, adopted: matching[0].id, pid: front.pid,
