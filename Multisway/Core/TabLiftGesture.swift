@@ -55,8 +55,9 @@ struct TabLiftGesture: Equatable, Sendable {
 
     /// What a press on the pill is: `along` is how far from the end without the buttons it landed,
     /// `length` the pill's length, `onEntry` whether that spot is in an app's cell.
-    static func pillSource(along: CGFloat, length: CGFloat, onEntry: Bool) -> Source {
-        onEntry && along >= endGrip(length: length) ? .entry : .grip
+    /// `minimumGrip`: a finger's grip is at least a finger wide (`TouchPill.target`), even over the first app.
+    static func pillSource(along: CGFloat, length: CGFloat, onEntry: Bool, minimumGrip: CGFloat = 0) -> Source {
+        onEntry && along >= max(endGrip(length: length), minimumGrip) ? .entry : .grip
     }
 
     let source: Source

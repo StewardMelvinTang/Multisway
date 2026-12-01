@@ -529,6 +529,22 @@ enum DebugSnapshots {
                         try? await Task.sleep(for: .milliseconds(500))
                         continue
                     }
+                    if step == "activateb", second > 0 {
+                        // Brings the second test app forward.
+                        print(String(format: "CMD %.4f activateb %d", ProcessInfo.processInfo.systemUptime, second)); fflush(stdout)
+                        NSRunningApplication(processIdentifier: pid_t(second))?.activate(options: [])
+                        try? await Task.sleep(for: .milliseconds(500))
+                        continue
+                    }
+                    if step.hasPrefix("menustub:"), let seconds = Double(step.dropFirst(9)) {
+                        // Tab menus print and close after that long instead of showing (`StackBar.debugMenuStub`).
+                        StackBar.debugMenuStub = seconds
+                        continue
+                    }
+                    if step.hasPrefix("sleep:"), let ms = Int(step.dropFirst(6)) {
+                        try? await Task.sleep(for: .milliseconds(ms))
+                        continue
+                    }
                     if step.hasPrefix("click:") {
                         // "click:x;y": a real left click at that point (global, top-left origin); the pointer goes back.
                         let parts = step.dropFirst(6).split(separator: ";").compactMap { Double($0) }
@@ -989,6 +1005,154 @@ enum DebugSnapshots {
                         fflush(stdout)
                         continue
                     }
+                    if step.hasPrefix("touch:"), let display = app.layoutDisplay,
+                       let screen = WindowDisplay.connected.first(where: { $0.id == display }) {
+                        // What a finger does, through the entry points the touch gestures and buttons call:
+                        // "touch:<zone>:tap" (on the pill or the tab bar), "touch:<zone>:app:<index>" (an app's
+                        // button), "touch:<zone>:drag:<index|edge>:<dx>;<dy>" or ":drag:<index|edge>:zone:<key>"
+                        // (a finger drag in 20 samples, positions in the panel as a gesture reports them),
+                        // "touch:<zone>:mousemove" (a real mouse move 60 pt away), "touch:<zone>:state",
+                        // "touch:<zone>:menu:<index>" (the long press), "touch:<zone>:rightclick:<index>" (a right-click
+                        // as the panel passes it on), "touch:<zone>:hold:<index>" (both, 80 ms apart, as one finger
+                        // held still can send). Run `menustub:<seconds>` first: menus then print instead of showing.
+                        let parts = step.split(separator: ":").map(String.init)
+                        guard parts.count >= 3 else { continue }
+                        let zone = ZoneID(display: display, key: parts[1])
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        switch parts[2] {
+                        case "drag" where parts.count >= 5:
+                            let from = parts[3] == "edge" ? app.stackBar.debugPillEdge(zone)
+                                : Int(parts[3]).flatMap { app.stackBar.debugTabCenter(zone, index: $0) }
+                            var to: CGPoint?
+                            if parts[4] == "zone", parts.count >= 6,
+                               let region = app.displayLayouts.layout(for: display)
+                                .region(ZoneID(display: display, key: parts[5]), in: screen.usableBounds) {
+                                let frame = WindowDisplay.appKitFrame(region.frame)
+                                to = CGPoint(x: frame.midX, y: frame.midY)
+                            } else if let from {
+                                let d = parts[4].split(separator: ";").compactMap { Double($0) }
+                                if d.count == 2 { to = CGPoint(x: from.x + d[0], y: from.y - d[1]) }
+                            }
+                            guard let from, let to, let start = app.stackBar.debugPanelPoint(zone, from) else {
+                                print("TOUCH no drag \(parts[3])"); fflush(stdout); continue
+                            }
+                            for i in 1...20 {
+                                let t = CGFloat(i) / 20
+                                app.stackBar.debugTouchDrag(zone, .changed, start: start,
+                                                            screen: CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t))
+                                try? await Task.sleep(for: .milliseconds(20))
+                            }
+                            try? await Task.sleep(for: .milliseconds(200))
+                            app.stackBar.debugTouchDrag(zone, .ended, start: start, screen: to)
+                            try? await Task.sleep(for: .milliseconds(500))
+                        case "mousemove":
+                            let at = CGEvent(source: nil)?.location ?? .zero
+                            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: at.x + 60, y: at.y),
+                                    mouseButton: .left)?.post(tap: .cghidEventTap)
+                            try? await Task.sleep(for: .milliseconds(400))
+                        case "tap", "app", "state", "menu", "rightclick":
+                            _ = app.stackBar.debugTouch(zone, parts.count >= 4 ? "\(parts[2]):\(parts[3])" : parts[2])
+                            try? await Task.sleep(for: .milliseconds(450))
+                        case "hold" where parts.count >= 4:
+                            _ = app.stackBar.debugTouch(zone, "menu:\(parts[3])")
+                            try? await Task.sleep(for: .milliseconds(80))
+                            _ = app.stackBar.debugTouch(zone, "rightclick:\(parts[3])")
+                            try? await Task.sleep(for: .milliseconds(450))
+                        case "apps" where parts.count >= 4:
+                            // "touch:<zone>:apps:3/0/3": taps on those apps 0.5 s apart, as chained finger taps land.
+                            for index in parts[3].split(separator: "/") {
+                                print(app.stackBar.debugTouch(zone, "app:\(index)") ?? ""); fflush(stdout)
+                                try? await Task.sleep(for: .milliseconds(500))
+                            }
+                        default:
+                            break
+                        }
+                        print(app.stackBar.debugTouch(zone, "state") ?? "TOUCH no stack in \(parts[1])"); fflush(stdout)
+                        continue
+                    }
+                    if step.hasPrefix("clickbeside:"), let display = app.layoutDisplay {
+                        // "clickbeside:right": a real click 10 pt left of the collapsed pill in zone "right" (inside
+                        // its panel, outside the pill), with no move onto it first, as a finger's tap lands. It must
+                        // reach the window behind: prints the app in front afterwards.
+                        let zone = ZoneID(display: display, key: String(step.dropFirst(12)))
+                        let top = NSScreen.screens.first?.frame.maxY ?? 0
+                        let back = CGEvent(source: nil)?.location
+                        // The pointer goes elsewhere first, so the pill is collapsed and lets clicks through.
+                        let away = app.displayLayouts.layout(for: display).zones.first { $0.id != zone.keys.first }
+                            .flatMap { other in WindowDisplay.connected.first(where: { $0.id == display }).flatMap {
+                                app.displayLayouts.layout(for: display).region(ZoneID(display: display, key: other.id), in: $0.usableBounds)?.frame } }
+                        if let away {
+                            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: away.midX, y: away.midY),
+                                    mouseButton: .left)?.post(tap: .cghidEventTap)
+                            try? await Task.sleep(for: .milliseconds(800))
+                        }
+                        guard let pill = app.stackBar.debugPillBackground(zone) else {
+                            print("CLICKBESIDE no collapsed pill in \(zone.keys.joined())"); fflush(stdout); continue
+                        }
+                        let point = CGPoint(x: pill.x - 12, y: top - pill.y)
+                        print(String(format: "CMD %.4f %@ at (%.0f,%.0f)", ProcessInfo.processInfo.systemUptime, step, point.x, point.y)); fflush(stdout)
+                        if refusesPress(at: point) { continue }
+                        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+                            try? await Task.sleep(for: .milliseconds(60))
+                        }
+                        try? await Task.sleep(for: .milliseconds(400))
+                        print("CLICKBESIDE front=\(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0) (test apps \(testPIDs.map(String.init).joined(separator: ",")))"); fflush(stdout)
+                        if let back { CGWarpMouseCursorPosition(back) }
+                        continue
+                    }
+                    if step.hasPrefix("titledrag:"), let display = app.layoutDisplay,
+                       let screen = WindowDisplay.connected.first(where: { $0.id == display }) {
+                        // "titledrag:B-4:left": drags the test app's window with that title by its title bar to the
+                        // middle of zone "left" with real mouse events that carry Shift (no key is pressed), and
+                        // lets go there: title-bar snapping.
+                        let parts = step.split(separator: ":").map(String.init)
+                        guard parts.count == 3,
+                              let target = app.displayLayouts.layout(for: display)
+                                .region(ZoneID(display: display, key: parts[2]), in: screen.usableBounds)?.frame else { continue }
+                        var value: CFTypeRef?
+                        let element = AXUIElementCreateApplication(pid)
+                        guard AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
+                              let list = value as? [AXUIElement],
+                              let window = list.first(where: { window in
+                                  var title: CFTypeRef?
+                                  return AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &title) == .success
+                                      && title as? String == parts[1]
+                              }) else { print("TITLEDRAG no window \(parts[1])"); fflush(stdout); continue }
+                        var position: CFTypeRef?, size: CFTypeRef?
+                        var origin = CGPoint.zero, dimensions = CGSize.zero
+                        guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &position) == .success,
+                              AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &size) == .success,
+                              AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+                              AXValueGetValue(size as! AXValue, .cgSize, &dimensions) else { continue }
+                        let from = CGPoint(x: origin.x + min(160, dimensions.width / 2), y: origin.y + 12)
+                        let to = CGPoint(x: target.midX, y: target.midY)
+                        let back = CGEvent(source: nil)?.location
+                        print(String(format: "CMD %.4f %@ from (%.0f,%.0f) to (%.0f,%.0f)", ProcessInfo.processInfo.systemUptime, step,
+                                     from.x, from.y, to.x, to.y)); fflush(stdout)
+                        if refusesPress(at: from) { continue }
+                        let source = CGEventSource(stateID: .hidSystemState)
+                        func post(_ type: CGEventType, _ point: CGPoint, shift: Bool) {
+                            let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+                            if shift { event?.flags = .maskShift }
+                            event?.post(tap: .cghidEventTap)
+                        }
+                        post(.mouseMoved, from, shift: false)
+                        try? await Task.sleep(for: .milliseconds(150))
+                        post(.leftMouseDown, from, shift: true)
+                        try? await Task.sleep(for: .milliseconds(250))
+                        for i in 1...30 {
+                            let t = CGFloat(i) / 30
+                            post(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t), shift: true)
+                            try? await Task.sleep(for: .milliseconds(25))
+                        }
+                        try? await Task.sleep(for: .milliseconds(400))
+                        post(.leftMouseUp, to, shift: true)
+                        try? await Task.sleep(for: .milliseconds(150))
+                        if let back { CGWarpMouseCursorPosition(back) }
+                        try? await Task.sleep(for: .milliseconds(800))
+                        continue
+                    }
                     if step.hasPrefix("drag:") {
                         // "drag:x1;y1;x2;y2": a real mouse drag (files in Finder, say); the pointer goes back.
                         let n = step.dropFirst(5).split(separator: ";").compactMap { Double($0) }
@@ -1110,6 +1274,33 @@ enum DebugSnapshots {
                         // connected display, so a test can run on a display the user isn't working on.
                         app.layoutDisplayID = WindowDisplay.connected[index].id
                         print("DISPLAY \(index) \(WindowDisplay.name(of: WindowDisplay.connected[index].id)) usable \(WindowDisplay.connected[index].usableBounds)"); fflush(stdout)
+                        continue
+                    }
+                    if step == "catcher" || step.hasPrefix("catcher:") {
+                        // "catcher": the state of the layer for taps elsewhere. "catcher:tap:x;y": a finger's tap on
+                        // it at that point (global, top-left origin), down and up 120 ms apart, through the entries
+                        // the layer's gesture calls; "catcher:tap:pill;<zone>" where that zone's collapsed pill is.
+                        // "catcher:down:x;y" and "catcher:up" are the two halves, to look at the state in between.
+                        let top = NSScreen.screens.first?.frame.maxY ?? 0
+                        let verb = step.split(separator: ":").dropFirst().first.map(String.init) ?? ""
+                        let target = step.split(separator: ":").dropFirst(2).joined(separator: ":")
+                        var point: CGPoint?
+                        if target.hasPrefix("pill;"), let display = app.layoutDisplay {
+                            point = app.stackBar.debugPillBackground(ZoneID(display: display, key: String(target.dropFirst(5))))
+                        } else if case let parts = target.split(separator: ";").compactMap({ Double($0) }), parts.count == 2 {
+                            point = CGPoint(x: parts[0], y: top - parts[1])
+                        }
+                        if !verb.isEmpty { print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)) }
+                        if verb == "tap" || verb == "down", let point {
+                            app.stackBar.debugCatcherDown(at: point)
+                            try? await Task.sleep(for: .milliseconds(120))
+                            if verb == "down" { print(app.stackBar.debugCatcher) }
+                        }
+                        if verb == "tap" || verb == "up" {
+                            app.stackBar.debugCatcherUp()
+                            try? await Task.sleep(for: .milliseconds(150))
+                        }
+                        print(app.stackBar.debugCatcher); fflush(stdout)
                         continue
                     }
                     if step.hasPrefix("choosethen:") {

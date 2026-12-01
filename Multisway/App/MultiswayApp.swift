@@ -278,6 +278,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
             if self.layoutSavePending { self.persistLayouts() }
         }
         windows.selectionsChanged = { [weak self] selections in self?.stackBar.applySelections(selections) }
+        windows.focusChanged = { [weak self] pid in self?.stackBar.focusMoved(to: pid, window: true) }
         let numbers = windows
         stackBar.readWindowNumbers = { done in numbers.selectedWindowNumbers(completion: done) }
         if Self.persistsStacks {

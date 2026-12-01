@@ -56,6 +56,11 @@ extension WindowController {
                     if AXUIElementGetPid(element, &pid) == .success,
                        NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
                         self.keepStacksCoveredOnQueue(activated: pid)
+                        // Only the app in front: a cover pass raising a window behind it can move that app's focus.
+                        if let changed = self.focusChanged {
+                            let focused = pid
+                            DispatchQueue.main.async { changed(focused) }
+                        }
                     }
                     self.notifyStackChanged()
                 }

@@ -31,6 +31,7 @@ struct CoreChecks {
         checkShrinkLeaves()
         checkShownMembers()
         checkDragSizeWatch()
+        checkTouchPill()
         checkDisplayLayouts()
         checkAudioOwners()
         checkScreenLock()
@@ -663,6 +664,105 @@ struct CoreChecks {
 
     /// Stacked windows under the Dock (Part 36), with this Mac's geometry: usable area 0,39 1800x1073 with
     /// the Dock shown, 0,39 1800x1130 with it hidden; left zone 607 wide.
+    static func checkTouchPill() {
+        // Sizes: collapsed is the same by mouse and by touch; open by touch, rows are 44 pt, each app 176 pt,
+        // the hide and style buttons 36 pt. The mouse's sizes don't change.
+        let mouse = TouchPill.metrics(scale: 1, expansion: 1, touch: 0)
+        precondition(mouse == TouchPill.Metrics(row: 34, tab: 130, control: 24))
+        precondition(TouchPill.metrics(scale: 1, expansion: 0, touch: 0) == TouchPill.Metrics(row: 30, tab: 30, control: 0))
+        precondition(TouchPill.metrics(scale: 1, expansion: 0, touch: 1) == TouchPill.metrics(scale: 1, expansion: 0, touch: 0))
+        let finger = TouchPill.metrics(scale: 1, expansion: 1, touch: 1)
+        precondition(finger.row == TouchPill.rowHeight && finger.row == 44)
+        precondition(finger.tab == TouchPill.tabWidth && finger.control == TouchPill.target && finger.control >= 36)
+        // Between the two, and growing all the way: no jump when touch fades in or out.
+        let half = TouchPill.metrics(scale: 1, expansion: 1, touch: 0.5)
+        precondition(half.row == 39 && half.tab == 153 && half.control == 30)
+        var last: CGFloat = 0
+        for step in 0...10 {
+            let row = TouchPill.metrics(scale: 1, expansion: CGFloat(step) / 10, touch: 1).row
+            precondition(row >= last)
+            last = row
+        }
+        // A large pill size keeps its own, larger, expanded size by touch too.
+        let large = TouchPill.metrics(scale: 1.5, expansion: 1, touch: 1)
+        precondition(large.row == 51 && large.tab == 195 && large.control == 36)
+        precondition(TouchPill.target >= 36 && TouchPill.rowHeight >= 44)
+
+        // Opened at 10: it shrinks after 4 s with no touch; each touch starts that over.
+        var state = TouchPill.State()
+        precondition(state.deadline == nil && !state.shouldClose(at: 100))
+        state.open(at: 10)
+        precondition(state.isOpen && state.deadline == 14)
+        precondition(!state.shouldClose(at: 13.9) && state.shouldClose(at: 14))
+        state.touched(at: 12)
+        precondition(state.deadline == 16)
+        // The tap that opened it reaches an app's button too: not a choice. A later tap is.
+        precondition(state.isOpeningTap(at: 10.2) && !state.isOpeningTap(at: 10.5))
+        // A finger down (drag or long press): it doesn't shrink; lifted, the 4 s start again.
+        state.pressBegan(at: 13)
+        precondition(state.deadline == nil && !state.shouldClose(at: 30))
+        state.pressEnded(at: 30)
+        precondition(state.deadline == 34)
+        // A tap on an app: it shrinks 1 s later.
+        state.chose(at: 31)
+        precondition(state.deadline == 32 && state.shouldClose(at: 32) && !state.shouldClose(at: 31.9))
+        // The mouse moved (or a timer shrank it): closed, nothing pending; touches while closed do nothing.
+        state.close()
+        precondition(!state.isOpen && state.deadline == nil)
+        state.touched(at: 40)
+        state.chose(at: 40)
+        state.pressBegan(at: 40)
+        precondition(state == TouchPill.State() || (!state.isOpen && state.deadline == nil))
+        precondition(!state.isOpeningTap(at: 40))
+
+        // A tap somewhere else brings another app forward, or another window of one: the open pill shrinks.
+        var focus = TouchPill.State()
+        precondition(!focus.closes(forFocusOf: 7, at: 0))
+        focus.open(at: 100)
+        precondition(focus.closes(forFocusOf: 7, at: 101))
+        // Its own choices don't: chained taps half a second apart, each switching apps, each app confirming
+        // up to 0.65 s later and the cover passes after that.
+        focus.chose(at: 101)
+        focus.acted(on: [7], at: 101)
+        precondition(!focus.closes(forFocusOf: 7, at: 101.65))
+        focus.chose(at: 101.5)
+        focus.acted(on: [8], at: 101.5)
+        precondition(!focus.closes(forFocusOf: 7, at: 101.9) && !focus.closes(forFocusOf: 8, at: 102.1))
+        precondition(focus.ownAction(8, at: 102.1).map { abs($0 - 0.6) < 1e-9 } == true)
+        // Meanwhile a third app is still a tap elsewhere; so is the chosen app once its action is old.
+        precondition(focus.closes(forFocusOf: 9, at: 101.9))
+        precondition(focus.closes(forFocusOf: 7, at: 103.1) && focus.ownAction(7, at: 103.1) == nil)
+        // A finger down (a drag, or the menu open): nothing closes it meanwhile.
+        focus.pressBegan(at: 104)
+        precondition(!focus.closes(forFocusOf: 9, at: 104.5))
+        focus.pressEnded(at: 105)
+        precondition(focus.closes(forFocusOf: 9, at: 105.1))
+        // A drop moves a window of app 9 to another zone and focuses it: its own.
+        focus.acted(on: [9], at: 105.2)
+        precondition(!focus.closes(forFocusOf: 9, at: 105.9))
+        // Shrunk and opened again by a tap: what it just did is still its own.
+        focus.close()
+        precondition(!focus.isOpen && !focus.closes(forFocusOf: 9, at: 106) && focus.ownAction(9, at: 106) != nil)
+        focus.open(at: 106)
+        precondition(!focus.closes(forFocusOf: 9, at: 106.5) && focus.closes(forFocusOf: 9, at: 107.3))
+        // Old actions are forgotten.
+        focus.acted(on: [10], at: 200)
+        precondition(focus.own.keys.sorted() == [10])
+
+        // One menu per hold: the long press and macOS's right-click for the same finger ask within moments,
+        // before the menu shows; a request while it is open, or queued until just after it closes, is that hold.
+        var gate = TouchPill.MenuGate()
+        precondition(gate.request(at: 10))
+        precondition(!gate.request(at: 10.1))
+        gate.opened()
+        precondition(gate.isOpen && !gate.request(at: 12))
+        gate.closed(at: 13)
+        precondition(!gate.request(at: 13.2))
+        precondition(gate.request(at: 13.7))
+        precondition(!gate.request(at: 14))
+        precondition(gate.request(at: 14.4))
+    }
+
     static func checkDragSizeWatch() {
         // Edge in the user's log: asked for less on every step, it answers after about half a second. Never a minimum.
         var edge = DragSizeWatch(size: CGSize(width: 1113, height: 1043), at: 0)
@@ -1151,6 +1251,10 @@ struct CoreChecks {
         precondition(TabLiftGesture.pillSource(along: 300, length: 600, onEntry: true) == .entry)
         precondition(TabLiftGesture.pillSource(along: 300, length: 600, onEntry: false) == .grip)
         precondition(TabLiftGesture.pillSource(along: 0, length: 600, onEntry: false) == .grip)
+        // A finger's grip is a finger wide: 35 pt in on the first app still moves the pill, 36 pt lifts the app.
+        precondition(TabLiftGesture.pillSource(along: 35, length: 536, onEntry: true, minimumGrip: TouchPill.target) == .grip)
+        precondition(TabLiftGesture.pillSource(along: 36, length: 536, onEntry: true, minimumGrip: TouchPill.target) == .entry)
+        precondition(TabLiftGesture.pillSource(along: 20, length: 536, onEntry: true) == .entry)
         var endGrip = TabLiftGesture(source: TabLiftGesture.pillSource(along: 3, length: 400, onEntry: true), press: press)
         precondition(endGrip.update(pointer: CGPoint(x: 1100, y: 100)) == .movingPill)
 

@@ -251,6 +251,9 @@ final class WindowController: @unchecked Sendable {
     /// Each stack's selected window, sent as soon as it changes so the tabs' highlight moves at once,
     /// before the slower refresh that reads window titles. Set once at launch.
     var selectionsChanged: (@MainActor @Sendable ([ZoneID: WindowID]) -> Void)?
+    /// Another window of the app in front took focus (a click or tap on it, the app's Window menu): its pid.
+    /// Only for apps Multisway watches. Set once at launch.
+    var focusChanged: (@MainActor @Sendable (pid_t) -> Void)?
     /// Zones whose selection just changed by a switch or a focus report, and until when (uptime). The window
     /// order on screen can still show the window from before in front, so the visibility check doesn't move the
     /// selection back to it. An entry goes as soon as the screen shows the selection in front (the same
