@@ -322,6 +322,13 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
             self.windows.sendStackWindow(id, to: target, layout: self.displayLayouts, displays: WindowDisplay.connected,
                                          origin: NSWorkspace.shared.frontmostApplication?.processIdentifier)
         }
+        // Dropped close to a line between zones: the window leaves its stack and every zone.
+        stackBar.lift.release = { [weak self] _, id, point in
+            guard let self else { return }
+            self.drag.cancel()
+            self.pointerMove.cancel()
+            self.windows.releaseStackWindow(id, at: point, displays: WindowDisplay.connected)
+        }
         applyPillVisibilityMode()
         if !OnboardingPreference.completed { showOnboarding() }
         #if DEBUG

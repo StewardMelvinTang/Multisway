@@ -1310,6 +1310,38 @@ struct CoreChecks {
         precondition(TabLiftGesture.destination(nil, source: source) == nil)
         precondition(TabLiftGesture.destination(ZoneID(display: "b", key: "left"), source: source)
                      == ZoneID(display: "b", key: "left"))
+
+        // Close to a line between zones, a drop frees the window. Four Quarters on a 1600×1000 area at (0, 25).
+        let usable = CGRect(x: 0, y: 25, width: 1600, height: 1000)
+        let quarters = WindowLayout.quarters.geometry(in: usable).zones.map(\.frame)
+        func near(_ x: CGFloat, _ y: CGFloat, band: CGFloat = TabLiftGesture.boundaryBand) -> Bool {
+            TabLiftGesture.isNearZoneBoundary(CGPoint(x: x, y: y), zones: quarters, usable: usable, band: band)
+        }
+        precondition(near(800, 300) && near(790, 300) && near(812, 300))     // the vertical line, either side
+        precondition(!near(770, 300) && !near(830, 300))                     // past the band
+        precondition(near(400, 525) && near(400, 510) && near(400, 545))     // the horizontal line
+        precondition(near(805, 520) && near(780, 540))                       // where the lines cross
+        precondition(!near(400, 300) && !near(1200, 800))                    // inside a zone
+        precondition(!near(5, 300) && !near(1595, 300) && !near(400, 30) && !near(400, 1020))  // the display's edges
+        precondition(!near(775, 300) && near(775, 300, band: TabLiftGesture.boundaryBandByFinger))
+        precondition(!near(2000, 300))                                       // off the display
+        // One zone: no lines at all.
+        let full = WindowLayout.fullScreen.geometry(in: usable).zones.map(\.frame)
+        precondition(!TabLiftGesture.isNearZoneBoundary(CGPoint(x: 800, y: 525), zones: full, usable: usable, band: 24))
+        // A narrow zone keeps most of itself: the band is at most 15 % of its width.
+        let narrow = [CGRect(x: 0, y: 0, width: 100, height: 500), CGRect(x: 100, y: 0, width: 900, height: 500)]
+        let area = CGRect(x: 0, y: 0, width: 1000, height: 500)
+        precondition(TabLiftGesture.isNearZoneBoundary(CGPoint(x: 90, y: 250), zones: narrow, usable: area, band: 24))
+        precondition(!TabLiftGesture.isNearZoneBoundary(CGPoint(x: 80, y: 250), zones: narrow, usable: area, band: 24))
+        precondition(TabLiftGesture.isNearZoneBoundary(CGPoint(x: 120, y: 250), zones: narrow, usable: area, band: 24))
+
+        // Where a freed window goes: centred on the drop, kept on the display, never bigger than it.
+        precondition(TabLiftGesture.freeFrame(size: CGSize(width: 600, height: 400), at: CGPoint(x: 800, y: 525), in: usable)
+                     == CGRect(x: 500, y: 325, width: 600, height: 400))
+        precondition(TabLiftGesture.freeFrame(size: CGSize(width: 600, height: 400), at: CGPoint(x: 1590, y: 30), in: usable)
+                     == CGRect(x: 1000, y: 25, width: 600, height: 400))
+        precondition(TabLiftGesture.freeFrame(size: CGSize(width: 2000, height: 1200), at: CGPoint(x: 800, y: 525), in: usable)
+                     == usable)
     }
 
     static func checkStackParking() {

@@ -136,4 +136,40 @@ struct TabLiftGesture: Equatable, Sendable {
         guard let target, target != source else { return nil }
         return target
     }
+
+    // MARK: Leaving every zone
+
+    /// Dropped close to a line between two zones (or where lines cross), a lifted window leaves its stack and
+    /// zone altogether: it becomes a window of its own where it was dropped, as a window dragged out of its
+    /// zone by its title bar does. The band runs this far either side of each line; a finger gets more.
+    static let boundaryBand: CGFloat = 24
+    static let boundaryBandByFinger: CGFloat = 32
+    /// In a narrow zone the band takes at most this share of the zone's width (or height), so most of the
+    /// zone still picks it.
+    static let boundaryBandShare: CGFloat = 0.15
+
+    /// Whether `point` lies within `band` of a line between two zones. `zones` are the frames of one
+    /// display's zones (they tile `usable`). The display's own edges are no such line, and a layout of
+    /// one zone has none.
+    static func isNearZoneBoundary(_ point: CGPoint, zones: [CGRect], usable: CGRect, band: CGFloat) -> Bool {
+        guard let zone = zones.first(where: { $0.contains(point) }) else { return false }
+        let across = min(band, zone.width * boundaryBandShare)
+        let down = min(band, zone.height * boundaryBandShare)
+        let edge: CGFloat = 0.5
+        if zone.minX > usable.minX + edge, point.x - zone.minX <= across { return true }
+        if zone.maxX < usable.maxX - edge, zone.maxX - point.x <= across { return true }
+        if zone.minY > usable.minY + edge, point.y - zone.minY <= down { return true }
+        if zone.maxY < usable.maxY - edge, zone.maxY - point.y <= down { return true }
+        return false
+    }
+
+    /// The frame a window freed at `point` takes: its own size (no bigger than `usable`), centred on the
+    /// drop and moved just enough to lie wholly on the display.
+    static func freeFrame(size: CGSize, at point: CGPoint, in usable: CGRect) -> CGRect {
+        let width = min(size.width, usable.width)
+        let height = min(size.height, usable.height)
+        let x = min(max(point.x - width / 2, usable.minX), usable.maxX - width)
+        let y = min(max(point.y - height / 2, usable.minY), usable.maxY - height)
+        return CGRect(x: x.rounded(), y: y.rounded(), width: width.rounded(), height: height.rounded())
+    }
 }

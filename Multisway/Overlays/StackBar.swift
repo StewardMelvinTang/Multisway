@@ -979,6 +979,8 @@ private final class StackPill: NSObject {
     private var pressedChoice: StackChoice?
     /// The press landed on the pill's end grip, over the first app's cell: its click selects nothing.
     private var pressOnEndGrip = false
+    /// The press being tracked is a finger's.
+    private var pressByFinger = false
     /// The tab bar's tracking of one press (local: the press is on this panel, so AppKit sends the drag
     /// and the release here wherever the pointer goes). Removed at mouse-up.
     private var pressMonitor: Any?
@@ -1586,6 +1588,7 @@ private final class StackPill: NSObject {
         gesture = nil
         pressedChoice = nil
         pressOnEndGrip = false
+        pressByFinger = touch
         // Where the × is drawn, not SwiftUI's hover: that can outlive the pointer (a tab bar appearing under a
         // resting pointer kept a × hovered after the pointer moved on, and its press then lifted nothing).
         // A finger never hovers: a × it can press is one that shows anyway (opened by touch, or Always).
@@ -1648,7 +1651,7 @@ private final class StackPill: NSObject {
         suppressClick = true
         model.lifted = choice.id
         lift.begin(.init(zone: snapshot.zone, window: choice.id, title: choice.title, icon: model.icons[choice.pid],
-                         home: press), at: pointer) { [weak self] in
+                         home: press, byFinger: pressByFinger), at: pointer) { [weak self] in
             guard let self else { return }
             self.gesture?.cancel()
             self.model.lifted = nil

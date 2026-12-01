@@ -898,7 +898,9 @@ enum DebugSnapshots {
                         // "twitch" (10 pt, a click) and "inside" (200 pt down within the zone: a pill move). Tab
                         // "bg" presses the pill's leading padding, "edge" 6 pt in from its end without buttons (the
                         // end grip, over the first cell), "close" and "style" its buttons, instead of a
-                        // tab. Target "click" lets go where it pressed.
+                        // tab. Target "click" lets go where it pressed. Target "line" lets go 6 pt inside the
+                        // zone's first edge that is a line between zones (a free drop), "line40" 40 pt inside
+                        // (past the band: its own zone, nothing happens).
                         let parts = step.split(separator: ":").map(String.init)
                         guard parts.count == 4 else { continue }
                         let zone = ZoneID(display: display, key: parts[1])
@@ -958,6 +960,12 @@ enum DebugSnapshots {
                         case "twitch": end = CGPoint(x: start.x + 10, y: start.y)
                         case "click": end = start
                         case "inside": end = CGPoint(x: start.x - 80, y: start.y + 200)
+                        case let target where target.hasPrefix("line"):
+                            guard let point = Self.debugLinePoint(layout, key: parts[1], display: display, usable: screen.usableBounds,
+                                                                  inset: CGFloat(Double(target.dropFirst(4)) ?? 6)) else {
+                                print("TABDRAG no line beside \(parts[1])"); fflush(stdout); continue
+                            }
+                            end = point
                         default:
                             guard let target = middle(parts[3]) else { print("TABDRAG no zone \(parts[3])"); fflush(stdout); continue }
                             end = target
@@ -976,7 +984,7 @@ enum DebugSnapshots {
                                 post(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t))
                                 try? await Task.sleep(for: .milliseconds(16))
                                 if i == steps / 2 || i == steps {
-                                    print("TABDRAG leg \(leg) at \(i)/\(steps) ghost=\(app.stackBar.lift.isActive) preview=\(app.showingDragPreview)")
+                                    print("TABDRAG leg \(leg) at \(i)/\(steps) ghost=\(app.stackBar.lift.isActive) preview=\(app.showingDragPreview) outcome=\(app.stackBar.lift.debugOutcome)")
                                     fflush(stdout)
                                 }
                             }
@@ -1024,7 +1032,12 @@ enum DebugSnapshots {
                             let from = parts[3] == "edge" ? app.stackBar.debugPillEdge(zone)
                                 : Int(parts[3]).flatMap { app.stackBar.debugTabCenter(zone, index: $0) }
                             var to: CGPoint?
-                            if parts[4] == "zone", parts.count >= 6,
+                            if parts[4].hasPrefix("line"),
+                               let point = Self.debugLinePoint(app.displayLayouts.layout(for: display), key: parts[1], display: display,
+                                                               usable: screen.usableBounds, inset: CGFloat(Double(parts[4].dropFirst(4)) ?? 6)) {
+                                // "touch:<zone>:drag:<index>:line[<inset>]": to the zone's first line between zones.
+                                to = CGPoint(x: point.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - point.y)
+                            } else if parts[4] == "zone", parts.count >= 6,
                                let region = app.displayLayouts.layout(for: display)
                                 .region(ZoneID(display: display, key: parts[5]), in: screen.usableBounds) {
                                 let frame = WindowDisplay.appKitFrame(region.frame)
@@ -1043,6 +1056,7 @@ enum DebugSnapshots {
                                 try? await Task.sleep(for: .milliseconds(20))
                             }
                             try? await Task.sleep(for: .milliseconds(200))
+                            print("TOUCH drag before lift-off outcome=\(app.stackBar.lift.debugOutcome) preview=\(app.showingDragPreview)"); fflush(stdout)
                             app.stackBar.debugTouchDrag(zone, .ended, start: start, screen: to)
                             try? await Task.sleep(for: .milliseconds(500))
                         case "mousemove":
@@ -1738,6 +1752,17 @@ enum DebugSnapshots {
                          app.layouts.isCustomized(id) ? "yes" : "no", stored, app.adjustedPresets.count))
             fflush(stdout)
         }
+    }
+
+    /// A point `inset` inside zone `key`'s first edge that is a line between zones (right, left, bottom, top),
+    /// halfway along it; Quartz coordinates.
+    static func debugLinePoint(_ layout: WindowLayout, key: String, display: String, usable: CGRect, inset: CGFloat) -> CGPoint? {
+        guard let zone = layout.region(ZoneID(display: display, key: key), in: usable)?.frame else { return nil }
+        if zone.maxX < usable.maxX - 1 { return CGPoint(x: zone.maxX - inset, y: zone.midY) }
+        if zone.minX > usable.minX + 1 { return CGPoint(x: zone.minX + inset, y: zone.midY) }
+        if zone.maxY < usable.maxY - 1 { return CGPoint(x: zone.midX, y: zone.maxY - inset) }
+        if zone.minY > usable.minY + 1 { return CGPoint(x: zone.midX, y: zone.minY + inset) }
+        return nil
     }
 
     static func footprint() -> String {
