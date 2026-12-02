@@ -9,7 +9,7 @@ A static, single-page site with no build step:
 - `build.sh`, which copies the published files into `dist/` for Cloudflare;
 - `preview.py`, a small local server for previewing (not part of the site).
 
-It follows the system's light or dark appearance and works without JavaScript. The page makes no requests to other sites: no web fonts, no analytics and no cookies. It isn't deployed yet; it is set up for Cloudflare Workers at multisway.com (see [Waitlist and hosting](#waitlist-and-hosting)).
+It follows the system's light or dark appearance and works without JavaScript. The page makes no requests to other sites: no web fonts, no analytics and no cookies. It is live at multisway.com, on Cloudflare Workers (see [Waitlist and hosting](#waitlist-and-hosting)).
 
 ## Preview
 
@@ -116,14 +116,14 @@ Then attach `multisway.com` under **Settings → Domains & Routes → Add → Cu
 - Trailer seeking:
 
   ```bash
-  curl -sI -r 0-99 https://multisway.com/media/trailer.mp4 | head -1
+  curl -s -r 0-99 -o /dev/null -D - https://multisway.com/media/trailer.mp4 | head -1
   ```
 
   ```bash
-  curl -sI -r 0-99 https://multisway.com/media/trailer-4k.mp4 | head -1
+  curl -s -r 0-99 -o /dev/null -D - https://multisway.com/media/trailer-4k.mp4 | head -1
   ```
 
-  Each should print `206`. If it prints `200`, the scrubber can't jump and `worker.js` is not being reached for `/media/`; check `run_worker_first` in `wrangler.jsonc`.
+  Each should print `206` (checked on 2026-12-02: both do). These send a normal request for the first 100 bytes, as a browser does; `curl -I` sends a HEAD request, which gets `200` even when seeking works. If a GET prints `200`, the scrubber can't jump and `worker.js` is not being reached for `/media/`; check `run_worker_first` in `wrangler.jsonc`.
 
 The function and `worker.js` were tested in Node with Resend and Cloudflare's file serving stubbed out (new address, repeat, bad address, hidden field, another site's post, missing key, Resend failing, no JavaScript). It has not run on Cloudflare or against the real Resend yet.
 
