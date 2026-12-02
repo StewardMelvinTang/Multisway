@@ -1318,12 +1318,12 @@ struct CoreChecks {
             TabLiftGesture.isNearZoneBoundary(CGPoint(x: x, y: y), zones: quarters, usable: usable, band: band)
         }
         precondition(near(800, 300) && near(790, 300) && near(812, 300))     // the vertical line, either side
-        precondition(!near(770, 300) && !near(830, 300))                     // past the band
+        precondition(!near(755, 300) && !near(845, 300))                     // past the band
         precondition(near(400, 525) && near(400, 510) && near(400, 545))     // the horizontal line
         precondition(near(805, 520) && near(780, 540))                       // where the lines cross
         precondition(!near(400, 300) && !near(1200, 800))                    // inside a zone
         precondition(!near(5, 300) && !near(1595, 300) && !near(400, 30) && !near(400, 1020))  // the display's edges
-        precondition(near(775, 300) && !near(772, 300) && near(772, 300, band: TabLiftGesture.boundaryBandByFinger))
+        precondition(near(762, 300) && !near(758, 300) && near(758, 300, band: TabLiftGesture.boundaryBandByFinger))
         precondition(!near(2000, 300))                                       // off the display
         // One zone: no lines at all.
         let full = WindowLayout.fullScreen.geometry(in: usable).zones.map(\.frame)
@@ -1342,11 +1342,11 @@ struct CoreChecks {
                      == [.init(vertical: false, position: 525, start: 800, end: 1600)])
         precondition(TabLiftGesture.zoneBoundaries(near: CGPoint(x: 790, y: 900), zones: mixed, usable: usable, band: 27)
                      == [.init(vertical: true, position: 800, start: 25, end: 1025)])
-        // A narrow zone keeps most of itself: the band is at most 17 % of its width.
+        // A narrow zone keeps most of itself: the band is at most 20 % of its width.
         let narrow = [CGRect(x: 0, y: 0, width: 100, height: 500), CGRect(x: 100, y: 0, width: 900, height: 500)]
         let area = CGRect(x: 0, y: 0, width: 1000, height: 500)
         precondition(TabLiftGesture.isNearZoneBoundary(CGPoint(x: 90, y: 250), zones: narrow, usable: area, band: 24))
-        precondition(!TabLiftGesture.isNearZoneBoundary(CGPoint(x: 80, y: 250), zones: narrow, usable: area, band: 24))
+        precondition(!TabLiftGesture.isNearZoneBoundary(CGPoint(x: 78, y: 250), zones: narrow, usable: area, band: 24))
         precondition(TabLiftGesture.isNearZoneBoundary(CGPoint(x: 120, y: 250), zones: narrow, usable: area, band: 24))
 
         // Where a freed window goes: centred on the drop, kept on the display, never bigger than it.

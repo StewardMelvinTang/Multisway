@@ -142,11 +142,11 @@ struct TabLiftGesture: Equatable, Sendable {
     /// Dropped close to a line between two zones (or where lines cross), a lifted window leaves its stack and
     /// zone altogether: it becomes a window of its own where it was dropped, as a window dragged out of its
     /// zone by its title bar does. The band runs this far either side of each line; a finger gets more.
-    static let boundaryBand: CGFloat = 27
-    static let boundaryBandByFinger: CGFloat = 36
+    static let boundaryBand: CGFloat = 40
+    static let boundaryBandByFinger: CGFloat = 52
     /// In a narrow zone the band takes at most this share of the zone's width (or height), so most of the
     /// zone still picks it.
-    static let boundaryBandShare: CGFloat = 0.17
+    static let boundaryBandShare: CGFloat = 0.2
 
     /// A line between zones, whole: vertical at `position` from `start` to `end` (top to bottom), or
     /// horizontal at `position` from `start` to `end` (left to right). Where several zones meet along it,
