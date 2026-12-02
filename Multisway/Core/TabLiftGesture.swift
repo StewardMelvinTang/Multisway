@@ -55,8 +55,9 @@ struct TabLiftGesture: Equatable, Sendable {
 
     /// What a press on the pill is: `along` is how far from the end without the buttons it landed,
     /// `length` the pill's length, `onEntry` whether that spot is in an app's cell.
-    static func pillSource(along: CGFloat, length: CGFloat, onEntry: Bool) -> Source {
-        onEntry && along >= endGrip(length: length) ? .entry : .grip
+    /// `minimumGrip`: a finger's grip is at least a finger wide (`TouchPill.target`), even over the first app.
+    static func pillSource(along: CGFloat, length: CGFloat, onEntry: Bool, minimumGrip: CGFloat = 0) -> Source {
+        onEntry && along >= max(endGrip(length: length), minimumGrip) ? .entry : .grip
     }
 
     let source: Source
@@ -134,5 +135,86 @@ struct TabLiftGesture: Equatable, Sendable {
     static func destination<Zone: Equatable>(_ target: Zone?, source: Zone) -> Zone? {
         guard let target, target != source else { return nil }
         return target
+    }
+
+    // MARK: Leaving every zone
+
+    /// Dropped close to a line between two zones (or where lines cross), a lifted window leaves its stack and
+    /// zone altogether: it becomes a window of its own where it was dropped, as a window dragged out of its
+    /// zone by its title bar does. The band runs this far either side of each line; a finger gets more.
+    static let boundaryBand: CGFloat = 40
+    static let boundaryBandByFinger: CGFloat = 52
+    /// In a narrow zone the band takes at most this share of the zone's width (or height), so most of the
+    /// zone still picks it.
+    static let boundaryBandShare: CGFloat = 0.2
+
+    /// A line between zones, whole: vertical at `position` from `start` to `end` (top to bottom), or
+    /// horizontal at `position` from `start` to `end` (left to right). Where several zones meet along it,
+    /// their edges make one line.
+    struct ZoneBoundary: Equatable, Sendable {
+        let vertical: Bool
+        let position: CGFloat
+        let start: CGFloat
+        let end: CGFloat
+    }
+
+    /// The lines between zones that `point` lies within `band` of: none, one, or two where lines cross.
+    /// `zones` are the frames of one display's zones (they tile `usable`). The display's own edges are no
+    /// such line, and a layout of one zone has none.
+    static func zoneBoundaries(near point: CGPoint, zones: [CGRect], usable: CGRect, band: CGFloat) -> [ZoneBoundary] {
+        guard let zone = zones.first(where: { $0.contains(point) }) else { return [] }
+        let across = min(band, zone.width * boundaryBandShare)
+        let down = min(band, zone.height * boundaryBandShare)
+        let edge: CGFloat = 0.5
+        var found: [ZoneBoundary] = []
+        if zone.minX > usable.minX + edge, point.x - zone.minX <= across {
+            found.append(line(vertical: true, at: zone.minX, through: zone.minY..<zone.maxY, zones: zones))
+        } else if zone.maxX < usable.maxX - edge, zone.maxX - point.x <= across {
+            found.append(line(vertical: true, at: zone.maxX, through: zone.minY..<zone.maxY, zones: zones))
+        }
+        if zone.minY > usable.minY + edge, point.y - zone.minY <= down {
+            found.append(line(vertical: false, at: zone.minY, through: zone.minX..<zone.maxX, zones: zones))
+        } else if zone.maxY < usable.maxY - edge, zone.maxY - point.y <= down {
+            found.append(line(vertical: false, at: zone.maxY, through: zone.minX..<zone.maxX, zones: zones))
+        }
+        return found
+    }
+
+    /// Whether `point` lies within `band` of a line between two zones.
+    static func isNearZoneBoundary(_ point: CGPoint, zones: [CGRect], usable: CGRect, band: CGFloat) -> Bool {
+        !zoneBoundaries(near: point, zones: zones, usable: usable, band: band).isEmpty
+    }
+
+    /// The whole line at `position` that the edge over `span` belongs to: every zone edge on it that meets
+    /// the run, joined.
+    private static func line(vertical: Bool, at position: CGFloat, through span: Range<CGFloat>,
+                             zones: [CGRect]) -> ZoneBoundary {
+        let edges = zones.compactMap { zone -> Range<CGFloat>? in
+            let near = vertical ? min(abs(zone.minX - position), abs(zone.maxX - position))
+                                : min(abs(zone.minY - position), abs(zone.maxY - position))
+            guard near <= 0.5 else { return nil }
+            return vertical ? zone.minY..<zone.maxY : zone.minX..<zone.maxX
+        }.sorted { $0.lowerBound < $1.lowerBound }
+        var start = span.lowerBound
+        var end = span.upperBound
+        var grew = true
+        while grew {
+            grew = false
+            for run in edges where run.lowerBound <= end + 0.5 && run.upperBound >= start - 0.5 {
+                if run.lowerBound < start { start = run.lowerBound; grew = true }
+                if run.upperBound > end { end = run.upperBound; grew = true }
+            }
+        }
+        return ZoneBoundary(vertical: vertical, position: position, start: start, end: end)
+    }
+
+    /// The frame a window freed at `point` takes: its own size (no bigger than `usable`), centred on the
+    /// drop and moved just enough to lie wholly on the display.
+    static func freeFrame(size: CGSize, at point: CGPoint, in usable: CGRect) -> CGRect {
+        let width = min(size.width, usable.width)
+        let height = min(size.height, usable.height)
+        let x = min(max(point.x - width / 2, usable.minX), usable.maxX - width)
+        let y = min(max(point.y - height / 2, usable.minY), usable.maxY - height)
+        return CGRect(x: x.rounded(), y: y.rounded(), width: width.rounded(), height: height.rounded())
     }
 }

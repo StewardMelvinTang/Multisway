@@ -8,6 +8,11 @@ extension MultiswayApp {
         confirmScreenLock()
         let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         rememberExternalApp(app)
+        if let pid = app?.processIdentifier, pid != ProcessInfo.processInfo.processIdentifier {
+            // A tap on another app's window or the desktop: a pill a finger opened shrinks, before an unrelated
+            // app hides it (`StackPill.focusMoved`).
+            stackBar.focusMoved(to: pid, window: false)
+        }
         if settingsWindow?.isKeyWindow != true, !showsBackgroundStacks {
             stackBar.hideIfUnrelated(to: app?.processIdentifier)
         }
