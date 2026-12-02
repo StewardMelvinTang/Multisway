@@ -94,6 +94,90 @@ extension WindowController {
         }
     }
 
+    /// A tab dragged out of its stack and dropped close to a line between zones (`TabLift`): the window
+    /// leaves its stack and every zone, the same way Restore takes it out (`leaveStack`), at its own size
+    /// centred where it was dropped (`point`, Quartz coordinates), and is focused. If it was its stack's
+    /// selection, the next window there takes its place, as when a tab is dropped on another zone.
+    func releaseStackWindow(_ id: WindowID, at point: CGPoint, displays: [WindowDisplay]) {
+        let revision = displayState.withLock {
+            $0.inputRevision += 1
+            return $0.revision
+        }
+        queue.async {
+            self.focusGeneration += 1
+            self.commandDisplayRevision = revision
+            self.report(nil)
+            guard self.displaysAreCurrent, self.displaysAreReady else { return }
+            guard self.permissionAvailable() else {
+                self.report("Enable Accessibility in Settings to control windows.")
+                return
+            }
+            guard let window = self.windows[id], let member = self.stacks.member(id), let source = self.stacks.zone(of: id),
+                  case .frame(let current) = self.frame(of: window),
+                  let display = displays.first(where: { $0.usableBounds.contains(point) })
+            else {
+                self.report("That window is no longer in this stack.")
+                return
+            }
+            let wasSelected = self.stacks.selectedWindow(in: source) == id
+            let free = TabLiftGesture.freeFrame(size: self.restoreFrames[id]?.size ?? member.restoreSize,
+                                                at: point, in: display.usableBounds)
+            self.leaveStack(window, id: id, from: current, to: free, on: display,
+                            reason: "dragged by its tab to a line between zones: a window of its own")
+            if wasSelected, let next = self.stacks.candidate(in: source, from: nil, direction: .next, skipping: []) {
+                self.stacks.select(next, in: source)
+            }
+            self.log.notice("Tab drag: window freed from \(source.keys.joined(separator: "+"), privacy: .public) at \(Self.text(free), privacy: .public)")
+            self.notifyStackChanged()
+            self.focusFreed(window, id: id)
+        }
+    }
+
+    /// Takes a stacked window out of its stack and every zone and places it at `frame` (moved, if need be,
+    /// so its title bar can be reached). Out of its stack first: a parked window comes back from parking.
+    func leaveStack(_ window: Window, id: WindowID, from current: CGRect, to frame: CGRect, on display: WindowDisplay?,
+                    reason: String) {
+        var frame = frame
+        if let display, !display.hasReachableTitleBar(frame) {
+            frame = display.reachableFrame(size: frame.size, near: frame.origin)
+        }
+        remove(id, reason: reason)
+        _ = place(window, from: current, at: frame, rollback: false)
+    }
+
+    /// Brings a window that has just left its stack forward with the focus, in the order a switch uses
+    /// (`focus`): in front and main before its app comes forward, so the app doesn't show the window it used
+    /// last on the way. Until the app reports it focused (one look, 90 ms later), focus passing over the app's
+    /// stacked windows is the switch under way (`FocusIntent`), not the user's choice.
+    func focusFreed(_ window: Window, id: WindowID) {
+        let generation = focusGeneration
+        switchIntent = FocusIntent(pid: window.pid, window: id, source: .switching, at: ProcessInfo.processInfo.systemUptime)
+        pendingSiblingFocus = nil
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier != window.pid {
+            _ = AXUIElementSetMessagingTimeout(window.element, 0.25)
+            let raised = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
+            if raised == .success || raised == .cannotComplete {
+                _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
+            }
+            if raised == .success { awaitMain(window) }
+            _ = NSRunningApplication(processIdentifier: window.pid)?.activate(options: [])
+        }
+        _ = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
+        _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
+        _ = AXUIElementSetAttributeValue(window.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        queue.asyncAfter(deadline: .now() + .milliseconds(90)) {
+            guard generation == self.focusGeneration else { self.endSwitch(to: id); return }
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid,
+               let focused = self.attribute(self.application(window.pid), kAXFocusedWindowAttribute, as: AXUIElement.self),
+               CFEqual(focused, window.element) {
+                self.switchIntent?.confirm(at: ProcessInfo.processInfo.systemUptime)
+            } else {
+                self.log.notice("Tab drag: pid \(window.pid, privacy: .public) hasn't focused the freed window yet; its focus is taken at its word from here")
+                self.endSwitch(to: id)
+            }
+        }
+    }
+
     /// Fills the display's usable area; run again to return. A snapped window returns to its zone and
     /// is left out of stack switching while maximized. A loose window returns to where it was.
     func toggleMaximize(_ focused: Window?, displays: [WindowDisplay]) {
@@ -138,14 +222,10 @@ extension WindowController {
         }
         if let id = id(for: focused), let member = stacks.member(id) {
             let display = display(for: current, in: displays)
-            var back = restoreFrames[id] ?? CGRect(x: current.midX - member.restoreSize.width / 2,
+            let back = restoreFrames[id] ?? CGRect(x: current.midX - member.restoreSize.width / 2,
                                                    y: current.midY - member.restoreSize.height / 2,
                                                    width: member.restoreSize.width, height: member.restoreSize.height)
-            if let display, !display.hasReachableTitleBar(back) {
-                back = display.reachableFrame(size: back.size, near: back.origin)
-            }
-            remove(id, reason: "restored to its own size (Restore)")
-            _ = place(focused, from: current, at: back, rollback: false)
+            leaveStack(focused, id: id, from: current, to: back, on: display, reason: "restored to its own size (Restore)")
             return
         }
         if let index = maximizeReturns.lastIndex(where: { $0.window.matches(focused) }) {

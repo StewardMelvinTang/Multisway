@@ -111,27 +111,47 @@ extension WindowController {
               started: started)
     }
 
+    /// Brings a stacked window forward with the focus, and confirms it: three looks, 90 ms apart.
+    ///
+    /// The order of the calls matters when the window's app is in the background. As it comes forward, an
+    /// app keys the window it used last, and that window comes forward with it: over another stack's
+    /// selection, on another display as like as not. Not when the chosen window is its main window by then,
+    /// which an app in the background takes in only a moment after it answers. So the window is raised and
+    /// made main first, the app is asked once more (`awaitMain`), and only then activated. Measured with test
+    /// windows on two displays: activating first showed the other window every time, this order never.
+    ///
+    /// Whatever the app focuses on the way is set aside (`switchIntent`); only how the switch ends counts.
     func focus(_ window: Window, id: WindowID, in zone: ZoneID, generation: Int,
                        origin: pid_t?, attempt: Int, started: DispatchTime? = nil) {
         guard generation == focusGeneration, displaysAreCurrent,
-              stacks.zone(of: id) == zone else { return }
+              stacks.zone(of: id) == zone else {
+            if attempt > 0 { endSwitch(to: id) }
+            return
+        }
         guard permissionAvailable() else {
             report("Enable Accessibility in Settings to control windows.")
+            endSwitch(to: id)
             return
         }
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         // After the first request, a different foreground app means the user moved on.
-        if attempt > 0 && frontPID != window.pid && frontPID != origin { return }
+        if attempt > 0 && frontPID != window.pid && frontPID != origin {
+            endSwitch(to: id)
+            return
+        }
 
         let app = application(window.pid)
         if frontPID == window.pid,
            let actual = attribute(app, kAXFocusedWindowAttribute, as: AXUIElement.self),
            CFEqual(actual, window.element) {
+            let now = ProcessInfo.processInfo.systemUptime
+            if stacks.selectedWindow(in: zone) != id { settle(zone) }
             stacks.select(id, in: zone)
-            pendingFocus = nil
+            // The app's focus is there; the window order follows in a moment (`settling` waits for it).
+            if switchIntent?.window == id { switchIntent?.confirm(at: now) }
             if let started {
                 let milliseconds = Double(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
-                log.notice("Switch to confirmed focus: \(milliseconds, privacy: .public) ms")
+                log.notice("Switch to confirmed focus: \(milliseconds, privacy: .public) ms (pid \(window.pid, privacy: .public) in \(zone.keys.joined(separator: "+").prefix(8), privacy: .public))")
             }
             announceSwitch(to: window, id: id, in: zone)
             notifyStackChanged()
@@ -139,10 +159,12 @@ extension WindowController {
         }
         guard attempt < 3 else {
             report("The app didn’t focus the selected window.")
+            log.notice("Switch: pid \(window.pid, privacy: .public) didn't focus the chosen window in \(zone.keys.joined(separator: "+").prefix(8), privacy: .public); the mark goes to whichever window has the focus")
             // Put the mark back on whichever window is focused.
-            pendingFocus = nil
+            endSwitch(to: id)
+            settling[zone] = nil
             if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-               let focused = focusedWindow(pid: pid), selectFocusedWindow(focused, source: "switch not confirmed") {
+               let focused = focusedWindow(pid: pid), selectFocusedWindow(focused, source: "switch not confirmed", settled: true) {
                 publishSelections()
             }
             return
@@ -159,15 +181,38 @@ extension WindowController {
             }
         }
         if attempt == 0, offscreen[id] == nil { fitChosenWindow(window, id: id, in: zone) }
-        if attempt == 0, stacks.selectedWindow(in: zone) != id {
-            // Mark the new tab now; the app takes a moment to bring the window forward.
-            stacks.select(id, in: zone)
-            pendingFocus = (zone, ProcessInfo.processInfo.systemUptime + 0.6)
-            publishSelections()
+        if attempt == 0 {
+            let now = ProcessInfo.processInfo.systemUptime
+            switchIntent = FocusIntent(pid: window.pid, window: id, source: .switching, at: now)
+            pendingSiblingFocus = nil
+            // Until the screen shows it in front, the window order still has the previous window there.
+            settle(zone)
+            if stacks.selectedWindow(in: zone) != id {
+                // Mark the new tab now; the app takes a moment to bring the window forward.
+                stacks.select(id, in: zone)
+                publishSelections()
+            }
         }
         if frontPID != window.pid, attempt == 0 {
-            // Set the intended main window before activation to avoid briefly raising a sibling.
-            _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
+            if Self.activatesFirst {
+                _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
+            } else {
+                // In front and main before its app is: the app then comes forward with this window, not with
+                // the one it used last. (Focus can't be given to a window of an app in the background; asking
+                // changes nothing.) A busy app, Finder with many windows say, can take longer than a tenth of
+                // a second to answer: a timeout still delivers the request, so it counts as sent, as in
+                // `coverPass`; but that app isn't waited for any further before it is activated.
+                _ = AXUIElementSetMessagingTimeout(window.element, 0.25)
+                let raised = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
+                if raised == .success || raised == .cannotComplete {
+                    _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
+                }
+                if raised == .success {
+                    awaitMain(window)
+                } else {
+                    log.notice("Switch: pid \(window.pid, privacy: .public) was slow to take the raise before it comes forward (AX result \(raised.rawValue, privacy: .public)); it may show the window it used last for a moment")
+                }
+            }
             _ = NSRunningApplication(processIdentifier: window.pid)?.activate(options: [])
         }
         _ = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
@@ -183,6 +228,38 @@ extension WindowController {
 }
 
 extension WindowController {
+    /// Debug runner only (`-MultiswayDebugActivateFirst YES`): a window's app is activated first, as before, so
+    /// it focuses the window it used last on the way. Shows what the rest does with an app that still does.
+    static var activatesFirst: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: "MultiswayDebugActivateFirst")
+        #else
+        false
+        #endif
+    }
+
+    /// The switch to `id` is over without a confirmed focus (the user moved on, or its app wouldn't focus it):
+    /// what the app focuses from here on is taken at its word again.
+    func endSwitch(to id: WindowID) {
+        if switchIntent?.window == id, switchIntent?.confirmed == nil { switchIntent = nil }
+    }
+
+    /// Waits, for a few hundredths of a second at most, until `window`'s app reports it as its main window.
+    /// The question itself is what matters: an app in the background takes a raise and a new main window in
+    /// only once it has answered and turned to its next event, and one more answer from it means it has.
+    func awaitMain(_ window: Window) {
+        let app = application(window.pid)
+        for look in 0..<4 {
+            var value: CFTypeRef?
+            let result = AXUIElementCopyAttributeValue(app, kAXMainWindowAttribute as CFString, &value)
+            // Not answering (busy or hung): nothing to wait for.
+            guard result == .success || result == .noValue else { break }
+            if let value, CFGetTypeID(value) == AXUIElementGetTypeID(), CFEqual(value, window.element) { return }
+            if look < 3 { usleep(8_000) }
+        }
+        log.info("Switch: pid \(window.pid, privacy: .public) doesn't report the chosen window as its main window yet; activated all the same")
+    }
+
     /// A member about to become its stack's selection takes its zone frame first, when it isn't there:
     /// a window that drifted (a size applied late, under the Dock, a few points off) or one out of rotation
     /// somewhere else. One attempt, without waiting; what the window does then is checked as usual.
@@ -326,8 +403,11 @@ extension WindowController {
     /// For the Debug command runner: the tab click on the app's window with this title.
     nonisolated func debugChooseTab(pid: pid_t, title: String, origin: pid_t?) {
         queue.async {
-            guard let (id, window) = self.windows.first(where: { $0.value.pid == pid
-                    && self.attribute($0.value.element, kAXTitleAttribute, as: String.self) == title }),
+            // "E-1*": a title that starts with E-1 (a browser adds its own name and profile).
+            guard let (id, window) = self.windows.first(where: {
+                      guard $0.value.pid == pid, let actual = self.attribute($0.value.element, kAXTitleAttribute, as: String.self) else { return false }
+                      return title.hasSuffix("*") ? actual.hasPrefix(String(title.dropLast())) : actual == title
+                  }),
                   let zone = self.stacks.zone(of: id) else { return }
             _ = window
             DispatchQueue.main.async { self.selectStackWindow(id, in: zone, origin: origin) }
@@ -966,12 +1046,40 @@ extension WindowController {
 // doesn't activate its app, then raises the activated app's focused window again so it stays in front
 // with focus.
 //
-// A few passes per activation (`coverPasses`), for apps that raise late and for activations that arrive
-// while the mouse is still down on a title bar; a pass that finds the stack busy (a drag, a resize, the
-// screen lock) is skipped, not retried. Newer focus input cancels the rest. Every pass logs what it saw.
+// A few passes per activation (`coverPasses`): an app brings its other windows forward a few hundredths of a
+// second after it comes forward, later when it is busy or launching. A pass that finds the stack busy (a
+// drag, a resize, the screen lock) is skipped, not retried, with one exception: a press on a title bar, which
+// is how most clicks on a window begin. The passes skipped for it are made up for the moment the button goes
+// up (`coverAfterPress`), so the repair never depends on how long the press lasted. Newer focus input cancels
+// the rest. When nothing of the app's could cover another app's window (`StackCover.atRisk`), a pass reads
+// nothing and asks nothing. A pass that changed something is logged; the others only at debug level.
 extension WindowController {
-    /// When each pass runs, in milliseconds after the activation.
-    static let coverPasses = [0, 150, 450, 900]
+    /// When each pass runs, in milliseconds after the activation: close together at first, when an app's
+    /// other windows usually come forward, then further apart for one that is slow.
+    static let coverPasses = [0, 40, 90, 150, 250, 450, 900]
+
+    /// The stacks as `StackCover` reads them.
+    func coverStacks() -> [StackCover.Stack] {
+        stacks.occupiedZones.map { zone in
+            StackCover.Stack(selected: stacks.selectedWindow(in: zone), members: stacks.members(in: zone).compactMap { member in
+                windows[member.id].map { StackCover.Member(id: member.id, pid: $0.pid, frame: member.frame, isResized: member.isResized) }
+            })
+        }
+    }
+
+    /// Whether a window of app `pid` coming forward could cover another app's selected window, or the
+    /// visibility check has just moved a selection to one of its windows (which a pass may have to undo).
+    func coverAtRisk(_ pid: pid_t) -> Bool {
+        exposureAdoptions.values.contains { $0.pid == pid } || StackCover.atRisk(coverStacks(), activated: pid)
+    }
+
+    /// A title-bar press or drag on a window of app `pid` ended. That app came forward when the press began,
+    /// maybe with another of its windows over another stack's selection, and the passes for that were
+    /// skipped while the button was down (or ran out, during a long drag): they start over now.
+    func coverAfterPress(_ pid: pid_t) {
+        guard !parkingEnabled, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, coverAtRisk(pid) else { return }
+        keepStacksCoveredOnQueue(activated: pid)
+    }
 
     func keepStacksCovered(activated pid: pid_t) {
         let revision = displayState.withLock { $0.revision }
@@ -1003,10 +1111,16 @@ extension WindowController {
                 }
             }
         }
+        // Nothing of this app's is behind another app's selected window: nothing to look for (yet: a window
+        // that joins a stack meanwhile is seen by the next pass).
+        guard coverAtRisk(pid) else {
+            if pass == 0 { log.debug("Cover: no window of pid \(pid, privacy: .public) is behind another app's selected window; nothing to keep covered") }
+            return
+        }
         let busy: String? = if screenLocked { "screen locked" }
             else if !displaysAreReady || !displayState.withLock({ $0.revision == revision }) { "displays changing" }
             else if dragTarget != nil { "window drag" }
-            else if nativeDrag != nil { "title bar press or drag" }
+            else if let press = nativeDrag, press.token != nativeDragReleased { "title bar press or drag (made up for when the button goes up)" }
             else if edgeResize != nil || pointerResize != nil { "resize" }
             else if now - lastLinkedResize <= 0.3 { "linked resize" }
             else if pid == ProcessInfo.processInfo.processIdentifier { "Multisway itself" }
@@ -1017,8 +1131,13 @@ extension WindowController {
             log.debug("Cover pass \(pass + 1, privacy: .public) for pid \(pid, privacy: .public): skipped, \(busy, privacy: .public)")
             return
         }
-        let focusedElement = focusedWindow(pid: pid)
-        let focused = focusedElement.flatMap { id(for: $0) }
+        // The app's focused window, or, while its focus is only passing over another of its windows on the
+        // way to the one switched to or clicked, that one (`FocusIntent`): the stack the passing focus is in
+        // is not left alone as "holding the focused window".
+        let reported = focusedWindow(pid: pid).flatMap { id(for: $0) }
+        let intent = focusIntent(for: pid, at: now)
+        let focused = FocusIntent.coverFocus(intent, pid: pid, reported: reported,
+                                             frame: reported.flatMap { self.stacks.member($0)?.frame }, at: now)
         coverGuard = (pid, focused, max(coverGuard?.until ?? 0, now + 0.6))
 
         // A selection the visibility check moved to one of this app's windows just before the activation
@@ -1038,11 +1157,7 @@ extension WindowController {
 
         let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []).compactMap(Self.serverWindow).filter { $0.layer == 0 }.map { (pid: $0.pid, frame: $0.frame) }
-        let stacks = stacks.occupiedZones.map { zone in
-            StackCover.Stack(selected: self.stacks.selectedWindow(in: zone), members: self.stacks.members(in: zone).compactMap { member in
-                self.windows[member.id].map { StackCover.Member(id: member.id, pid: $0.pid, frame: member.frame, isResized: member.isResized) }
-            })
-        }
+        let stacks = coverStacks()
         let raise = StackCover.selectionsToRaise(stacks, onScreen: onScreen, activated: pid, focused: focused)
         var results: [String] = []
         var sent = 0
@@ -1056,12 +1171,22 @@ extension WindowController {
             if result == .success || result == .cannotComplete { sent += 1 }
         }
         if sent > 0 {
-            // The window the user chose stays on top, and keeps focus.
-            if let focusedElement { _ = AXUIElementPerformAction(focusedElement.element, kAXRaiseAction as CFString) }
+            // The window the user chose stays on top, and keeps the focus: the one being switched to, or else
+            // the app's focused window as it is now (the raises above took time). Never a stacked window that
+            // isn't its stack's selection: the focus is only passing over it, and raising it would cover its
+            // stack again.
+            let top = intent?.switchTarget(pid: pid, at: now).flatMap { windows[$0] } ?? focusedWindow(pid: pid).flatMap { window -> Window? in
+                guard let id = id(for: window), let zone = self.stacks.zone(of: id) else { return window }
+                return self.stacks.selectedWindow(in: zone) == id ? window : nil
+            }
+            if let top { _ = AXUIElementPerformAction(top.element, kAXRaiseAction as CFString) }
         }
         if sent > 0 || !restored.isEmpty { publishSelections() }
         let order = onScreen.prefix(12).map { "\($0.pid)@\(Int($0.frame.minX)),\(Int($0.frame.minY))" }.joined(separator: " ")
         let reasons = stacks.map { StackCover.reason($0, onScreen: onScreen, activated: pid, focused: focused) }.joined(separator: "; ")
-        log.debug("Cover pass \(pass + 1, privacy: .public) for pid \(pid, privacy: .public), focused window \(focused == nil ? "untracked" : "in a stack", privacy: .public)\(restored.isEmpty ? "" : ", put back the selection in " + restored.joined(separator: ", "), privacy: .public): \(reasons, privacy: .public) | raised \(results.isEmpty ? "none" : results.joined(separator: ", "), privacy: .public) | front to back \(order, privacy: .public)")
+        let focus = (focused == nil ? "untracked" : "in a stack")
+            + (focused != reported ? " (the one \(intent?.source == .click ? "clicked" : "switched to"); the app's focus is passing over another)" : "")
+        // A pass that changed something is kept in the log; one that found nothing to do is not.
+        log.log(level: sent > 0 || !restored.isEmpty ? .default : .debug, "Cover pass \(pass + 1, privacy: .public) for pid \(pid, privacy: .public), focused window \(focus, privacy: .public)\(restored.isEmpty ? "" : ", put back the selection in " + restored.joined(separator: ", "), privacy: .public): \(reasons, privacy: .public) | raised \(results.isEmpty ? "none" : results.joined(separator: ", "), privacy: .public) | front to back \(order, privacy: .public)")
     }
 }

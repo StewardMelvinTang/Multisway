@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import SwiftUI
 
 @MainActor
@@ -37,6 +38,8 @@ final class StackBar {
     var readWindowNumbers: ((@escaping @MainActor @Sendable ([ZoneID: CGWindowID]) -> Void) -> Void)?
     private var mouseUpMonitor: Any?
     private var orderRequest: UUID?
+    /// The clear layer under a pill a finger opened: a tap anywhere else closes that pill (`TouchCatcher`).
+    private let catcher = TouchCatcher()
     /// Sound: the Core Audio monitor (macOS 14.2 and later) while tabs are shown, the processes it last
     /// reported, and the apps among the tabs that are playing.
     private var audio: AnyObject?
@@ -45,6 +48,21 @@ final class StackBar {
 
     init(readBadges: @escaping (Set<pid_t>, @escaping @MainActor @Sendable (Set<pid_t>) -> Void) -> Void) {
         self.readBadges = readBadges
+        catcher.onHit = { [weak self] point, how, layer in self?.tappedElsewhere(at: point, how: how, layer: layer) }
+        Logger(subsystem: "com.multisway.app", category: "Touch")
+            .notice("touch: at launch, a touch screen is \(TouchScreens.connected ? "connected: still pills take touches" : "not connected", privacy: .public)")
+        // A touch screen connected or gone: collapsed pills take touches, or work as before (`TouchScreens`).
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil,
+                                               queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.touchScreensChanged() }
+        }
+    }
+
+    private func touchScreensChanged() {
+        guard TouchScreens.refresh() else { return }
+        Logger(subsystem: "com.multisway.app", category: "Touch")
+            .notice("touch: a touch screen is \(TouchScreens.connected ? "connected: still pills take touches" : "no longer connected", privacy: .public)")
+        for pill in pills.values { pill.touchScreensChanged() }
     }
 
     /// Puts each panel directly above its stack's selected window.
@@ -205,6 +223,8 @@ final class StackBar {
                 onSelect(snapshot.zone, id)
             }
             pill.onTabMenu = { [weak self] id, view, point in self?.onTabMenu?(snapshot.zone, id, view, point) }
+            pill.onTouch = { [weak self, weak pill] in if let pill { self?.fingerOn(pill) } }
+            pill.onTouchOpenChanged = { [weak self] in self?.syncCatcher() }
             pill.onNeedsOrder = { [weak self] in self?.orderSoon() }
             pill.onClose = { [weak self] id in self?.onCloseWindow?(snapshot.zone, id) }
             pill.lift = lift
@@ -216,6 +236,7 @@ final class StackBar {
         updateBadgeMonitoring()
         updateMouseUpMonitor()
         updateAudioMonitoring()
+        syncCatcher()
     }
 
     /// The selected window of each stack, as soon as it changes (no window titles read). Moves the
@@ -245,9 +266,80 @@ final class StackBar {
         }
     }
 
+    /// Something came forward outside the stack bars: app `pid` (activated), or with `window`, another of its
+    /// windows took focus while it is in front. Each pill or tab bar a finger opened shrinks unless that was
+    /// its own doing (`StackPill.focusMoved`).
+    func focusMoved(to pid: pid_t, window: Bool) {
+        for pill in pills.values { pill.focusMoved(to: pid, window: window) }
+    }
+
+    /// A finger touched `pill`: any other pill or tab bar a finger opened shrinks.
+    private func fingerOn(_ pill: StackPill) {
+        for other in pills.values where other !== pill { other.otherBarTouched() }
+    }
+
+    /// The layer for taps elsewhere is up exactly while a finger has a pill open (`StackPill.needsCatcher`).
+    /// Called whenever a pill's touch state opens, closes or is reset, and after every refresh and hide.
+    private func syncCatcher() {
+        if pills.values.contains(where: \.needsCatcher) {
+            catcher.show { [weak self] in self?.pills.values.contains(where: \.needsCatcher) == true }
+        } else {
+            catcher.hide()
+        }
+    }
+
+    /// A tap, click or scroll reached the layer at `point` (AppKit coordinates): somewhere other than the open
+    /// pill, which sits above the layer. When the window it would have reached is another stack's collapsed
+    /// pill, that pill opens as if tapped (and this one shrinks, as for any touch on another stack's pill);
+    /// anywhere else, the open pill shrinks. The layer is gone by now; the tap itself is not passed on.
+    private func tappedElsewhere(at point: CGPoint, how: String, layer: Set<Int>) {
+        if how == TouchCatcher.pointerMove {
+            for pill in pills.values where pill.needsCatcher { pill.pointerMovedElsewhere() }
+            syncCatcher()
+            return
+        }
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        let location = CGPoint(x: point.x, y: top - point.y)
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        // The front-most window there at or below the layer's level, leaving out the layer's own panels.
+        let reached = list.first { info in
+            (info[kCGWindowLayer as String] as? Int ?? 0) <= TouchCatcher.level.rawValue
+                && !layer.contains(info[kCGWindowNumber as String] as? Int ?? 0)
+                && (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.01
+                && (info[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }?
+                    .contains(location) == true
+        }.flatMap { $0[kCGWindowNumber as String] as? Int }
+        if how.hasPrefix("tap") || how.hasPrefix("touch"), let reached,
+           let other = pills.values.first(where: { !$0.needsCatcher && $0.panelNumber == reached && $0.drawnFrame.contains(point) }) {
+            other.tappedThroughLayer()
+        } else {
+            for pill in pills.values where pill.needsCatcher { pill.tappedElsewhere(how) }
+        }
+        syncCatcher()
+    }
+
+    #if DEBUG
+    /// For the Debug command runner: menus are printed and closed after `debugMenuStub` seconds instead of shown.
+    static var debugMenuStub: Double?
+    #endif
+
     /// Shows a tab's right-click menu from its panel. While it is open the pills hold still and their
     /// pointer monitors return at once (`isShowingMenu`), so moving over the menu costs Multisway nothing.
     func presentMenu(_ menu: NSMenu, at point: NSPoint, in view: NSView) {
+        #if DEBUG
+        if let seconds = Self.debugMenuStub {
+            print(String(format: "MENU %.4f shown (stub): %@", ProcessInfo.processInfo.systemUptime,
+                         menu.items.map(\.title).filter { !$0.isEmpty }.joined(separator: "|"))); fflush(stdout)
+            isShowingMenu = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+                self?.isShowingMenu = false
+                print(String(format: "MENU %.4f closed (stub)", ProcessInfo.processInfo.systemUptime)); fflush(stdout)
+                self?.orderSoon()
+            }
+            return
+        }
+        #endif
         isShowingMenu = true
         menu.popUp(positioning: nil, at: point, in: view)
         isShowingMenu = false
@@ -270,6 +362,7 @@ final class StackBar {
         updateBadgeMonitoring()
         updateMouseUpMonitor()
         updateAudioMonitoring()
+        syncCatcher()
     }
 
     /// The stack picker: expands the stack's pill and takes the keyboard. ←/→ (or ↑/↓) move the
@@ -281,6 +374,8 @@ final class StackBar {
         pill.restoreDismissed()
         pill.update(snapshot, below: nil, style: style, onToggleStyle: onToggleStyle) { id in onSelect(snapshot.zone, id) }
         pill.lift = lift
+        pill.onTouch = { [weak self, weak pill] in if let pill { self?.fingerOn(pill) } }
+        pill.onTouchOpenChanged = { [weak self] in self?.syncCatcher() }
         pill.setBadges(badges)
         guard pill.isVisible else { NSSound.beep(); return }
         visible[snapshot.zone] = snapshot
@@ -296,6 +391,7 @@ final class StackBar {
         pickingZone = nil
         hide()
         for pill in pills.values { pill.resetPanel() }
+        syncCatcher()
     }
 
     func restoreDismissed() {
@@ -303,6 +399,12 @@ final class StackBar {
     }
 
     #if DEBUG
+    /// For the Debug command runner: the state of the layer for taps elsewhere, and a finger going down on
+    /// it and lifting.
+    var debugCatcher: String { catcher.debugState }
+    func debugCatcherDown(at point: CGPoint) { catcher.debugFingerDown(at: point) }
+    func debugCatcherUp() { catcher.debugFingerUp() }
+
     /// For the Debug command runner: the centre of tab `index` of the stack in `zone`, in AppKit coordinates.
     func debugTabCenter(_ zone: ZoneID, index: Int) -> CGPoint? {
         pills[zone]?.debugTabCenter(index)
@@ -315,6 +417,22 @@ final class StackBar {
 
     func debugPillEdge(_ zone: ZoneID) -> CGPoint? {
         pills[zone]?.debugEdge
+    }
+
+    /// For the Debug command runner: what a finger does, through the entry points the touch gestures and the
+    /// buttons call ("tap", "app:<index>", "menu:<index>", "rightclick:<index>"), and the stack's touch state.
+    func debugTouch(_ zone: ZoneID, _ action: String) -> String? {
+        pills[zone]?.debugTouch(action)
+    }
+
+    /// One sample of a finger drag: `start` in the panel as the drag began, `screen` where the finger is now.
+    func debugTouchDrag(_ zone: ZoneID, _ phase: TouchDragPhase, start: CGPoint, screen: CGPoint) {
+        pills[zone]?.debugTouchDrag(phase, start: start, screen: screen)
+    }
+
+    /// A screen point (AppKit) in that stack's panel (top-left), as a touch gesture reports it.
+    func debugPanelPoint(_ zone: ZoneID, _ screen: CGPoint) -> CGPoint? {
+        pills[zone]?.debugPanelPoint(screen)
     }
 
     /// For the Debug command runner: the centre of the expanded pill's close (×) or style button.
@@ -538,6 +656,44 @@ private final class StackPill: NSObject {
         return (panel.windowNumber, model.tabBar ? panel.frame : pillFrame, orderedAbove)
     }
 
+    func debugTouch(_ action: String) -> String {
+        if action == "tap" {
+            touchTap()
+        } else if action.hasPrefix("app:"), let index = Int(action.dropFirst(4)),
+                  let id = model.snapshot?.choices[safe: index]?.id {
+            // As the app's button runs its action for a touch (the same guards).
+            if drag?.moving != true, !suppressClick { touchSelect(id) }
+        } else if action.hasPrefix("menu:"), let index = Int(action.dropFirst(5)),
+                  let id = model.snapshot?.choices[safe: index]?.id {
+            // The pill's long press on that app.
+            touchMenu(id)
+        } else if action.hasPrefix("rightclick:"), let index = Int(action.dropFirst(11)), let view = panel?.contentView {
+            // A right-click on that app, as the panel's view passes it on (`StackBarHost.rightMouseDown`).
+            let point = tabCenter(index)
+            _ = showTabMenu(at: point, in: view, location: NSPoint(x: point.x, y: view.isFlipped ? point.y : view.bounds.height - point.y))
+        }
+        let panelFrame = panel?.frame ?? .zero
+        return String(format: "TOUCH %@ hoverClose=%@ open=%@ shown=%@ touch=%.2f expansion=%.2f row=%.0f control=%.0f compact=%@ ignores=%@ pill=(%.0f,%.0f,%.0f,%.0f) panel=(%.0f,%.0f,%.0f,%.0f) deadline=%@",
+                      styleName, "\(model.hoveringClose != nil)", "\(touchState.isOpen)", "\(model.touchOpen)", model.touch, model.expansion, model.row, model.close,
+                      "\(compactPanel)", "\(panel?.ignoresMouseEvents ?? true)",
+                      pillFrame.minX, pillFrame.minY, pillFrame.width, pillFrame.height,
+                      panelFrame.minX, panelFrame.minY, panelFrame.width, panelFrame.height,
+                      touchState.deadline.map { String(format: "+%.1f s", $0 - now) } ?? "none")
+            + String(format: " mouse=(%.0f,%.0f)", NSEvent.mouseLocation.x, NSEvent.mouseLocation.y)
+            + " menu=\(menuOpen) own=\(touchState.own.keys.sorted().map(String.init).joined(separator: ","))"
+            + " level=\(panel?.level.rawValue ?? -1) covered=\(covered) still=\(isStill)"
+    }
+
+    func debugTouchDrag(_ phase: TouchDragPhase, start: CGPoint, screen: CGPoint) {
+        guard let local = debugPanelPoint(screen) else { return }
+        touchDrag(phase, start: start, location: local)
+    }
+
+    func debugPanelPoint(_ screen: CGPoint) -> CGPoint? {
+        guard let panel else { return nil }
+        return CGPoint(x: screen.x - panel.frame.minX, y: panel.frame.maxY - screen.y)
+    }
+
     var debugPanel: String? {
         guard let panel, panel.isVisible else { return nil }
         let f = model.tabBar ? panel.frame : pillFrame
@@ -555,8 +711,14 @@ private final class StackPill: NSObject {
     func update(_ snapshot: StackSnapshot, below settings: NSWindow?, style: StackStyle = .pill,
                 onToggleStyle: (() -> Void)? = nil, onSelect: @escaping (WindowID) -> Void) {
         // A zone too short for the strip keeps its windows at full height, so it keeps the pill.
+        let wasTabBar = model.tabBar
         model.tabBar = style == .tabBar
             && StackFrames.topInset(zone: snapshot.frame, style: .tabBar, members: snapshot.memberIDs.count) > 0
+        if wasTabBar != model.tabBar {
+            resetTouch()
+            model.hoveringClose = nil
+            model.pointerTab = nil
+        }
         self.onToggleStyle = onToggleStyle
         if let dismissed, settings == nil, !model.tabBar {
             if snapshot.snapRevision == dismissed.snapRevision,
@@ -588,7 +750,7 @@ private final class StackPill: NSObject {
         let window = panel ?? makePanel()
         applyPreferences()
         let showing = !window.isVisible
-        if !picking && switchHold == nil { window.level = .normal }
+        if !picking && switchHold == nil && !floatsOverCatcher { window.level = .normal }
         if showing {
             if !MotionPreference.reduce {
                 fadeStarted = CACurrentMediaTime()
@@ -656,7 +818,7 @@ private final class StackPill: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.switchLimit + 0.05) { [weak self] in
             if self?.switchHold == started { self?.onNeedsOrder?() }
         }
-        if panel.level != .floating {
+        if panel.level.rawValue < NSWindow.Level.floating.rawValue {
             panel.level = .floating
             #if DEBUG
             StackPanelTrace.note("float through the switch")
@@ -673,10 +835,15 @@ private final class StackPill: NSObject {
             let elapsed = ProcessInfo.processInfo.systemUptime - hold
             guard (number != nil && elapsed >= Self.switchSettle) || elapsed >= Self.switchLimit else { return }
             switchHold = nil
-            panel.level = .normal
+            applyLevel()
             #if DEBUG
             StackPanelTrace.note("back to normal level after \(Int(elapsed * 1000)) ms")
             #endif
+        }
+        if floatsOverCatcher {
+            // Above everything while a finger has it open; it goes back above its window when that ends.
+            orderedAbove = number ?? orderedAbove
+            return
         }
         if let number, number != 0 {
             #if DEBUG
@@ -812,6 +979,8 @@ private final class StackPill: NSObject {
     private var pressedChoice: StackChoice?
     /// The press landed on the pill's end grip, over the first app's cell: its click selects nothing.
     private var pressOnEndGrip = false
+    /// The press being tracked is a finger's.
+    private var pressByFinger = false
     /// The tab bar's tracking of one press (local: the press is on this panel, so AppKit sends the drag
     /// and the release here wherever the pointer goes). Removed at mouse-up.
     private var pressMonitor: Any?
@@ -825,20 +994,441 @@ private final class StackPill: NSObject {
 
     private func close(_ id: WindowID) {
         guard drag?.moving != true, !suppressClick else { return }
+        actedOn(id)
         onClose?(id)
     }
-    var menuOpen = false
 
-    /// A right-click at `point` (panel coordinates, top-left origin). True when it was on a tab.
-    func showTabMenu(at point: CGPoint, in view: NSView, location: NSPoint) -> Bool {
-        guard drag == nil, !picking, let index = tabIndex(at: point),
-              let id = model.snapshot?.choices[safe: index]?.id, let onTabMenu else { return false }
+    /// The pill switched to, dropped or closed window `id`: what its app brings forward next is the pill's own
+    /// doing, not a tap elsewhere (`TouchPill.State.acted`).
+    private func actedOn(_ id: WindowID) {
+        guard let pid = model.snapshot?.choices.first(where: { $0.id == id })?.pid else { return }
+        touchState.acted(on: [pid], at: now)
+    }
+
+    // MARK: Touch
+
+    /// A pill a finger opened (`TouchPill.State`), and on the tab bar the time its × show after a touch.
+    private var touchState = TouchPill.State()
+    private var touchTarget: CGFloat = 0
+    private var touchStart: (value: CGFloat, time: TimeInterval)?
+    private var touchTimer: DispatchWorkItem?
+    private var touchMoveMonitors: [Any] = []
+    /// Where the pointer was when a finger opened the pill: only a real move of the mouse shrinks it.
+    private var parkedPointer: CGPoint?
+    /// A finger drag on this pill or tab bar is in progress (`touchDrag`), from this screen point.
+    private var touchPressing = false
+    private var touchDragStart: CGPoint?
+    /// The panel is the pill's own size (`layoutPanel`).
+    private var compactPanel = false
+    private let touchLog = Logger(subsystem: "com.multisway.app", category: "Touch")
+    /// A finger touched this pill or tab bar: `StackBar` shrinks any other one a finger opened.
+    var onTouch: (() -> Void)?
+    /// A finger opened this pill, or that ended: `StackBar` puts the layer for taps elsewhere up or takes it away.
+    var onTouchOpenChanged: (() -> Void)?
+    /// A finger has this pill open: the layer for taps elsewhere is up, with this panel just above it
+    /// (`TouchCatcher`). Never for the tab bar, which has nothing to close.
+    var needsCatcher: Bool { touchState.isOpen && !tabBar && panel?.isVisible == true }
+    private var floatsOverCatcher: Bool { touchState.isOpen && !tabBar }
+    /// The panel's window number while it shows.
+    var panelNumber: Int? { panel?.isVisible == true ? panel?.windowNumber : nil }
+
+    /// The level the panel belongs at: just above the layer for taps elsewhere while a finger has the pill
+    /// open; floating through a switch and for the picker; else normal, ordered above its window.
+    private func applyLevel() {
+        guard let panel else { return }
+        let level: NSWindow.Level = floatsOverCatcher ? TouchCatcher.pillLevel : picking || switchHold != nil ? .floating : .normal
+        if panel.level != level { panel.level = level }
+    }
+
+    /// A tap, click or scroll landed somewhere else while a finger had this pill open (`TouchCatcher`).
+    func tappedElsewhere(_ how: String) {
+        closeTouch("touch: a \(how) somewhere else")
+    }
+
+    /// The mouse moved over the layer for taps elsewhere: the same as a move the pill's own monitors see.
+    func pointerMovedElsewhere() {
+        closeTouch("mouse: the pointer moved")
+    }
+
+    /// A tap on this collapsed pill landed on the layer under another stack's open pill: as a tap on it.
+    func tappedThroughLayer() {
+        touchLog.notice("touch: a tap on this pill came through the layer under another stack's open pill")
+        touchTap()
+    }
+    /// One tab menu per hold (`TouchPill.MenuGate`), and the app whose menu this pill asked for: what its item
+    /// does is the pill's own action (`TouchPill.State.acted`).
+    private var menuGate = TouchPill.MenuGate()
+    private var menuPID: pid_t?
+
+    /// SwiftUI ran a button's action for a finger: AppKit is handling a direct touch.
+    private static var inputIsTouch: Bool { NSApp.currentEvent?.type == .directTouch }
+
+    /// What a button's action ran for, for the log: "touch", "mouse", or the event's type. A mouse event that
+    /// isn't a plain mouse's (macOS's right-click for a finger held still may be one) says its subtype.
+    private static var input: String {
+        guard let event = NSApp.currentEvent else { return "no event" }
+        switch event.type {
+        case .directTouch: return "touch"
+        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
+            return event.subtype == .mouseEvent ? "mouse" : "mouse (subtype \(event.subtype.rawValue))"
+        case .keyDown, .keyUp: return "keyboard"
+        default: return "event type \(event.type.rawValue)"
+        }
+    }
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    private var styleName: String { tabBar ? "tab bar" : "pill" }
+
+    /// Not moving: no hover, touch or dock motion, and no press, picker or file drag.
+    private var isStill: Bool {
+        expansionStart == nil && model.expansion == expansionTarget && touchStart == nil && model.touch == touchTarget
+            && dockProgress == dockTarget && drag == nil && gesture == nil && !picking && dropSession == nil
+    }
+
+    /// A touch screen was connected or disconnected: the collapsed pill's panel changes size (`layoutPanel`).
+    func touchScreensChanged() {
+        layoutPanel()
+        updateMousePassThrough()
+    }
+
+    private func setTouch(_ target: CGFloat) {
+        guard touchTarget != target else { return }
+        touchStart = (model.touch, CACurrentMediaTime())
+        touchTarget = target
+        startMotion()
+    }
+
+    /// A finger opened the pill (or touched the tab bar): touch size and every × shown, until a choice, a
+    /// while without a touch, or a mouse move (`TouchPill.State`).
+    private func openByTouch(_ what: String) {
+        touchState.open(at: now)
+        parkedPointer = NSEvent.mouseLocation
+        model.touchOpen = true
+        if !tabBar {
+            setTouch(1)
+            setExpanded(true)
+        }
+        installTouchMoveMonitor()
+        updateMousePassThrough()
+        scheduleTouchCheck()
+        touchLog.notice("touch: \(what, privacy: .public) on the \(self.styleName, privacy: .public): open at touch size, every × shown")
+        applyLevel()
+        onTouchOpenChanged?()
+    }
+
+    private func touched() {
+        touchState.touched(at: now)
+        scheduleTouchCheck()
+    }
+
+    private func closeTouch(_ why: String) {
+        guard touchState.isOpen else { return }
+        touchState.close()
+        touchTimer?.cancel()
+        touchTimer = nil
+        removeTouchMoveMonitor()
+        parkedPointer = nil
+        model.touchOpen = false
+        setTouch(0)
+        touchLog.notice("\(why, privacy: .public): the \(self.styleName, privacy: .public) goes back to the mouse's size")
+        updateProximity(at: NSEvent.mouseLocation)
+        // Back to the normal level, above its window again.
+        applyLevel()
+        onNeedsOrder?()
+        onTouchOpenChanged?()
+    }
+
+    /// Hidden, or the style changed: no touch state, nothing pending.
+    private func resetTouch() {
+        let wasOpen = touchState.isOpen
+        defer {
+            if wasOpen {
+                applyLevel()
+                onTouchOpenChanged?()
+            }
+        }
+        touchTimer?.cancel()
+        touchTimer = nil
+        removeTouchMoveMonitor()
+        touchState.close()
+        parkedPointer = nil
+        touchPressing = false
+        touchStart = nil
+        touchTarget = 0
+        model.touch = 0
+        model.touchOpen = false
+    }
+
+    private func scheduleTouchCheck() {
+        touchTimer?.cancel()
+        touchTimer = nil
+        guard let deadline = touchState.deadline else { return }
+        let afterChoice = touchState.closesAt.map { $0 <= deadline } ?? false
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.touchTimer != nil else { return }
+            self.touchTimer = nil
+            if self.touchState.shouldClose(at: self.now) {
+                self.closeTouch(afterChoice ? "touch: \(String(format: "%.0f", TouchPill.afterChoice)) s after choosing an app"
+                                : "touch: no touch for \(String(format: "%.0f", TouchPill.idle)) s")
+            } else {
+                self.scheduleTouchCheck()
+            }
+        }
+        touchTimer = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.02, deadline - now), execute: work)
+    }
+
+    /// While a finger has the pill or the tab bar open: the mouse moving shrinks it at once.
+    private func installTouchMoveMonitor() {
+        guard touchMoveMonitors.isEmpty else { return }
+        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in
+            self?.mouseMovedWhileTouchOpen()
+        }) { touchMoveMonitors.append(global) }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] event in
+            self?.mouseMovedWhileTouchOpen()
+            return event
+        }) { touchMoveMonitors.append(local) }
+    }
+
+    private func removeTouchMoveMonitor() {
+        for monitor in touchMoveMonitors { NSEvent.removeMonitor(monitor) }
+        touchMoveMonitors.removeAll()
+    }
+
+    private func mouseMovedWhileTouchOpen() {
+        guard touchState.isOpen, !touchPressing, let parkedPointer else { return }
+        let pointer = NSEvent.mouseLocation
+        guard hypot(pointer.x - parkedPointer.x, pointer.y - parkedPointer.y) > 1 else { return }
+        closeTouch("mouse: the pointer moved")
+    }
+
+    /// A finger is on this pill or tab bar: other stacks' ones a finger opened shrink (`StackBar.fingerOn`).
+    private func fingerOn() {
+        onTouch?()
+    }
+
+    /// A finger touched another stack's pill or tab bar.
+    func otherBarTouched() {
+        closeTouch("touch: another stack's \(styleName) was touched")
+    }
+
+    /// App `pid` came forward, or (`window`) another of its windows took focus while it is in front: from a tap
+    /// somewhere else, the pill or tab bar a finger opened shrinks. Not for its own choices, drops, × or menu
+    /// items, nor while a finger is on it or its menu is open (`TouchPill.State.closes(forFocusOf:at:)`).
+    /// A tap inside the window already in front changes nothing here: the idle time shrinks it.
+    func focusMoved(to pid: pid_t, window: Bool) {
+        guard touchState.isOpen else { return }
+        let name = "\(NSRunningApplication(processIdentifier: pid)?.localizedName ?? "an app") (pid \(pid))"
+        if touchState.closes(forFocusOf: pid, at: now) {
+            closeTouch(window ? "touch: another window of \(name) took focus" : "touch: another app came forward: \(name)")
+            return
+        }
+        let what = window ? "a window of \(name) took focus" : "\(name) came forward"
+        let why = touchState.ownAction(pid, at: now).map {
+            String(format: "%.2f s after the %@'s own action on it", $0, styleName)
+        } ?? "while a finger or the menu is on the \(styleName)"
+        touchLog.notice("touch: \(what, privacy: .public) \(why, privacy: .public): stays open")
+    }
+
+    /// A finger tapped app `id` (its button's action ran for a direct touch). On a collapsed pill the first
+    /// tap only opens it; on the open pill it switches like a click, and the pill shrinks a moment later. On
+    /// the tab bar it switches at once, and the tabs show their × for a while.
+    private func touchSelect(_ id: WindowID) {
+        fingerOn()
+        if tabBar {
+            if touchState.isOpen { touched() } else { openByTouch("tap on a tab") }
+            touchLog.notice("touch: tap on a tab: switches to its window")
+            activate(id)
+            return
+        }
+        if !touchState.isOpen {
+            if expansionTarget == 0 {
+                openByTouch("tap on an app")
+            } else {
+                // Open already for the mouse (the pointer is over it): the tap is a click.
+                touchLog.notice("touch: tap on an app on the pill the mouse opened: switches to its window")
+                activate(id)
+            }
+            return
+        }
+        // The tap that opened the pill can reach the app's button too.
+        guard !touchState.isOpeningTap(at: now) else {
+            touchLog.notice("touch: the tap that opened the pill reached an app's button too: not a choice")
+            return
+        }
+        touchState.chose(at: now)
+        scheduleTouchCheck()
+        touchLog.notice("touch: tap on an app: switches to its window; the pill shrinks in \(String(format: "%.0f", TouchPill.afterChoice), privacy: .public) s")
+        activate(id)
+    }
+
+    /// A finger tapped the pill or the tab bar (outside a button, or on one as well: see `isOpeningTap`).
+    private func touchTap() {
+        fingerOn()
+        if touchState.isOpen {
+            touchLog.notice("touch: tap on the open \(self.styleName, privacy: .public): stays open")
+            touched()
+        } else {
+            openByTouch("tap")
+        }
+    }
+
+    /// A finger dragging on the pill or the tab bar: `start` and `location` in the panel (top-left), from the
+    /// gesture, since a finger never moves the pointer. The same press as the mouse's: the pill's grip moves
+    /// and docks it, an app or a tab lifts to another zone (`TabLiftGesture`, `TabLift`).
+    fileprivate func touchDrag(_ phase: TouchDragPhase, start: CGPoint, location: CGPoint) {
+        guard let panel, panel.isVisible else { return }
+        func screen(_ point: CGPoint) -> CGPoint { CGPoint(x: panel.frame.minX + point.x, y: panel.frame.maxY - point.y) }
+        switch phase {
+        case .changed:
+            if !touchPressing {
+                fingerOn()
+                guard !picking, drag == nil, gesture == nil else {
+                    touchLog.notice("touch: drag on the \(self.styleName, privacy: .public) ignored: \(self.picking ? "the stack picker is open" : "a press is in progress", privacy: .public)")
+                    return
+                }
+                touchPressing = true
+                touchState.pressBegan(at: now)
+                touchTimer?.cancel()
+                touchTimer = nil
+                let pointer = screen(start)
+                if tabBar {
+                    endPress()
+                    beginPress(at: start, pointer: pointer, touch: true)
+                } else {
+                    pressDown(at: start, pointer: pointer, touch: true)
+                }
+                let what = pressOnClose ? "on a ×"
+                    : gesture?.source == .grip ? pillControl(at: start).map { "on \($0) (it moves the pill, as the grip does)" } ?? "on the grip"
+                    : gesture == nil ? "with nothing to drag" : tabBar ? "on a tab" : "on an app"
+                touchDragStart = pointer
+                let frame = panel.frame
+                touchLog.notice("touch: drag began \(what, privacy: .public) on the \(self.styleName, privacy: .public): at \(Int(start.x), privacy: .public),\(Int(start.y), privacy: .public) in the panel (\(Int(frame.minX), privacy: .public),\(Int(frame.minY), privacy: .public) \(Int(frame.width), privacy: .public)x\(Int(frame.height), privacy: .public)), \(Int(pointer.x), privacy: .public),\(Int(pointer.y), privacy: .public) on screen; the finger is at \(Int(location.x), privacy: .public),\(Int(location.y), privacy: .public) in the panel")
+            }
+            let pointer = screen(location)
+            if tabBar { _ = pressMoved(to: pointer) } else { pressDragged(to: pointer) }
+            // A finger lifted over the button it started on would also be a tap on it.
+            if drag?.moving == true || gesture?.phase == .lifted { suppressClick = true }
+        case .ended, .cancelled:
+            guard touchPressing else { return }
+            touchPressing = false
+            if phase == .cancelled {
+                gesture?.cancel()
+                lift?.cancel()
+            }
+            let pointer = screen(location)
+            let release = tabBar ? pressEnded(at: pointer) : pressUp(at: pointer, hover: NSEvent.mouseLocation)
+            // A tap that wandered a little (under the lift's threshold) is still a tap on its button.
+            if release != .click {
+                suppressClick = true
+                DispatchQueue.main.async { [weak self] in self?.suppressClick = false }
+            }
+            touchState.pressEnded(at: now)
+            scheduleTouchCheck()
+            let outcome = release.map { "\($0)" } ?? "nothing"
+            let travel = touchDragStart.map { hypot(pointer.x - $0.x, pointer.y - $0.y) } ?? 0
+            touchDragStart = nil
+            touchLog.notice("touch: drag \(phase == .cancelled ? "cancelled" : "ended", privacy: .public) on the \(self.styleName, privacy: .public) at \(Int(pointer.x), privacy: .public),\(Int(pointer.y), privacy: .public) on screen, \(Int(travel), privacy: .public) pt from its start: \(outcome, privacy: .public)")
+        }
+    }
+
+    /// A finger held on app `id` (the pill's long press): its menu, as a right-click on it shows. macOS may send
+    /// that right-click for the same hold (`showTabMenu`); `openMenu` shows one menu.
+    private func touchMenu(_ id: WindowID) {
+        fingerOn()
+        guard drag == nil, !picking, let view = panel?.contentView,
+              let index = model.snapshot?.choices.firstIndex(where: { $0.id == id }) else {
+            let why = drag != nil ? "the finger has moved: a drag is under way" : picking ? "the stack picker is open" : "the app is gone"
+            touchLog.notice("touch: long press on an app on the \(self.styleName, privacy: .public): no menu, \(why, privacy: .public)")
+            return
+        }
+        var location = tabCenter(index)
+        if !view.isFlipped { location.y = view.bounds.height - location.y }
+        // Lifting the finger after the menu would also be a tap on the app's button: held back a moment.
+        suppressClick = true
+        _ = openMenu(id, in: view, at: location, how: "touch: long press")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.suppressClick = false }
+    }
+
+    /// The tab menu of app `id` at `location` in `view`, from a long press or a right-click (`how`, for the log).
+    /// One per hold while a touch screen is connected (`TouchPill.MenuGate`); without one, as before. True when
+    /// the request was handled, shown or not.
+    private func openMenu(_ id: WindowID, in view: NSView, at location: NSPoint, how: String) -> Bool {
+        guard let onTabMenu else { return false }
+        if TouchScreens.connected {
+            guard menuGate.request(at: now) else {
+                touchLog.notice("\(how, privacy: .public) on an app on the \(self.styleName, privacy: .public): a menu was just asked for, or is open: not another")
+                return true
+            }
+            touchLog.notice("\(how, privacy: .public) on an app on the \(self.styleName, privacy: .public): its menu")
+        }
+        menuPID = model.snapshot?.choices.first { $0.id == id }?.pid
+        touched()
         onTabMenu(id, view, location)
         return true
     }
 
-    /// The same path as clicking the tab: the highlight moves at once, then the window is raised.
+    /// The centre of tab `index` in the panel (top-left).
+    private func tabCenter(_ index: Int) -> CGPoint {
+        if model.tabBar {
+            let tabs = model.tabBarTabs()
+            return CGPoint(x: tabs.start + tabs.step * (CGFloat(index) + 0.5), y: tabs.height / 2)
+        }
+        let vertical = model.docking >= 0.5
+        let tabs = model.pillTabs(vertical: vertical)
+        let along = tabs.start + tabs.step * (CGFloat(index) + 0.5)
+        return vertical ? CGPoint(x: model.origin.x + model.size.width / 2, y: model.origin.y + along)
+            : CGPoint(x: model.origin.x + along, y: model.origin.y + model.size.height / 2)
+    }
+    /// A tab menu is open (`StackBar.isShowingMenu`). For a pill a finger opened it counts as a finger on it: no
+    /// shrinking meanwhile. When it closes, what its item did is this pill's own action, if it asked for it.
+    var menuOpen = false {
+        didSet {
+            guard menuOpen != oldValue else { return }
+            if menuOpen {
+                menuGate.opened()
+                if touchState.isOpen {
+                    touchState.pressBegan(at: now)
+                    scheduleTouchCheck()
+                }
+            } else {
+                menuGate.closed(at: now)
+                if let menuPID { touchState.acted(on: [menuPID], at: now) }
+                menuPID = nil
+                if touchState.isOpen {
+                    touchState.pressEnded(at: now)
+                    scheduleTouchCheck()
+                }
+            }
+        }
+    }
+
+    /// A right-click at `point` (panel coordinates, top-left origin): by the mouse, or by macOS for a finger
+    /// held still. True when it was on a tab.
+    func showTabMenu(at point: CGPoint, in view: NSView, location: NSPoint) -> Bool {
+        guard drag == nil, !picking, let index = tabIndex(at: point),
+              let id = model.snapshot?.choices[safe: index]?.id else { return false }
+        return openMenu(id, in: view, at: location, how: "\(Self.input): right-click")
+    }
+
+    /// The pill's hide or style button at `location` (panel coordinates, top-left), for the log: a drag that
+    /// starts on either moves the pill, as the grip does.
+    private func pillControl(at location: CGPoint) -> String? {
+        guard !tabBar, model.expansion > 0 else { return nil }
+        let vertical = model.docking >= 0.5
+        let tabs = model.pillTabs(vertical: vertical)
+        let count = CGFloat(max(1, model.snapshot?.choices.count ?? 1))
+        let buttons = 2 * tabs.start + tabs.step * count
+        let along = vertical ? location.y - model.origin.y : location.x - model.origin.x
+        guard along >= buttons else { return nil }
+        // Horizontal: the style button, then hide. Docked: hide, then the style button.
+        return (along < buttons + model.close) != vertical ? "the style button" : "the hide button"
+    }
+
+    /// The same path as clicking the tab: the highlight moves at once, then the window is raised. Its app coming
+    /// forward is the pill's own doing (`focusMoved`).
     private func activate(_ id: WindowID) {
+        actedOn(id)
         if model.snapshot?.selected != id { holdThroughSwitch() }
         select(id)
         onSelect?(id)
@@ -959,6 +1549,18 @@ private final class StackPill: NSObject {
         }
     }
 
+    /// The × of tab bar tab `index`, in panel coordinates (top-left origin), as `TabBarContent` draws it.
+    private func tabBarCloseRect(_ index: Int) -> CGRect? {
+        guard tabBar, model.closeButtons != .off else { return nil }
+        let tabs = model.tabBarTabs()
+        guard tabs.step >= 70 else { return nil }
+        let right = tabs.start + tabs.step * CGFloat(index + 1)
+        let size: CGFloat = model.touchOpen ? min(TouchPill.target, tabs.height) : 16
+        let trailing: CGFloat = model.touchOpen ? max(0, 16 - size / 2) : 8
+        return CGRect(x: right - trailing - size, y: (tabs.height - size) / 2, width: size, height: size)
+            .insetBy(dx: -1, dy: -1)
+    }
+
     /// The × of pill tab `index`, in panel coordinates (top-left origin), when the pill can show it.
     private func pillCloseRect(_ index: Int) -> CGRect? {
         guard !tabBar, model.expansion >= 0.75, model.closeButtons != .off else { return nil }
@@ -967,6 +1569,13 @@ private final class StackPill: NSObject {
         let rowHeight = vertical ? tabs.step : model.row
         let cell = vertical ? CGPoint(x: model.origin.x, y: model.origin.y + tabs.start + tabs.step * CGFloat(index))
             : CGPoint(x: model.origin.x + tabs.start + tabs.step * CGFloat(index), y: model.origin.y)
+        if model.touchOpen {
+            // At the cell's end, a finger's size (`TabContent`).
+            let width = vertical ? tabs.across : tabs.step
+            let target = TouchPill.target
+            return CGRect(x: cell.x + width - 2 * model.scale - target, y: cell.y + (rowHeight - target) / 2,
+                          width: target, height: target)
+        }
         let origin = StackBarModel.pillCloseOrigin(rowHeight: rowHeight, scale: model.scale, expansion: model.expansion)
         let size = StackBarModel.pillCloseSize * model.scale
         return CGRect(x: cell.x + origin.x, y: cell.y + origin.y, width: size, height: size).insetBy(dx: -1, dy: -1)
@@ -975,12 +1584,17 @@ private final class StackPill: NSObject {
     /// Starts classifying a press at `location` (panel coordinates, top-left origin); `pointer` on screen.
     /// An app entry (its whole cell) can be lifted; on the pill, anything else is the grip that moves it.
     /// The tab bar has no grip: its style button stays a plain button.
-    private func beginPress(at location: CGPoint, pointer: CGPoint) {
+    private func beginPress(at location: CGPoint, pointer: CGPoint, touch: Bool = false) {
         gesture = nil
         pressedChoice = nil
         pressOnEndGrip = false
-        pressOnClose = model.hoveringClose != nil
-            || (tabIndex(at: location).flatMap(pillCloseRect)?.contains(location) ?? false)
+        pressByFinger = touch
+        // Where the × is drawn, not SwiftUI's hover: that can outlive the pointer (a tab bar appearing under a
+        // resting pointer kept a × hovered after the pointer moved on, and its press then lifted nothing).
+        // A finger never hovers: a × it can press is one that shows anyway (opened by touch, or Always).
+        let closeShows = !touch || model.touchOpen || model.closeButtons == .always
+        pressOnClose = closeShows
+            && tabIndex(at: location).flatMap { tabBar ? tabBarCloseRect($0) : pillCloseRect($0) }?.contains(location) == true
         guard !pressOnClose, let snapshot = model.snapshot, !picking, dropSession == nil else { return }
         pressedChoice = tabIndex(at: location).flatMap { snapshot.choices[safe: $0] }
         let dragsOut = TabDragPreference.enabled
@@ -996,7 +1610,8 @@ private final class StackPill: NSObject {
         let vertical = model.docking >= 0.5
         let along = vertical ? location.y - model.origin.y : location.x - model.origin.x
         let source = TabLiftGesture.pillSource(along: along, length: vertical ? model.size.height : model.size.width,
-                                               onEntry: pressedChoice != nil && dragsOut)
+                                               onEntry: pressedChoice != nil && dragsOut,
+                                               minimumGrip: touch ? TouchPill.target : 0)
         if source == .grip, pressedChoice != nil, dragsOut {
             // A click there is a click on the pill, not on that app.
             pressedChoice = nil
@@ -1036,7 +1651,7 @@ private final class StackPill: NSObject {
         suppressClick = true
         model.lifted = choice.id
         lift.begin(.init(zone: snapshot.zone, window: choice.id, title: choice.title, icon: model.icons[choice.pid],
-                         home: press), at: pointer) { [weak self] in
+                         home: press, byFinger: pressByFinger), at: pointer) { [weak self] in
             guard let self else { return }
             self.gesture?.cancel()
             self.model.lifted = nil
@@ -1052,6 +1667,8 @@ private final class StackPill: NSObject {
         pressedChoice = nil
         switch release {
         case .drop:
+            // The dropped window is focused in its new zone: the pill's own doing.
+            if let lifted { actedOn(lifted) }
             let dropped = lift?.window == lifted && lift?.finish(at: pointer, overHome: gesture.isHome(pointer)) == true
             if dropped, let lifted {
                 // The tab stays dimmed until its window has left this stack (`update`), or a moment passes.
@@ -1097,7 +1714,7 @@ private final class StackPill: NSObject {
         model.pickerIndex = snapshot.choices.firstIndex { $0.id == snapshot.selected } ?? 0
         setExpanded(true)
         // The picker takes the keyboard, so it comes in front of everything while it is open.
-        panel.level = .floating
+        applyLevel()
         panel.allowsKey = true
         // A non-activating panel can take the keyboard without bringing Multisway forward.
         panel.makeKeyAndOrderFront(nil)
@@ -1124,7 +1741,7 @@ private final class StackPill: NSObject {
         model.filter = ""
         if let panel {
             panel.allowsKey = false
-            panel.level = .normal
+            applyLevel()
             if panel.isKeyWindow {
                 // Give the keyboard back to the app the user was in, and keep the pill on screen.
                 panel.orderOut(nil)
@@ -1212,15 +1829,61 @@ private final class StackPill: NSObject {
             #if DEBUG
             StackPanelTrace.note("tab clicked: moving=\(self?.drag?.moving == true) suppressClick=\(self?.suppressClick == true)")
             #endif
-            guard let self, self.drag?.moving != true, !self.suppressClick else { return }
-            self.activate(id)
+            guard let self else { return }
+            let input = Self.input
+            guard self.drag?.moving != true, !self.suppressClick else {
+                if TouchScreens.connected {
+                    self.touchLog.notice("\(input, privacy: .public): an app's button on the \(self.styleName, privacy: .public) after a drag or a menu: ignored")
+                }
+                return
+            }
+            if Self.inputIsTouch {
+                self.touchSelect(id)
+            } else {
+                if TouchScreens.connected {
+                    self.touchLog.notice("\(input, privacy: .public): an app's button on the \(self.styleName, privacy: .public): switches to its window")
+                }
+                self.activate(id)
+            }
         }, onClose: { [weak self] id in
-            self?.close(id)
+            guard let self else { return }
+            if TouchScreens.connected {
+                self.touchLog.notice("\(Self.input, privacy: .public): × on an app on the \(self.styleName, privacy: .public): closes its window")
+            }
+            if Self.inputIsTouch {
+                self.fingerOn()
+                self.touched()
+            }
+            self.close(id)
         }, onDismiss: { [weak self] in
-            self?.dismiss()
+            guard let self else { return }
+            if Self.inputIsTouch { self.fingerOn() }
+            // A press that moved the pill (from either button, as from the grip) ends over the button it began on.
+            guard self.drag?.moving != true, !self.suppressClick else {
+                if TouchScreens.connected {
+                    self.touchLog.notice("\(Self.input, privacy: .public): the pill's hide button after a drag or a menu: ignored")
+                }
+                return
+            }
+            if TouchScreens.connected { self.touchLog.notice("\(Self.input, privacy: .public): the pill's hide button") }
+            self.dismiss()
         }, onToggleStyle: { [weak self] in
-            guard let self, self.drag?.moving != true, !self.suppressClick else { return }
+            guard let self else { return }
+            if Self.inputIsTouch { self.fingerOn() }
+            guard self.drag?.moving != true, !self.suppressClick else {
+                if TouchScreens.connected {
+                    self.touchLog.notice("\(Self.input, privacy: .public): the style button after a drag or a menu: ignored")
+                }
+                return
+            }
+            if TouchScreens.connected { self.touchLog.notice("\(Self.input, privacy: .public): the style button") }
             self.onToggleStyle?()
+        }, onTouchTap: { [weak self] in
+            self?.touchTap()
+        }, onTouchDrag: { [weak self] phase, start, location in
+            self?.touchDrag(phase, start: start, location: location)
+        }, onTouchMenu: { [weak self] id in
+            self?.touchMenu(id)
         }))
         // The panel owns geometry. Don't let SwiftUI's changing ideal size also resize it.
         host.sizingOptions = []
@@ -1248,6 +1911,7 @@ private final class StackPill: NSObject {
         selectionSlide = nil
         model.selectionPosition = nil
         model.expansion = 0
+        resetTouch()
     }
 
     private func startMonitoring() {
@@ -1268,44 +1932,63 @@ private final class StackPill: NSObject {
         let pointer = NSEvent.mouseLocation
         switch event.type {
         case .leftMouseDown where event.window === panel:
-            let center = CGPoint(x: panel.frame.midX, y: panel.frame.midY)
-            drag = Drag(pointer: pointer, center: center, edgeGapAtCapture: placement.dock.map {
-                StackPillPlacement.edgeGap(at: center.x, on: $0, in: bounds)
-            })
-            suppressClick = false
-            beginPress(at: CGPoint(x: event.locationInWindow.x, y: panel.frame.height - event.locationInWindow.y),
-                       pointer: pointer)
+            pressDown(at: CGPoint(x: event.locationInWindow.x, y: panel.frame.height - event.locationInWindow.y),
+                      pointer: pointer)
         case .leftMouseDragged where drag != nil && !pressOnClose:
-            // Only the grip moves the pill; an app entry waits for its lift (no press is tracked while
-            // the stack picker is open, and then the pill moves as before). A press on a × moves nothing.
-            switch pressMoved(to: pointer) {
-            case .movingPill?, nil: moveDrag(to: pointer)
-            case .pending?, .lifted?, .docked?, .cancelled?: break
-            }
+            pressDragged(to: pointer)
         case .leftMouseUp:
-            pressOnClose = false
-            if pressOnEndGrip {
-                pressOnEndGrip = false
-                suppressClick = true
-                DispatchQueue.main.async { [weak self] in self?.suppressClick = false }
-            }
-            let release = pressEnded(at: pointer)
-            if drag?.moving == true {
-                // A cancelled press leaves the pill where it was.
-                if release == nil || release == .pillMoved {
-                    moveDrag(to: pointer)
-                    placement.remember(dragCenter ?? placement.center(in: bounds), in: bounds)
-                }
-                dragCenter = nil
-                suppressClick = true
-                DispatchQueue.main.async { [weak self] in self?.suppressClick = false }
-            }
-            drag = nil
-            layoutPanel()
-            updateProximity(at: pointer)
+            _ = pressUp(at: pointer, hover: pointer)
         default:
             updateProximity(at: pointer)
         }
+    }
+
+    /// A press on the pill at `location` (panel coordinates, top-left), `pointer` on screen: by the mouse, or
+    /// by a finger (`touchDrag`, with positions from the touch).
+    private func pressDown(at location: CGPoint, pointer: CGPoint, touch: Bool = false) {
+        guard let panel else { return }
+        let center = CGPoint(x: panel.frame.midX, y: panel.frame.midY)
+        drag = Drag(pointer: pointer, center: center, edgeGapAtCapture: placement.dock.map {
+            StackPillPlacement.edgeGap(at: center.x, on: $0, in: bounds)
+        })
+        suppressClick = false
+        beginPress(at: location, pointer: pointer, touch: touch)
+    }
+
+    private func pressDragged(to pointer: CGPoint) {
+        guard drag != nil, !pressOnClose else { return }
+        // Only the grip moves the pill; an app entry waits for its lift (no press is tracked while
+        // the stack picker is open, and then the pill moves as before). A press on a × moves nothing.
+        switch pressMoved(to: pointer) {
+        case .movingPill?, nil: moveDrag(to: pointer)
+        case .pending?, .lifted?, .docked?, .cancelled?: break
+        }
+    }
+
+    /// The press ended at `pointer`; `hover` is where the pointer is (the same for the mouse; for a finger,
+    /// where the pointer was left), for whether the pill stays expanded.
+    private func pressUp(at pointer: CGPoint, hover: CGPoint) -> TabLiftGesture.Release? {
+        pressOnClose = false
+        if pressOnEndGrip {
+            pressOnEndGrip = false
+            suppressClick = true
+            DispatchQueue.main.async { [weak self] in self?.suppressClick = false }
+        }
+        let release = pressEnded(at: pointer)
+        if drag?.moving == true {
+            // A cancelled press leaves the pill where it was.
+            if release == nil || release == .pillMoved {
+                moveDrag(to: pointer)
+                placement.remember(dragCenter ?? placement.center(in: bounds), in: bounds)
+            }
+            dragCenter = nil
+            suppressClick = true
+            DispatchQueue.main.async { [weak self] in self?.suppressClick = false }
+        }
+        drag = nil
+        layoutPanel()
+        updateProximity(at: hover)
+        return release
     }
 
     private func moveDrag(to pointer: CGPoint) {
@@ -1350,10 +2033,13 @@ private final class StackPill: NSObject {
         layoutPanel()
     }
 
-    /// The panel is larger than the pill. Clicks outside the pill go to the window below.
+    /// The panel is larger than the pill. Clicks outside the pill go to the window below. A panel of the
+    /// pill's own size (`compactPanel`) and a pill a finger opened take input wherever the pointer is: a
+    /// finger never moves the pointer onto the pill.
     private func updateMousePassThrough(at pointer: CGPoint = NSEvent.mouseLocation) {
         guard let panel else { return }
-        let ignores = covered || (!tabBar && drag == nil && !picking && !pillFrame.contains(pointer))
+        let ignores = covered || (!tabBar && drag == nil && !picking && !compactPanel && !touchState.isOpen
+                                  && !pillFrame.contains(pointer))
         if panel.ignoresMouseEvents != ignores { panel.ignoresMouseEvents = ignores }
     }
 
@@ -1361,6 +2047,12 @@ private final class StackPill: NSObject {
         guard !menuOpen else { return }
         updateMousePassThrough(at: pointer)
         guard let panel, panel.isVisible, drag == nil, !tabBar else { return }
+        // Opened by a finger: open until it shrinks (`TouchPill.State`), wherever the pointer is.
+        if touchState.isOpen {
+            if model.pointerTab != nil { model.pointerTab = nil }
+            setExpanded(true)
+            return
+        }
         let local = CGPoint(x: pointer.x - panel.frame.minX, y: panel.frame.maxY - pointer.y)
         let under = pillFrame.contains(pointer) ? tabIndex(at: local).flatMap { model.snapshot?.choices[safe: $0]?.id } : nil
         if model.pointerTab != under { model.pointerTab = under }
@@ -1376,6 +2068,9 @@ private final class StackPill: NSObject {
     private func setExpanded(_ expanded: Bool) {
         let target: CGFloat = expanded ? 1 : 0
         guard expansionTarget != target else { return }
+        // Collapsing, no × can be under the pointer. The panel may shrink to the pill (`compactPanel`) before
+        // SwiftUI sees the pointer leave one, and a press would then count as on a ×.
+        if !expanded, model.hoveringClose != nil { model.hoveringClose = nil }
         expansionStart = (model.expansion, CACurrentMediaTime())
         expansionTarget = target
         startMotion()
@@ -1392,13 +2087,16 @@ private final class StackPill: NSObject {
             finishSelectionSlide()
             expansionStart = nil
             model.expansion = expansionTarget
+            touchStart = nil
+            model.touch = touchTarget
             dockProgress = dockTarget
             model.docking = abs(dockProgress)
             layoutPanel()
             stopMotion()
             return
         }
-        guard displayLink == nil, selectionSlide != nil || fadeStarted != nil || model.expansion != expansionTarget || dockProgress != dockTarget,
+        guard displayLink == nil, selectionSlide != nil || fadeStarted != nil || model.expansion != expansionTarget
+                || model.touch != touchTarget || dockProgress != dockTarget,
               let panel else { return }
         lastFrameTime = CACurrentMediaTime()
         let link = panel.displayLink(target: self, selector: #selector(advance(_:)))
@@ -1412,6 +2110,15 @@ private final class StackPill: NSObject {
         lastFrameTime = time
         let previousExpansion = model.expansion
         let previousDock = dockProgress
+        let previousTouch = model.touch
+        if let touchStart {
+            // Toward the touch size and back, at the pace of the hover expansion.
+            let duration = (touchTarget == 1 ? 0.27 : 0.23) * hoverTimeScale
+            let t = min(max((time - touchStart.time) / duration, 0), 1)
+            let eased = 1 - pow(1 - t, 4)
+            model.touch = t == 1 ? touchTarget : touchStart.value + (touchTarget - touchStart.value) * eased
+            if t == 1 { self.touchStart = nil }
+        }
         if let expansionStart {
             // Ease out: most of the travel happens early and the last part settles slowly.
             let duration = (expansionTarget == 1 ? 0.27 : 0.23) * hoverTimeScale
@@ -1434,8 +2141,9 @@ private final class StackPill: NSObject {
             if !covered { panel?.alphaValue = 0.70 + 0.30 * t * t * (3 - 2 * t) }
             if t == 1 { finishFade() }
         }
-        if previousExpansion != model.expansion || previousDock != dockProgress { layoutPanel() }
-        if fadeStarted == nil, selectionSlide == nil, model.expansion == expansionTarget, dockProgress == dockTarget { stopMotion() }
+        if previousExpansion != model.expansion || previousDock != dockProgress || previousTouch != model.touch { layoutPanel() }
+        if fadeStarted == nil, selectionSlide == nil, model.expansion == expansionTarget, model.touch == touchTarget,
+           dockProgress == dockTarget { stopMotion() }
     }
 
     private func finishSelectionSlide() {
@@ -1454,19 +2162,21 @@ private final class StackPill: NSObject {
         lastFrameTime = nil
     }
 
-    private func sizes(expansion: CGFloat) -> (horizontal: CGSize, vertical: CGSize) {
+    /// `touch`: how far toward the touch size (`TouchPill`); the current value when nil.
+    private func sizes(expansion: CGFloat, touch: CGFloat? = nil) -> (horizontal: CGSize, vertical: CGSize) {
         let count = CGFloat(model.snapshot?.choices.count ?? 0)
-        let row = (30 + 4 * expansion) * model.scale
-        let tab = (30 + 100 * expansion) * model.scale
+        let metrics = TouchPill.metrics(scale: model.scale, expansion: expansion, touch: touch ?? model.touch)
+        let row = metrics.row
+        let tab = metrics.tab
         // The × and the style button.
-        let controls = 2 * 24 * model.scale * expansion
+        let controls = 2 * metrics.control
         let inset = 8 * model.scale
         return (CGSize(width: min(bounds.width, count * tab + controls + inset), height: row),
                 CGSize(width: min(bounds.width, tab + inset), height: min(bounds.height, count * row + controls + inset)))
     }
 
-    private func frame(expansion: CGFloat, docking: CGFloat) -> CGRect {
-        let sizes = sizes(expansion: expansion)
+    private func frame(expansion: CGFloat, docking: CGFloat, touch: CGFloat? = nil) -> CGRect {
+        let sizes = sizes(expansion: expansion, touch: touch)
         let center = dragCenter ?? placement.center(in: bounds)
         let horizontal = StackPillPlacement.frame(size: sizes.horizontal, near: center, in: bounds)
         let vertical = StackPillPlacement.frame(size: sizes.vertical, near: center,
@@ -1514,21 +2224,42 @@ private final class StackPill: NSObject {
         var docks: [CGFloat] = [0]
         if dockTarget != 0 { docks.append(dockTarget) }
         if dockProgress != 0 { docks.append(dockProgress < 0 ? -1 : 1) }
+        // With a touch screen, also room for the pill a finger opens (`TouchPill`).
+        var touches: [CGFloat] = [model.touch]
+        if TouchScreens.connected || touchTarget > 0 { touches.append(1) }
         var reach = CGRect.null
         for docking in docks {
-            for expansion: CGFloat in [0, 1] { reach = reach.union(frame(expansion: expansion, docking: docking)) }
+            for expansion: CGFloat in [0, 1] {
+                for touch in touches { reach = reach.union(frame(expansion: expansion, docking: docking, touch: touch)) }
+            }
         }
         reach = reach.union(aligned).insetBy(dx: -Self.shadowMargin, dy: -Self.shadowMargin)
         let envelope = CGRect(x: (reach.minX * scale).rounded(.down) / scale, y: (reach.minY * scale).rounded(.down) / scale,
                               width: 0, height: 0)
         let top = (reach.maxY * scale).rounded(.up) / scale
         let right = (reach.maxX * scale).rounded(.up) / scale
-        let canvas = CGRect(x: envelope.minX, y: envelope.minY, width: right - envelope.minX, height: top - envelope.minY)
+        // With a touch screen, a pill that is still (no hover, touch or dock motion, no press) gets a panel of
+        // its own size that takes input: a finger never moves the pointer onto the pill, so the click-through
+        // margin would drop its touches on the window below, while a click or tap beside the pill still reaches
+        // that window. Moving, it takes the larger panel again. (Its own shadow is cut off meanwhile.)
+        let compact = TouchScreens.connected && isStill
+        if model.shadowless != TouchScreens.connected { model.shadowless = TouchScreens.connected }
+        let canvas = compact ? aligned
+            : CGRect(x: envelope.minX, y: envelope.minY, width: right - envelope.minX, height: top - envelope.minY)
         pillFrame = aligned
         model.size = aligned.size
         model.canvas = canvas.size
         model.origin = CGPoint(x: aligned.minX - canvas.minX, y: canvas.maxY - aligned.maxY)
-        if canvas != panel.frame { panel.setFrame(canvas, display: false) }
+        if canvas != panel.frame {
+            if compact != compactPanel {
+                // The pill moves inside the panel as the panel changes size: lay out first, then show both.
+                panel.contentView?.layoutSubtreeIfNeeded()
+                panel.setFrame(canvas, display: true)
+            } else {
+                panel.setFrame(canvas, display: false)
+            }
+        }
+        compactPanel = compact
         updateMousePassThrough()
     }
 }
@@ -1643,6 +2374,10 @@ private final class StackBarModel {
     /// The pill's tab under the pointer, worked out from the pointer's position: the pill's panel lets the
     /// mouse through until the pointer is over the pill, so SwiftUI's own hover tracking misses it.
     var pointerTab: WindowID?
+    /// How far the pill has grown toward its touch size (0 the mouse's, 1 a finger's; `TouchPill.metrics`).
+    var touch: CGFloat = 0
+    /// Opened by a finger (or, on the tab bar, touched): every × shows, with a finger-sized target.
+    var touchOpen = false
 
     static let pillCloseSize: CGFloat = 11
     /// Where a pill tab's × sits in its tab (top-left, tab coordinates): at the icon's top-right corner.
@@ -1689,12 +2424,15 @@ private final class StackBarModel {
         return (side, available / count, max(0, size.height - radius))
     }
 
-    var row: CGFloat { (30 + 4 * expansion) * scale }
-    var tab: CGFloat { (30 + 100 * expansion) * scale }
-    var close: CGFloat { 24 * scale * expansion }
+    var metrics: TouchPill.Metrics { TouchPill.metrics(scale: scale, expansion: expansion, touch: touch) }
+    var row: CGFloat { metrics.row }
+    var tab: CGFloat { metrics.tab }
+    var close: CGFloat { metrics.control }
     var titleOpacity: Double { Double(min(max((expansion - 0.25) / 0.55, 0), 1)) }
-    /// The pill's own shadow. A see-through pill gets a fainter one, so it never outlines a ghost.
-    var shadowOpacity: Double { 0.22 * min(1, max(0, (backgroundOpacity - 0.45) / 0.45)) }
+    /// The pill's own shadow. A see-through pill gets a fainter one, so it never outlines a ghost. None while a
+    /// touch screen is connected: the panel is then the pill's own size at rest and would cut it off.
+    var shadowOpacity: Double { shadowless ? 0 : 0.22 * min(1, max(0, (backgroundOpacity - 0.45) / 0.45)) }
+    var shadowless = false
 }
 
 private struct StackBarContent: View {
@@ -1703,17 +2441,28 @@ private struct StackBarContent: View {
     let onClose: (WindowID) -> Void
     let onDismiss: () -> Void
     let onToggleStyle: () -> Void
+    /// A finger: a tap, a drag (in the panel's coordinates, top-left), a long press on an app.
+    var onTouchTap: () -> Void = {}
+    var onTouchDrag: (TouchDragPhase, CGPoint, CGPoint) -> Void = { _, _, _ in }
+    var onTouchMenu: (WindowID) -> Void = { _ in }
     @State private var hovered: WindowID?
     private static let shadowReach: CGFloat = 14
 
     var body: some View {
-        if model.tabBar {
-            TabBarContent(model: model, onSelect: onSelect, onClose: onClose, onToggleStyle: onToggleStyle)
-        } else {
-            pill
-                .offset(x: model.origin.x, y: model.origin.y)
-                .frame(width: model.canvas.width, height: model.canvas.height, alignment: .topLeading)
+        Group {
+            if model.tabBar {
+                // No tap gesture: the tab buttons take a finger's tap themselves (the path the Sidecar log proved).
+                TabBarContent(model: model, onSelect: onSelect, onClose: onClose, onToggleStyle: onToggleStyle,
+                              onTouchMenu: onTouchMenu)
+                    .modifier(TouchGestures(onTap: nil, onDrag: onTouchDrag))
+            } else {
+                pill
+                    .modifier(TouchGestures(onTap: onTouchTap, onDrag: onTouchDrag))
+                    .offset(x: model.origin.x, y: model.origin.y)
+                    .frame(width: model.canvas.width, height: model.canvas.height, alignment: .topLeading)
+            }
         }
+        .coordinateSpace(.named(TouchGestures.space))
     }
 
     private var pill: some View {
@@ -1877,8 +2626,11 @@ private struct StackBarContent: View {
         // title's weight, so the text thickens and thins smoothly instead of jumping.
         let index = CGFloat(model.snapshot?.choices.firstIndex { $0.id == choice.id } ?? 0)
         let emphasis = model.selectionPosition.map { max(0, 1 - abs($0 - index)) } ?? (selected ? 1 : 0)
-        // Only on the expanded pill: collapsed, the icons are too small to share with a button.
-        let closeShown = model.expansion >= 0.75 && model.showsClose(choice.id, hovered: model.pointerTab ?? hovered)
+        // Only on the expanded pill: collapsed, the icons are too small to share with a button. Opened by a
+        // finger, every × shows, at the end of its app's cell, a finger's size.
+        let touchOpen = model.touchOpen && model.closeButtons != .off
+        let closeShown = model.expansion >= 0.75
+            && (touchOpen || model.showsClose(choice.id, hovered: model.pointerTab ?? hovered))
         let closeOrigin = StackBarModel.pillCloseOrigin(rowHeight: rowHeight, scale: scale, expansion: model.expansion)
         return Button {
             onSelect(choice.id)
@@ -1886,7 +2638,7 @@ private struct StackBarContent: View {
             ZStack(alignment: .leading) {
                 TabTitle(text: choice.title, size: 12 * scale, emphasis: emphasis)
                     .padding(.leading, 28 * scale)
-                    .padding(.trailing, 6 * scale)
+                    .padding(.trailing, touchOpen ? TouchPill.target : 6 * scale)
                     .opacity(model.titleOpacity)
 
                 Group {
@@ -1898,7 +2650,7 @@ private struct StackBarContent: View {
                 }
                 .frame(width: 16 * scale, height: 16 * scale)
                 .overlay(alignment: .topTrailing) {
-                    if !closeShown, model.badges.contains(choice.pid) {
+                    if !closeShown || touchOpen, model.badges.contains(choice.pid) {
                         Circle()
                             .fill(Color(nsColor: .systemRed))
                             .overlay { Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1) }
@@ -1939,15 +2691,25 @@ private struct StackBarContent: View {
         }
         .buttonStyle(.plain)
         .frame(width: width, height: rowHeight)
-        .overlay(alignment: .topLeading) {
+        .modifier(TouchLongPress { onTouchMenu(choice.id) })
+        .overlay(alignment: touchOpen ? .trailing : .topLeading) {
             // Beside the tab's button, not inside it, at the icon's top-right corner. It shows from three
             // quarters of the pill's expansion and fades in over the rest of it, rather than popping.
-            FadingClose(shown: closeShown, animated: model.closeButtons == .hover) {
-                CloseButton(model: model, id: choice.id, title: choice.title, size: StackBarModel.pillCloseSize * scale) {
-                    onClose(choice.id)
+            FadingClose(shown: closeShown, animated: model.closeButtons == .hover || touchOpen) {
+                if touchOpen {
+                    CloseButton(model: model, id: choice.id, title: choice.title, size: 16 * scale,
+                                target: TouchPill.target) {
+                        onClose(choice.id)
+                    }
+                    .opacity(min(1, max(0, (model.expansion - 0.75) / 0.25)))
+                    .padding(.trailing, 2 * scale)
+                } else {
+                    CloseButton(model: model, id: choice.id, title: choice.title, size: StackBarModel.pillCloseSize * scale) {
+                        onClose(choice.id)
+                    }
+                    .opacity(min(1, max(0, (model.expansion - 0.75) / 0.25)))
+                    .offset(x: closeOrigin.x, y: closeOrigin.y)
                 }
-                .opacity(min(1, max(0, (model.expansion - 0.75) / 0.25)))
-                .offset(x: closeOrigin.x, y: closeOrigin.y)
             }
         }
         .onHover { inside in
@@ -1972,6 +2734,7 @@ private struct TabBarContent: View {
     let onSelect: (WindowID) -> Void
     let onClose: (WindowID) -> Void
     let onToggleStyle: () -> Void
+    let onTouchMenu: (WindowID) -> Void
     @State private var hovered: WindowID?
 
     private static let controlWidth = StackBarModel.tabBarControlWidth
@@ -2054,7 +2817,9 @@ private struct TabBarContent: View {
         let weight = emphasis(index, selected: selected)
         // A divider between neighbours fades out where the highlight is.
         let dividerOpacity = hasNext ? 1 - max(weight, emphasis(index + 1, selected: false)) : 0
-        let closeShown = width >= 70 && model.showsClose(choice.id, hovered: hovered)
+        // After a touch, every tab shows its ×, with a target as large as the bar allows (`TouchPill`).
+        let touchOpen = model.touchOpen && model.closeButtons != .off
+        let closeShown = width >= 70 && (touchOpen || model.showsClose(choice.id, hovered: hovered))
         return Button {
             onSelect(choice.id)
         } label: {
@@ -2119,11 +2884,20 @@ private struct TabBarContent: View {
         }
         .buttonStyle(.plain)
         .frame(width: width, height: barHeight)
+        .modifier(TouchLongPress { onTouchMenu(choice.id) })
         .overlay(alignment: .trailing) {
             // Beside the tab's button, not inside it, at the tab's right end.
-            FadingClose(shown: closeShown, animated: model.closeButtons == .hover) {
-                CloseButton(model: model, id: choice.id, title: choice.title, size: 16) { onClose(choice.id) }
-                    .padding(.trailing, 8)
+            FadingClose(shown: closeShown, animated: model.closeButtons == .hover || touchOpen) {
+                if touchOpen {
+                    let target = min(TouchPill.target, barHeight)
+                    CloseButton(model: model, id: choice.id, title: choice.title, size: 16, target: target) {
+                        onClose(choice.id)
+                    }
+                    .padding(.trailing, max(0, 16 - target / 2))
+                } else {
+                    CloseButton(model: model, id: choice.id, title: choice.title, size: 16) { onClose(choice.id) }
+                        .padding(.trailing, 8)
+                }
             }
         }
         .onHover { inside in
@@ -2151,23 +2925,139 @@ private struct TabBarContent: View {
 /// text colour, with a thin halo in the background colour so it reads over the icon on light and dark tabs.
 /// The × that closes a tab's window. Hovering it tells the panel, so a press there neither selects the
 /// tab, lifts it, nor moves the pill.
+/// What a finger's drag on the pill or the tab bar is doing.
+enum TouchDragPhase {
+    case changed, ended, cancelled
+}
+
+/// A finger on the pill or the tab bar (macOS 27; direct touches only, so the mouse never reaches these): a
+/// tap, and a drag reported in the panel's coordinates (top-left, `space`). The drag also says when it was
+/// cancelled, which SwiftUI reports only by resetting its state.
+private struct TouchGestures: ViewModifier {
+    static let space = "stackPanel"
+    let onTap: (() -> Void)?
+    let onDrag: (TouchDragPhase, CGPoint, CGPoint) -> Void
+    @GestureState private var dragging = false
+    /// The last sample, in a box: read and cleared from the gesture's callbacks without waiting for a view update.
+    @State private var box = TouchDragBox()
+
+    func body(content: Content) -> some View {
+        if #available(macOS 27, *) {
+            tapped(content)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: TouchPill.dragDistance, coordinateSpace: .named(Self.space),
+                                inputKinds: .directTouch)
+                        .updating($dragging) { _, state, _ in state = true }
+                        .onChanged { value in
+                            box.last = TouchDragSample(start: value.startLocation, location: value.location)
+                            onDrag(.changed, value.startLocation, value.location)
+                        }
+                        .onEnded { value in
+                            box.last = nil
+                            onDrag(.ended, value.startLocation, value.location)
+                        })
+                .onChange(of: dragging) { _, now in
+                    // Reset without an end: the drag was cancelled. Looked at a turn later, after any end.
+                    guard !now else { return }
+                    let box = box
+                    DispatchQueue.main.async {
+                        guard let last = box.last else { return }
+                        box.last = nil
+                        onDrag(.cancelled, last.start, last.location)
+                    }
+                }
+        } else {
+            content
+        }
+    }
+
+    @available(macOS 27, *)
+    @ViewBuilder
+    private func tapped(_ content: Content) -> some View {
+        if let onTap {
+            content.onTapGesture(count: 1, coordinateSpace: .named(Self.space), inputKinds: .directTouch) { _ in onTap() }
+        } else {
+            content
+        }
+    }
+}
+
+private struct TouchDragSample: Equatable {
+    let start: CGPoint
+    let location: CGPoint
+}
+
+@MainActor
+private final class TouchDragBox {
+    var last: TouchDragSample?
+}
+
+/// A finger held still on an app (macOS 27; direct touches only): its menu, as a right-click shows.
+private struct TouchLongPress: ViewModifier {
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        if #available(macOS 27, *) {
+            content.simultaneousGesture(
+                LongPressGesture(minimumDuration: TouchPill.longPress, maximumDistance: 10, inputKinds: .directTouch)
+                    .onEnded { _ in action() })
+        } else {
+            content
+        }
+    }
+}
+
+/// Whether a touch screen is connected. macOS 27 says so for each screen (with a Sidecar touch display,
+/// every screen does). Without one, the pill's panel works as it always has.
+@MainActor
+enum TouchScreens {
+    private(set) static var connected = read()
+
+    /// Reads it again; true when it changed.
+    @discardableResult
+    static func refresh() -> Bool {
+        let now = read()
+        defer { connected = now }
+        return now != connected
+    }
+
+    private static func read() -> Bool {
+        #if DEBUG
+        // The Debug runner checks both setups on any Mac.
+        if UserDefaults.standard.object(forKey: "MultiswayDebugTouchScreens") != nil {
+            return UserDefaults.standard.bool(forKey: "MultiswayDebugTouchScreens")
+        }
+        #endif
+        if #available(macOS 27, *) {
+            return NSScreen.screens.contains { $0.touchCapabilities.contains(.multiTouch) }
+        }
+        return false
+    }
+}
+
 private struct CloseButton: View {
     let model: StackBarModel
     let id: WindowID
     let title: String
     let size: CGFloat
+    /// A finger's target around the drawn ×, when larger than it (`TouchPill.target`).
+    var target: CGFloat = 0
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "xmark")
+            let mark = Image(systemName: "xmark")
                 .font(.system(size: size * 0.5, weight: .bold))
                 .foregroundStyle(hovering ? Color.primary : Color.secondary)
                 .frame(width: size, height: size)
                 .background(Circle().fill(Color.primary.opacity(hovering ? 0.16 : 0.08)))
                 .background(Circle().fill(.regularMaterial))
-                .contentShape(Circle())
+            if target > size {
+                mark.frame(width: target, height: target).contentShape(Rectangle())
+            } else {
+                mark.contentShape(Circle())
+            }
         }
         .buttonStyle(.plain)
         .onHover { inside in
