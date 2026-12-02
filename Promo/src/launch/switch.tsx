@@ -6,7 +6,7 @@ import { APPS } from "../stage/apps";
 import { depth, Layer, type View } from "./space";
 import { CAMERA_EASE, FULL, Ptr, type HintItem, type ViewKey } from "./kit";
 import { WL, WR, ZL, ZR } from "./desk";
-import { LEFT2, RIGHT2 } from "./stack";
+import { LEFT2, PICK, RIGHT2 } from "./stack";
 import { T } from "./timeline";
 
 // 0:20–0:32 — Switch (bars 11–16). Tabs are clicked on the beats; then the camera tilts and the
@@ -37,7 +37,8 @@ export const WK = {
 
 /** The right stack's selection over time. */
 const SEL: [number, number][] = [
-  [0, 5],
+  // The app picked in the pill at the end of the Stack chapter.
+  [0, PICK],
   [WK.clicks[0], 1],
   [WK.clicks[1], 2],
   [WK.clicks[2], 3],

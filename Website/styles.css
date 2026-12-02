@@ -18,7 +18,7 @@
   --shadow-lg: 0 32px 64px -24px rgba(16, 27, 45, 0.38), 0 12px 28px -14px rgba(16, 27, 45, 0.22);
   --header-bg: rgba(244, 247, 251, 0.82);
   --radius: 16px;
-  --glow: 0.5;             /* how strong the glow behind the trailer is */
+  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1); /* a strong ease-out, for things settling */
   --grid-line: rgba(47, 99, 204, 0.11);
   --grid-lit: 47, 99, 204;  /* the colour of a lit zone, as r, g, b */
   --spot: rgba(61, 112, 214, 0.13);
@@ -65,7 +65,6 @@
     --clip-edge: rgba(244, 247, 251, 0.1);
     --shadow-lg: 0 32px 64px -24px rgba(0, 0, 0, 0.75), 0 12px 28px -14px rgba(0, 0, 0, 0.55);
     --header-bg: rgba(10, 17, 30, 0.8);
-    --glow: 0.72;
     --grid-line: rgba(141, 182, 250, 0.09);
     --grid-lit: 106, 155, 242;
     --spot: rgba(106, 155, 242, 0.16);
@@ -107,7 +106,6 @@
   --clip-edge: rgba(244, 247, 251, 0.1);
   --shadow-lg: 0 32px 64px -24px rgba(0, 0, 0, 0.75), 0 12px 28px -14px rgba(0, 0, 0, 0.55);
   --header-bg: rgba(10, 17, 30, 0.8);
-  --glow: 0.72;
     --grid-line: rgba(141, 182, 250, 0.09);
     --grid-lit: 106, 155, 242;
     --spot: rgba(106, 155, 242, 0.16);
@@ -480,7 +478,7 @@ img, video, svg, canvas, .player, .clip {
 }
 
 .cta-row {
-  position: relative; /* stays above the glow that reaches up from the trailer */
+  position: relative;
   z-index: 1;
   display: flex;
   flex-wrap: wrap;
@@ -502,65 +500,160 @@ img, video, svg, canvas, .player, .clip {
 
 .trailer {
   padding-top: clamp(40px, 6.5vw, 72px);
-  overflow-x: clip; /* the glow reaches past the player; on a narrow screen it must not widen the page */
 }
 
 .play-glyph { flex: none; margin-right: 8px; }
 .button-note { margin-left: 8px; color: var(--muted); font-size: 14px; font-weight: 500; }
 
-/* A glow behind the player: a ring of the trailer's own blues and violet, blurred until it is
-   a soft halo around the frame. Two copies with the colours a half turn apart fade in and out
-   against each other, so the colours seem to travel slowly round the frame. Only opacity moves,
-   so the blur is painted once. */
+/* The trailer sits in a zone, the way a window sits in one of Multisway's zones: the zone is a
+   faint lit outline with the window inside it, and the window carries a tab bar whose tabs are the
+   trailer's chapters (site.js shows it; without the script it stays hidden). When the trailer
+   first comes into view the zone lights up and the window settles into it once, as a window does
+   when it is dropped on a zone. If the trailer is on screen when the page opens, this plays as the
+   page loads (the animations below); if it is further down, site.js holds it back until it is
+   scrolled to (data-snap). Either way it ends at rest, and it never hides the trailer. */
 .player-wrap {
+  --zone-pad: clamp(6px, 0.9vw, 12px);
+  --window-radius: clamp(12px, 1.8vw, 22px);
   position: relative;
-  isolation: isolate;
+  padding: var(--zone-pad);
+  border-radius: calc(var(--window-radius) + var(--zone-pad));
+  background: rgba(var(--grid-lit), 0.045);
+  box-shadow: inset 0 0 0 1px rgba(var(--grid-lit), 0.16);
+  transition: background-color 900ms var(--ease-out-strong), box-shadow 900ms var(--ease-out-strong);
+  animation: zone-light 1100ms var(--ease-out-strong) 250ms both;
 }
 
-.player-wrap::before,
-.player-wrap::after {
+.player-window {
+  position: relative;
+  border-radius: var(--window-radius);
+  box-shadow: 0 0 0 1px var(--clip-edge), var(--shadow-lg);
+  transform-origin: 50% 40%;
+  transition: transform 640ms var(--ease-out-strong), opacity 640ms var(--ease-out-strong);
+  animation: window-settle 700ms var(--ease-out-strong) 250ms both;
+}
+
+@keyframes zone-light {
+  from { background-color: rgba(var(--grid-lit), 0.14); box-shadow: inset 0 0 0 1px rgba(var(--grid-lit), 0.42); }
+}
+@keyframes window-settle {
+  from { transform: translateY(18px) scale(0.965); opacity: 0.6; }
+}
+
+.player-wrap[data-snap],
+.player-wrap[data-snap] .player-window { animation: none; }
+
+/* Before the snap (set by site.js only while the trailer is still out of view): the zone is lit
+   brighter and the window floats a little above it. */
+.player-wrap[data-snap="ready"] {
+  background: rgba(var(--grid-lit), 0.14);
+  box-shadow: inset 0 0 0 1px rgba(var(--grid-lit), 0.42);
+  transition: none;
+}
+.player-wrap[data-snap="ready"] .player-window {
+  transform: translateY(18px) scale(0.965);
+  opacity: 0.6;
+  transition: none;
+}
+
+/* The chapter tabs: Multisway's tab bar, in the trailer's dark window colours. */
+.chapters {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-radius: var(--window-radius) var(--window-radius) 0 0;
+  background: #121B2C;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), inset 0 -1px 0 rgba(0, 0, 0, 0.5);
+}
+.chapters::-webkit-scrollbar { display: none; }
+.chapters[hidden] { display: none; }
+
+.chapter {
+  position: relative;
+  flex: 1 0 auto;
+  min-width: 72px;
+  height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(226, 232, 244, 0.62);
+  font: 500 13px/30px var(--font);
+  letter-spacing: 0.005em;
+  white-space: nowrap;
+  cursor: pointer;
+  overflow: hidden;
+  transition: color 160ms ease, background-color 160ms ease, transform 160ms var(--ease-out-strong);
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* A hairline between two tabs, left out next to the current one. */
+.chapter + .chapter::after {
   content: "";
   position: absolute;
-  inset: -1.2%;
-  z-index: -1;
-  border-radius: clamp(20px, 3vw, 44px);
-  filter: blur(clamp(24px, 4.4vw, 62px));
+  left: -0.5px;
+  top: 9px;
+  bottom: 9px;
+  width: 1px;
+  background: rgba(226, 232, 244, 0.12);
+}
+.chapter[aria-current="true"]::after,
+.chapter[aria-current="true"] + .chapter::after { opacity: 0; }
+
+.chapter:active { transform: scale(0.97); }
+.chapter:focus-visible { outline: 2px solid #8DB6FA; outline-offset: -2px; }
+
+@media (hover: hover) and (pointer: fine) {
+  .chapter:hover { color: #F4F7FB; background: rgba(244, 247, 251, 0.05); }
+}
+
+/* The current chapter: a lighter tab with the short blue line under its title, as in the app.
+   Its background fills from the left as the chapter plays. */
+.chapter[aria-current="true"] {
+  color: #F4F7FB;
+  background: rgba(244, 247, 251, 0.09);
+}
+.chapter-fill {
+  position: absolute;
+  inset: 0;
+  background: rgba(106, 155, 242, 0.16);
+  transform: scaleX(var(--p, 0));
+  transform-origin: 0 50%;
+  opacity: 0;
   pointer-events: none;
-  will-change: opacity;
 }
-
-.player-wrap::before {
-  background: conic-gradient(from 200deg, #3F78E8, #8462F0, #45A4F8, #6C63F2, #3F78E8);
-  opacity: var(--glow);
-  animation: glow-a 9s ease-in-out infinite alternate;
+.chapter[aria-current="true"] .chapter-fill { opacity: 1; }
+.chapter-label { position: relative; }
+.chapter-label::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 14px;
+  height: 2px;
+  margin-left: -7px;
+  border-radius: 2px;
+  background: #6A9BF2;
+  opacity: 0;
+  transform: scaleX(0.4);
+  transition: opacity 160ms ease, transform 200ms var(--ease-out-strong);
 }
-
-.player-wrap::after {
-  background: conic-gradient(from 20deg, #3F78E8, #8462F0, #45A4F8, #6C63F2, #3F78E8);
-  opacity: calc(var(--glow) * 0.15);
-  animation: glow-b 9s ease-in-out infinite alternate;
-}
-
-@keyframes glow-a {
-  from { opacity: var(--glow); }
-  to   { opacity: calc(var(--glow) * 0.2); }
-}
-
-@keyframes glow-b {
-  from { opacity: calc(var(--glow) * 0.15); }
-  to   { opacity: var(--glow); }
-}
+.chapter[aria-current="true"] .chapter-label::after { opacity: 1; transform: none; }
 
 .player {
   position: relative;
   margin: 0;
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  border-radius: clamp(12px, 1.8vw, 22px);
+  border-radius: var(--window-radius, clamp(12px, 1.8vw, 22px));
   background: #0A111E;
-  box-shadow: 0 0 0 1px var(--clip-edge), var(--shadow-lg);
   isolation: isolate;
 }
+.chapters:not([hidden]) + .player { border-radius: 0 0 var(--window-radius) var(--window-radius); }
 
 .player > video,
 .player > iframe,
@@ -855,9 +948,11 @@ img, video, svg, canvas, .player, .clip {
 }
 
 /* Full screen: the player fills the screen and the whole frame shows. */
-.player:fullscreen { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; box-shadow: none; background: #000000; }
+.player:fullscreen,
+.player-window .player:fullscreen { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; box-shadow: none; background: #000000; }
 .player:fullscreen > video { object-fit: contain; }
-.player:-webkit-full-screen { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; box-shadow: none; background: #000000; }
+.player:-webkit-full-screen,
+.player-window .player:-webkit-full-screen { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; box-shadow: none; background: #000000; }
 .player:-webkit-full-screen > video { object-fit: contain; }
 
 /* Only added by site.js when the trailer plays from another host. */
@@ -871,17 +966,18 @@ img, video, svg, canvas, .player, .clip {
 
 .player-note a { color: inherit; }
 
-/* Clips: chapters cut from the trailer, at its full width with the header strip removed.
-   The poster shows until a clip plays, and instead of it with Reduce Motion. */
+/* Clips: chapters of the trailer drawn on the page's own background, in a light and a dark version
+   (site.js picks the one for the theme), so the laptop's screen sits on the page with no frame
+   round it. The edges fade out, so where a close-up runs the screen off the side there is no hard
+   line, and a background a level off from the page's would not show. The poster shows until a
+   clip plays, and instead of it with Reduce Motion. */
 
 .clip {
   position: relative;
   margin: 0;
   aspect-ratio: 1440 / 714;
   overflow: hidden;
-  border-radius: var(--radius);
-  background: #0A111E;
-  box-shadow: 0 0 0 1px var(--clip-edge), var(--shadow-lg);
+  background: var(--bg);
   isolation: isolate;
 }
 
@@ -892,6 +988,10 @@ img, video, svg, canvas, .player, .clip {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 3%, #000 97%, transparent), linear-gradient(to bottom, transparent, #000 5%, #000 95%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to right, transparent, #000 3%, #000 97%, transparent), linear-gradient(to bottom, transparent, #000 5%, #000 95%, transparent);
+  mask-composite: intersect;
 }
 
 .clip-toggle {
@@ -1345,7 +1445,7 @@ h2 {
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .player-wrap::before, .player-wrap::after { animation: none; }
+  .player-wrap, .player-window { transition: none; animation: none; }
   .pc-spinner { animation: none; }
   *, *::before, *::after {
     transition-duration: 0.01ms !important;

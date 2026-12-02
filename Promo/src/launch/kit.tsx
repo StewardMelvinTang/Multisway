@@ -79,25 +79,29 @@ export const pushOf = (view: View) => view.zoom / FULL.zoom;
 
 // ---------------------------------------------------------------- backdrop
 
-/** A quiet, near-black backdrop: the display's wallpaper is the bright thing in the frame. */
+/**
+ * A deep blue backdrop with two slow pools of colour and a pool of light in the middle, behind the
+ * display, so the frame has a lit centre and darker edges.
+ */
 export const Backdrop: React.FC<{ t: number; push?: number }> = ({ t, push = 1 }) => {
   const a = { x: 20 + drift(t, 1) * 7, y: 16 + drift(t, 8) * 6 };
   const b = { x: 84 + drift(t, 2) * 7, y: 90 + drift(t, 9) * 5 };
   return (
-    <AbsoluteFill style={{ background: "#070B14" }}>
+    <AbsoluteFill style={{ background: "#0A1022" }}>
       <div
         style={{
           position: "absolute",
           inset: "-8%",
           scale: String(1 + 0.1 * (clamp(push, 0.5, 1.7) - 1)),
           background: [
-            `radial-gradient(ellipse 50% 44% at ${a.x}% ${a.y}%, rgba(58,92,190,0.26), rgba(58,92,190,0) 72%)`,
-            `radial-gradient(ellipse 54% 48% at ${b.x}% ${b.y}%, rgba(96,72,190,0.2), rgba(96,72,190,0) 72%)`,
-            "linear-gradient(180deg, #0C1424 0%, #070B14 100%)",
+            "radial-gradient(ellipse 58% 62% at 50% 54%, rgba(120,112,236,0.34), rgba(120,112,236,0) 74%)",
+            `radial-gradient(ellipse 54% 48% at ${a.x}% ${a.y}%, rgba(64,108,224,0.42), rgba(64,108,224,0) 72%)`,
+            `radial-gradient(ellipse 58% 52% at ${b.x}% ${b.y}%, rgba(132,84,214,0.34), rgba(132,84,214,0) 72%)`,
+            "linear-gradient(180deg, #111B3A 0%, #0A1022 100%)",
           ].join(","),
         }}
       />
-      <AbsoluteFill style={{ background: "radial-gradient(ellipse 90% 80% at 50% 50%, rgba(3,5,10,0) 55%, rgba(3,5,10,0.6) 100%)" }} />
+      <AbsoluteFill style={{ background: "radial-gradient(ellipse 90% 80% at 50% 50%, rgba(3,5,10,0) 58%, rgba(3,5,10,0.42) 100%)" }} />
       <Grain opacity={0.06} />
     </AbsoluteFill>
   );
@@ -169,6 +173,7 @@ const GLYPHS: Record<string, string> = {
   "⌃": "M5 14 L12 7 L19 14",
   "⌥": "M3 7 H8.5 L15.5 18 H21 M14.5 7 H21",
   "⇧": "M12 4 L20 13 H15.6 V20 H8.4 V13 H4 Z",
+  "⌘": "M9 9 H15 V15 H9 Z M9 9 V6.5 A2.5 2.5 0 1 0 6.5 9 Z M15 9 H17.5 A2.5 2.5 0 1 0 15 6.5 Z M15 15 V17.5 A2.5 2.5 0 1 0 17.5 15 Z M9 15 H6.5 A2.5 2.5 0 1 0 9 17.5 Z",
   "↩": "M19 6 V11.5 A3.5 3.5 0 0 1 15.5 15 H6 M10 11 L6 15 L10 19",
 };
 

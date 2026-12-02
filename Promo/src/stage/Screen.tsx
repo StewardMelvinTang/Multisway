@@ -62,14 +62,18 @@ export const Wallpaper: React.FC = () => (
   />
 );
 
-export const MenuBar: React.FC<{ app: string }> = ({ app }) => (
+/**
+ * The menu bar. `clear` leaves out its tinted, blurred strip, so the wallpaper runs to the top of
+ * the screen and only the text is drawn (with a soft shadow to keep it readable).
+ */
+export const MenuBar: React.FC<{ app: string; height?: number; clear?: boolean }> = ({ app, height = MENU_BAR, clear = false }) => (
   <div
     style={{
       position: "absolute",
       left: 0,
       right: 0,
       top: 0,
-      height: MENU_BAR,
+      height,
       zIndex: 1000,
       display: "flex",
       alignItems: "center",
@@ -77,9 +81,9 @@ export const MenuBar: React.FC<{ app: string }> = ({ app }) => (
       gap: 18,
       fontSize: 12.5,
       color: "rgba(244,247,251,0.9)",
-      background: "rgba(10,17,30,0.42)",
-      backdropFilter: "blur(24px) saturate(1.5)",
-      WebkitBackdropFilter: "blur(24px) saturate(1.5)",
+      ...(clear
+        ? { textShadow: "0 1px 3px rgba(6,10,30,0.45)" }
+        : { background: "rgba(10,17,30,0.42)", backdropFilter: "blur(24px) saturate(1.5)", WebkitBackdropFilter: "blur(24px) saturate(1.5)" }),
     }}
   >
     <span style={{ fontWeight: 700 }}>{app}</span>

@@ -66,7 +66,7 @@
           <a class="button" href="#waitlist">Join the beta waitlist</a>
           <a class="button button-ghost" href="#trailer" data-play-trailer>
             <svg class="play-glyph" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 2.9v10.2c0 .6.7 1 1.2.6l7.4-5.1a.75.75 0 0 0 0-1.2L6.2 2.3c-.5-.4-1.2 0-1.2.6z" fill="currentColor"/></svg>
-            Watch the trailer <span class="button-note">57 s</span>
+            Watch the trailer <span class="button-note">69 s</span>
           </a>
         </div>
       </div>
@@ -76,7 +76,7 @@
       <div class="container container-wide">
         <h2 class="visually-hidden" id="trailer-title">Trailer</h2>
         <!--
-          The trailer plays from this site (media/trailer.mp4, about 16 MB) with the page's own
+          The trailer plays from this site (media/trailer.mp4, about 22 MB) with the page's own
           controls (site.js). Decided on 2026-11-27: the page keeps its own player even once the
           trailer is also on YouTube, so data-embed and data-watch stay empty.
 
@@ -88,13 +88,30 @@
           again before doing that.
         -->
         <div class="player-wrap">
-          <figure class="player" data-trailer data-duration="57" data-embed="" data-watch="">
-            <video controls playsinline preload="none" width="1920" height="1080" poster="media/trailer-poster.jpg">
+          <div class="player-window">
+          <!--
+            The trailer's chapters, as a tab bar like Multisway's. site.js shows it when the trailer
+            plays from this site; a tab jumps to its chapter and plays from there. The times are the
+            chapter starts in Promo/src/launch/timeline.ts (bar n starts 0.25 + (n − 1) × 2 seconds in); change
+            them here if the film is re-cut.
+          -->
+          <nav class="chapters" aria-label="Trailer chapters" hidden>
+            <button type="button" class="chapter" data-at="0"><span class="chapter-fill"></span><span class="chapter-label">Intro</span></button>
+            <button type="button" class="chapter" data-at="8.25"><span class="chapter-fill"></span><span class="chapter-label">Stack</span></button>
+            <button type="button" class="chapter" data-at="20.25"><span class="chapter-fill"></span><span class="chapter-label">Switch</span></button>
+            <button type="button" class="chapter" data-at="32.25"><span class="chapter-fill"></span><span class="chapter-label">Shape</span></button>
+            <button type="button" class="chapter" data-at="44.25"><span class="chapter-fill"></span><span class="chapter-label">Move</span></button>
+            <button type="button" class="chapter" data-at="50.25"><span class="chapter-fill"></span><span class="chapter-label">Displays</span></button>
+            <button type="button" class="chapter" data-at="54.25"><span class="chapter-fill"></span><span class="chapter-label">Touch</span></button>
+          </nav>
+          <figure class="player" data-trailer data-duration="69" data-embed="" data-watch="">
+            <video controls playsinline preload="none" width="1920" height="1080" poster="media/trailer-poster-2x.jpg" data-sharp="media/trailer-4k.mp4">
               <source src="media/trailer.mp4" type="video/mp4">
               <a href="media/trailer.mp4">Watch the trailer (MP4)</a>
             </video>
-            <figcaption class="visually-hidden">A 57-second trailer with music and sound effects. Windows pile up over a document on a Mac desktop, under the question “Where did that window go?”. The display turns and the same windows sit in two stacks with tab bars, under the title “This is Multisway.” Three chapters follow. Stack: a new window is Shift-dragged onto a zone and joins its stack, a tab is dragged to another zone, and the tab bar turns into a pill and back. Switch: tabs are clicked, shortcuts step through the stack, and a window is picked by typing part of its title. Shape: four layouts in turn, one drag that resizes two windows, and a zone split from a tab’s menu. A laptop and a monitor each keep their own layout. The trailer ends on the waitlist button and the address multisway.com.</figcaption>
+            <figcaption class="visually-hidden">A 69-second trailer with music and sound effects. Windows pile up over a document on a Mac desktop, under the question “Where did that window go?”. The display turns and the same windows sit in two stacks with tab bars, under the title “This is Multisway.” Four chapters follow. Stack: a new window is Shift-dragged onto a zone and joins its stack, a tab is dragged to another zone, the tab bar turns into a pill, an app is clicked in the pill, and it turns back. Switch: tabs are clicked, shortcuts step through the stack, and a window is picked by typing part of its title. Shape: four layouts in turn, one drag that resizes two windows, and a zone split from a tab’s menu. Move: with Option-Command held, a window is dragged from the middle of its content, then resized with a right-drag from the same spot. A laptop and a monitor each keep their own layout. On the laptop’s touchscreen, a touch (shown as a round marker) taps a pill, which opens at finger size, taps an app to switch to it, and drags another app out of the pill into the zone below. The trailer ends on the waitlist button and the address multisway.com.</figcaption>
           </figure>
+          </div>
         </div>
       </div>
     </section>
@@ -103,7 +120,7 @@
       <div class="container">
         <header class="section-head">
           <p class="kicker">Features</p>
-          <h2 id="features-title">Stack, switch, shape</h2>
+          <h2 id="features-title">Stack, switch, shape, move</h2>
         </header>
 
         <article class="feature">
@@ -112,10 +129,10 @@
             <p>Snap a second window into a zone and the two become a stack.</p>
           </header>
           <figure class="clip">
-            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1440" height="714" poster="media/stack-poster.jpg">
-              <source src="media/stack.mp4" type="video/mp4">
+            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1440" height="714" poster="media/stack-light-poster.jpg" data-sharp="media/stack-light-4k.mp4" data-themed="stack">
+              <source src="media/stack-light.mp4" type="video/mp4">
             </video>
-            <figcaption class="visually-hidden">A calendar window opens over two stacks. Dragged with Shift held, it lights up the right zone and joins that zone’s stack as a seventh tab. A chat tab is then pulled out of the stack and dropped on the left zone, where it joins the other stack. A click on the style button turns the tab bars into pills, and another turns them back.</figcaption>
+            <figcaption class="visually-hidden">A calendar window opens over two stacks. Dragged with Shift held, it lights up the right zone and joins that zone’s stack as a seventh tab. A chat tab is then pulled out of the stack and dropped on the left zone, where it joins the other stack. A click on the style button turns the tab bars into pills. A click on Photos in the pill brings that window forward, and another click on the style button turns the pills back into tab bars.</figcaption>
           </figure>
           <ul class="points">
             <li>Hold <kbd><span aria-hidden="true">⇧</span><span class="visually-hidden">Shift</span></kbd> and drag to snap</li>
@@ -130,8 +147,8 @@
             <p>Click a tab and that window comes forward in the same spot.</p>
           </header>
           <figure class="clip">
-            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1440" height="714" poster="media/switch-poster.jpg">
-              <source src="media/switch.mp4" type="video/mp4">
+            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1440" height="714" poster="media/switch-light-poster.jpg" data-sharp="media/switch-light-4k.mp4" data-themed="switch">
+              <source src="media/switch-light.mp4" type="video/mp4">
             </video>
             <figcaption class="visually-hidden">Three tabs of a stack are clicked in turn, and each window comes forward in the same zone. The view tilts and the stack’s windows fan out behind the front one; the Next shortcut pressed four times and the Previous shortcut once bring each forward. Flat again, the picker opens, “BU” is typed, and Return brings the Budget window forward.</figcaption>
           </figure>
@@ -148,8 +165,8 @@
             <p>Pick one of 12 layouts, or draw your own.</p>
           </header>
           <figure class="clip">
-            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1440" height="714" poster="media/shape-poster.jpg">
-              <source src="media/shape.mp4" type="video/mp4">
+            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1440" height="714" poster="media/shape-light-poster.jpg" data-sharp="media/shape-light-4k.mp4" data-themed="shape">
+              <source src="media/shape-light.mp4" type="video/mp4">
             </video>
             <figcaption class="visually-hidden">The layout changes four times: three columns, a wide left zone with two on the right, four quarters, and a six-zone grid. Each time the zones light up, the two stacks follow their zones, and windows from the right stack fill the new zones. Back in two zones, a drag on the line between the windows resizes both. A right-click on a tab and Split Below gives that window the lower half of its zone.</figcaption>
           </figure>
@@ -157,6 +174,24 @@
             <li>Drag a divider to resize both sides</li>
             <li>Right-click a tab to split a zone</li>
             <li>One layout per display</li>
+          </ul>
+        </article>
+
+        <article class="feature">
+          <header class="feature-head">
+            <h3>Move and resize from anywhere</h3>
+            <p>Hold two keys and drag anywhere inside a window. No title bar or edge to aim for.</p>
+          </header>
+          <figure class="clip">
+            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1440" height="714" poster="media/move-light-poster.jpg" data-sharp="media/move-light-4k.mp4" data-themed="move">
+              <source src="media/move-light.mp4" type="video/mp4">
+            </video>
+            <figcaption class="visually-hidden">A browser window floats over three zones. With Option-Command held, the pointer presses in the middle of the window’s content and drags it across the desktop. With the same keys held, a right-drag from the middle of the window pulls its lower right corner out.</figcaption>
+          </figure>
+          <ul class="points">
+            <li>Hold <kbd><span aria-hidden="true">⌥⌘</span><span class="visually-hidden">Option-Command</span></kbd> and drag to move</li>
+            <li>Right-drag to resize</li>
+            <li>Off until you turn it on in Settings</li>
           </ul>
         </article>
 
@@ -182,9 +217,9 @@
             <p>Hold <kbd><span aria-hidden="true">⌘</span><span class="visually-hidden">Command</span></kbd> while you Shift-drag to cover several zones.</p>
           </li>
           <li class="mini">
-            <span class="mini-icon"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3.5"/><path d="M12 8.4v7.2M8.4 12h7.2M10.7 9.7L12 8.4l1.3 1.3M10.7 14.3l1.3 1.3 1.3-1.3M9.7 10.7L8.4 12l1.3 1.3M14.3 10.7l1.3 1.3-1.3 1.3"/></svg></span>
-            <h3>Drag from anywhere</h3>
-            <p>Optional: hold <kbd><span aria-hidden="true">⌥⌘</span><span class="visually-hidden">Option-Command</span></kbd> and drag anywhere in a window to move it.</p>
+            <span class="mini-icon"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M10.2 12.6V7.4a1.6 1.6 0 0 1 3.2 0v4.3l3.6.8c.9.2 1.5 1 1.4 1.9l-.5 3.8c-.1.9-.9 1.6-1.800 1.600h-4.300c-.6 0-1.200-.3-1.500-.8l-2.900-4.300c-.4-.6-.2-1.400.4-1.800.6-.3 1.300-.2 1.700.3z"/><path d="M7.600 7.800a4.200 4.200 0 0 1 8.400 0"/></svg></span>
+            <h3>Touch</h3>
+            <p>On a touchscreen Mac, tap a pill to open it at finger size, then tap an app to switch.</p>
           </li>
           <li class="mini">
             <span class="mini-icon"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12 4.2l8 4-8 4-8-4z"/><path d="M4 12.2l8 4 8-4"/><path d="M4 16.2l8 4 8-4"/></svg></span>
@@ -256,6 +291,10 @@
           <details>
             <summary>Will it clash with macOS window tiling?</summary>
             <div class="faq-answer"><p>Rarely. Multisway snaps only while you hold Shift. If both react to a drag, Multisway’s Settings take you to the macOS tiling options. It never changes them itself.</p></div>
+          </details>
+          <details>
+            <summary>Does it work with touch?</summary>
+            <div class="faq-answer"><p>Yes, on macOS 27 with a touchscreen Mac, or an iPad used as a display over Sidecar. Tap a pill to open it at finger size, tap an app to switch to it, or drag an app to another zone. The tab bar takes taps too. Without a touch screen, nothing changes.</p></div>
           </details>
           <details>
             <summary>What if I unplug a display?</summary>

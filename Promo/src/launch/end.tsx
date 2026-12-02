@@ -9,11 +9,10 @@ import { H, W } from "./space";
 import { Glint } from "./kit";
 import { T } from "./timeline";
 
-// 0:48–0:57 — End card (bars 25–29). The laptop and the monitor have stepped to the left
+// 1:00–1:09 — End card (bars 31–35). The laptop and the monitor have stepped to the left
 // (camera.ts); on the right the mark builds, the wordmark slides out from behind it, then the
 // tagline and the waitlist button rise, with the site's address under the button and the credit a
-// moment later. A band of light crosses the logo. The cursor clicks the button on the track's
-// biggest lift (bar 27): its label rolls away, the address rises into the button in its place, and
+// moment later. A band of light crosses the logo. The cursor clicks the button at bar 33: its label rolls away, the address rises into the button in its place, and
 // the light crosses the logo once more.
 
 const e = T.end;

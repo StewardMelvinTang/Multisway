@@ -11,7 +11,7 @@ import { FULL, Ptr, SnapPulse, type HintItem, type ViewKey } from "./kit";
 import { LEFT2, RIGHT2 } from "./stack";
 import { T } from "./timeline";
 
-// 0:32–0:52 — Shape (bars 17–26). The layout changes four times, a bar each: the zones light up, the
+// 0:32–0:44 — Shape (bars 17–22), and the second display (bars 26–27). The layout changes four times, a bar each: the zones light up, the
 // two stacks follow their zones and windows from the right stack snap into the new ones (an
 // illustration: see README, "Simplifications"). Then a drag on the line between two windows resizes
 // both, Split Below from a tab's menu makes a third zone, and a second display arrives with a layout
@@ -20,16 +20,16 @@ import { T } from "./timeline";
 const h = T.shape;
 const d = T.displays;
 const SEAM0 = DESK.w * 0.4;
-const SEAM1 = 640;
+export const SEAM1 = 640;
 
 export const HK = { lay: [h + 30, h + 60, h + 90, h + 120], back: h + 150, press: h + 180, release: h + 236, menu: h + 268, split: h + 300 };
 
-const zl = (seam: number): Rect => ({ x: 0, y: 24, w: seam, h: DESK.h - 24 });
+export const zl = (seam: number): Rect => ({ x: 0, y: 24, w: seam, h: DESK.h - 24 });
 const zr = (seam: number): Rect => ({ x: seam, y: 24, w: DESK.w - seam, h: DESK.h - 24 });
 /** The right zone's halves after the split. */
-const RU: Rect = { x: SEAM1, y: 24, w: DESK.w - SEAM1, h: (DESK.h - 24) / 2 };
-const RL: Rect = { x: SEAM1, y: 24 + (DESK.h - 24) / 2, w: DESK.w - SEAM1, h: (DESK.h - 24) / 2 };
-const UPPER: Kind[] = ["mail", "notes", "terminal", "gallery", "calendar"];
+export const RU: Rect = { x: SEAM1, y: 24, w: DESK.w - SEAM1, h: (DESK.h - 24) / 2 };
+export const RL: Rect = { x: SEAM1, y: 24 + (DESK.h - 24) / 2, w: DESK.w - SEAM1, h: (DESK.h - 24) / 2 };
+export const UPPER: Kind[] = ["mail", "notes", "terminal", "gallery", "calendar"];
 
 // ---------------------------------------------------------------- layouts with windows
 
@@ -208,7 +208,7 @@ export const ShapeScene: React.FC<{ t: number; zoom: number }> = ({ t, zoom }) =
       </Layer>
       <Layer z={depth(2, 0)}>
         {sp > 0 && <Window kind="terminal" rect={stackFrame(RU, true)} z={10} squareTop opacity={clamp(sp * 1.6)} />}
-        <Window kind="sheet" rect={sp > 0 ? mixRect(stackFrame(right, true), RL, sp) : stackFrame(right, true)} z={11} squareTop={sp < 0.5} focused />
+        <Window kind="sheet" rect={sp > 0 ? mixRect(stackFrame(right, true), RL, sp) : stackFrame(right, true)} z={11} squareTop={sp < 0.5} focused={t < T.move + 14} />
       </Layer>
       <Layer z={depth(3, 0)}>
         {bars5 > 0 && <TabBar zone={right} tabs={RIGHT2} selected={2} z={12} opacity={bars5} hover={t >= HK.menu - 8 && t < HK.split ? 2 : null} />}

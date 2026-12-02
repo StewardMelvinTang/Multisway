@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Renders the launch cut (composition `launch`: 1920×1080, 60 fps, about 57 s, with music and sound
+# Renders the launch cut (composition `launch`: 1920×1080, 60 fps, about 69 s, with music and sound
 # effects) into out/:
 #   launch-master.mp4    high-quality master
 #   launch.mp4           H.264 + AAC for sharing
 #   launch-sfx-only.mp4  the same picture with the effects and no music, for judging them alone
 #   launch-poster.png    a still of the tidy desktop
 #
-# It never touches Website/media. To put the result on the landing page (trailer, three feature
-# clips, posters), run scripts/render-page-media.sh afterwards. Needs ffmpeg (brew install ffmpeg).
+# It never touches Website/media. The landing page's files are cut from the 4K render instead:
+# scripts/render-launch-4k.sh, then scripts/render-page-media.sh. Needs ffmpeg (brew install ffmpeg).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

@@ -20,11 +20,15 @@ import { SHAPE_VIEW } from "./shape";
 const EDGE = 90;
 const s = T.stack;
 const d = T.displays;
+const u = T.touch;
 const e = T.end;
 
 const TABS: Partial<View> = { x: 720, y: 450, zoom: 1, sy: 548 };
 /** Left edge at desk x 408, the boundary before the left stack's last tab. */
 const STYLE: Partial<View> = { x: 1024, y: 290, zoom: 1.46 };
+
+const DUO: Partial<View> = { x: 720, y: 450, zoom: 0.4, ry: 7, sx: 478, sy: 476 };
+const TOUCH: Partial<View> = { x: 740, y: 446, zoom: 0.94, ry: 4, sx: 960, sy: 612 };
 
 export const KEYS: ViewKey[] = [
   [T.flip, { x: 730, y: 470, zoom: 0.76, z: 0, rx: 0, ry: 0, sx: 960, sy: 480 }],
@@ -35,25 +39,31 @@ export const KEYS: ViewKey[] = [
   [s - 10, TABS],
   // Stack
   [s + 26, FULL],
-  [s + 222, FULL],
-  [s + 266, STYLE],
-  [s + 312, STYLE],
-  [s + 356, FULL],
+  [s + 200, FULL],
+  [s + 238, STYLE],
+  [s + 324, STYLE],
+  [s + 358, FULL],
   ...SWITCH_VIEW,
   ...SHAPE_VIEW,
   // The display pulls back and becomes a laptop while the monitor slides in beside it.
   [d + 2, FULL],
-  [d + 44, { x: 720, y: 450, zoom: 0.4, ry: 7, sx: 478, sy: 476 }],
-  // Straight after the monitor's third window, both step to the left for the end card.
-  [d + 96, { zoom: 0.4, ry: 7, sx: 478, sy: 476 }],
-  [e + 12, { zoom: 0.31, ry: 11, sx: 318, sy: 668 }],
+  [d + 44, DUO],
+  // After the monitor's third window the camera goes in on the laptop's screen for the touches (the
+  // whole display in frame, its top edge at y 165), then both step to the left for the end card.
+  [u - 22, DUO],
+  [u + 14, TOUCH],
+  [e - 24, TOUCH],
+  [e + 12, { x: 720, y: 450, zoom: 0.31, ry: 11, sx: 318, sy: 668 }],
 ];
 
 const SECOND: View = { x: 720, y: 450, zoom: 0.6, z: 0, rx: 0, ry: -5, sx: 2800, sy: 480 };
 export const KEYS2: ViewKey[] = [
   [d + 8, { sx: 2800, sy: 480, zoom: 0.6, ry: -5 }],
   [d + 50, { sx: 1330 }],
-  [d + 96, { sx: 1330, sy: 480, zoom: 0.6, ry: -5 }],
+  [u - 22, { sx: 1330, sy: 480, zoom: 0.6, ry: -5 }],
+  // It leaves the frame to the right while the camera is in on the laptop.
+  [u + 14, { sx: 3500, sy: 560, zoom: 1.5, ry: -5 }],
+  [e - 24, { sx: 3500, sy: 560, zoom: 1.5, ry: -5 }],
   [e + 12, { sx: 600, sy: 400, zoom: 0.43, ry: 11 }],
 ];
 

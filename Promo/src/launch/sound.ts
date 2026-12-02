@@ -7,6 +7,8 @@ import { COUNT_AT, PILE, Q_AT, TITLE } from "./open";
 import { SK, STACK_HINTS } from "./stack";
 import { STEPS, SWITCH_HINTS, WK } from "./switch";
 import { HK, LAND_HITS, SHAPE_HINTS, SNAPS } from "./shape";
+import { MK, MOVE_HINTS } from "./move";
+import { TOUCH_HINTS, UK } from "./touch";
 import { E } from "./end";
 import { CHAPTERS, T } from "./timeline";
 import type { SfxName } from "./sfx.gen";
@@ -54,6 +56,8 @@ function hints(items: HintItem[], keyFor: (label: string) => SfxName | null = ()
 hints(STACK_HINTS);
 hints(SWITCH_HINTS, (label) => (label === "Return" ? "keyReturn" : null));
 hints(SHAPE_HINTS);
+hints(MOVE_HINTS);
+hints(TOUCH_HINTS);
 CHAPTERS.forEach((c) => {
   cue(c.at + 1, "swish2", 0.32);
   cue(c.at + 3, "pop4", 0.12);
@@ -122,6 +126,8 @@ cue(SK.tabLift + 1, "pop2", 0.16);
 cue(SK.tabDrop + 3, "snap2", 0.32);
 click(SK.toPill);
 cue(SK.toPill + 3, "swish1", 0.32);
+click(SK.pick);
+cue(SK.pick + 4, "card1", 0.36);
 click(SK.toBar);
 cue(SK.toBar + 3, "swishDown", 0.32);
 
@@ -152,12 +158,36 @@ click(HK.split);
 cue(HK.split + 8, "snap2", 0.32);
 cue(HK.split + 2, "swish1", 0.28);
 
-// ---------------------------------------------------------------- 0:44 the displays
+// ---------------------------------------------------------------- 0:44 Move
+
+cue(MK.open + 1, "pop4", 0.26);
+cue(MK.open, "swish2", 0.24);
+hold(MK.grab, MK.drop);
+cue(MK.grab + 16, "swish1", 0.24);
+cue(MK.drop + 2, "land3", 0.2);
+hold(MK.rgrab, MK.rdrop);
+cue(MK.rgrab + 14, "swish3", 0.22);
+cue(MK.rdrop + 2, "snap4", 0.18);
+
+// ---------------------------------------------------------------- 0:54 Touch
+
+cue(UK.style + 3, "swish1", 0.3);
+cue(UK.tap1, "tab3", 0.4);
+cue(UK.tap1 + 2, "pop4", 0.26);
+cue(UK.tap2, "tab5", 0.4);
+cue(UK.tap2 + 4, "card1", 0.38);
+cue(UK.press, "tab7", 0.4);
+cue(UK.lift + 1, "pop2", 0.18);
+cue(UK.drop, "tab9", 0.3);
+cue(UK.drop + 3, "snap2", 0.34);
+cue(UK.shrink + 2, "swishDown", 0.24);
+
+// ---------------------------------------------------------------- 0:50 the displays
 
 cue(T.displays + 40, "thud", 0.22);
 SNAPS.forEach((k, i) => cue(k + 1, pick(SNAP, i + 1), 0.32));
 
-// ---------------------------------------------------------------- 0:48 the end card
+// ---------------------------------------------------------------- 1:00 the end card
 
 cue(E.mark + 2, "impact", 0.24);
 cue(E.mark + 6, "shineSmall", 0.36);

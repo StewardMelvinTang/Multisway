@@ -1,7 +1,7 @@
 import React from "react";
 import { clamp, ease, envelope, glide2, mixRect, press, S, spr, sprIO, tween, type K2, type Rect } from "../lib/motion";
 import { Window } from "../stage/Window";
-import { Pill, TabBar, pillStyleButton, tabBarStyleButton, tabBarTabCenter } from "../stage/StackBars";
+import { Pill, TabBar, pillStyleButton, pillTabCenter, tabBarStyleButton, tabBarTabCenter } from "../stage/StackBars";
 import { Ghost, ZoneHighlight } from "../stage/Overlays";
 import type { Kind } from "../stage/apps";
 import { carry, highlight } from "../promo/kit";
@@ -12,7 +12,8 @@ import { T } from "./timeline";
 
 // 0:08–0:20 — Stack (bars 5–10): how the windows got there. A window that has just opened is
 // Shift-dragged onto the right zone and joins its stack; a tab is dragged to the other zone; the
-// style button turns the tab bars into pills and back.
+// style button turns the tab bars into pills, an app is clicked in the pill, and the button turns
+// them back.
 
 const s = T.stack;
 const CAL0: Rect = { x: 110, y: 190, w: 610, h: 460 };
@@ -25,6 +26,9 @@ export const LEFT2: Kind[] = [...LEFT, "chat"];
 const chatTab = tabBarTabCenter(ZR, 7, 3);
 const barStyle = tabBarStyleButton(ZR);
 const pillStyle = pillStyleButton(ZR, 6);
+/** The app clicked in the pill (Photos), which stays in front for the Switch chapter. */
+export const PICK = 4;
+const pickTab = pillTabCenter(ZR, 6, PICK, 1);
 
 export const SK = {
   open: s + 30,
@@ -33,9 +37,10 @@ export const SK = {
   tabPress: s + 150,
   tabLift: s + 156,
   tabDrop: s + 195,
-  toPill: s + 270,
-  near: s + 281,
-  toBar: s + 300,
+  toPill: s + 240,
+  near: s + 251,
+  pick: s + 270,
+  toBar: s + 315,
 };
 
 const PTR: K2[] = [
@@ -51,13 +56,14 @@ const PTR: K2[] = [
   [s + 176, 690, 250],
   [s + 190, 300, 420, true],
   [s + 199, 300, 420, true],
-  [s + 232, 920, 300],
-  [s + 262, barStyle.x, barStyle.y + 3, true],
-  [s + 274, barStyle.x, barStyle.y + 3, true],
-  [s + 285, 1120, 52],
-  [s + 295, pillStyle.x, pillStyle.y + 3, true],
+  [s + 216, 920, 300],
+  [s + 234, barStyle.x, barStyle.y + 3, true],
+  [s + 244, barStyle.x, barStyle.y + 3, true],
+  [s + 262, pickTab.x + 4, pickTab.y + 5, true],
+  [s + 276, pickTab.x + 4, pickTab.y + 5, true],
   [s + 306, pillStyle.x, pillStyle.y + 3, true],
-  [s + 334, 1180, 430, true],
+  [s + 320, pillStyle.x, pillStyle.y + 3, true],
+  [s + 340, 1180, 430, true],
 ];
 const ptr = (t: number) => glide2(t, PTR);
 
@@ -68,12 +74,12 @@ function when(from: number, to: number, pred: (t: number) => boolean): number {
 const crossIn = when(SK.grab, SK.drop, (k) => ptr(k).x > ZR.x);
 const crossOut = when(SK.tabLift, SK.tabDrop, (k) => ptr(k).x < ZR.x);
 
-export const stackApp = (t: number) => (t < SK.open ? "Mail" : t < SK.tabDrop ? "Calendar" : "Chat");
+export const stackApp = (t: number) => (t < SK.open ? "Mail" : t < SK.tabDrop ? "Calendar" : t < SK.pick ? "Chat" : "Gallery");
 
 export const STACK_HINTS: HintItem[] = [
   { at: s + 44, out: s + 114, keys: ["⇧"], label: "Hold Shift. Drop it on a zone.", presses: [SK.grab] },
-  { at: s + 126, out: s + 228, label: "Drag a tab to another zone." },
-  { at: s + 262, out: s + 338, label: "Pill or tab bar. One click." },
+  { at: s + 126, out: s + 216, label: "Drag a tab to another zone." },
+  { at: s + 228, out: s + 338, label: "Pill or tab bar. One click." },
 ];
 
 const Zone: React.FC<{ t: number; rect: Rect; on: number; off: number; label: string }> = ({ t, rect, on, off, label }) => {
@@ -104,6 +110,7 @@ export const StackScene: React.FC<{ t: number; zoom: number }> = ({ t, zoom }) =
   const pills = clamp(pill * 1.5 - 0.25);
   const expansion = sprIO(t, SK.near, SK.toBar + 3, S.ui, S.ui);
   const lift = t >= SK.tabLift && t < SK.tabDrop ? spr(t, SK.tabLift, S.ui) : 0;
+  const picked = spr(t, SK.pick + 1, S.ui);
   const hoverTab = t >= SK.tabPress - 10 && t < SK.tabLift ? 3 : null;
   return (
     <>
@@ -113,7 +120,8 @@ export const StackScene: React.FC<{ t: number; zoom: number }> = ({ t, zoom }) =
       </Layer>
       <Layer z={depth(2, 0)}>
         {(!joined || settle < 0.999) && <Window kind="mail" rect={WR} z={10} squareTop focused={t < SK.open} />}
-        {joined && settle > 0.9 && <Window kind="calendar" rect={wr} z={11} squareTop={square} focused={!moved || t >= SK.toPill} />}
+        {joined && settle > 0.9 && picked < 0.999 && <Window kind="calendar" rect={wr} z={11} squareTop={square} focused={!moved || t >= SK.toPill} />}
+        {t >= SK.pick && <Window kind="gallery" rect={wr} z={12} squareTop={square} focused opacity={clamp(picked * 1.6)} scale={0.975 + 0.025 * clamp(picked, 0, 1.03)} />}
       </Layer>
       <Layer z={depth(3, 0)}>
         {/* Left stack: three tabs, then four. */}
@@ -126,13 +134,13 @@ export const StackScene: React.FC<{ t: number; zoom: number }> = ({ t, zoom }) =
             {joined && t < SK.tabDrop + 10 && (
               <TabBar zone={ZR} tabs={R7} selected={6} z={13} opacity={Math.min(tween(t, SK.drop, SK.drop + 9), moved ? 1 - tween(t, SK.tabDrop, SK.tabDrop + 9) : 1)} hover={hoverTab} closeOpacity={hoverTab !== null ? tween(t, SK.tabPress - 10, SK.tabPress - 5) : 0} lifted={t >= SK.tabLift && t < SK.tabDrop ? 3 : null} />
             )}
-            {moved && <TabBar zone={ZR} tabs={RIGHT2} selected={5} z={14} opacity={tween(t, SK.tabDrop, SK.tabDrop + 9)} styleHover={t >= SK.toPill - 9 && t < SK.toPill + 3} />}
+            {moved && <TabBar zone={ZR} tabs={RIGHT2} selected={t < SK.pick ? 5 : PICK} z={14} opacity={tween(t, SK.tabDrop, SK.tabDrop + 9)} styleHover={t >= SK.toPill - 9 && t < SK.toPill + 3} />}
           </div>
         )}
         {pills > 0 && (
           <div style={{ opacity: pills, translate: `0 ${(1 - pc) * -5}px` }}>
             <Pill zone={ZL} tabs={LEFT2} selected={3} expansion={0} z={15} />
-            <Pill zone={ZR} tabs={RIGHT2} selected={5} expansion={expansion} z={15} styleHover={t >= SK.toBar - 6 && t < SK.toBar + 3} />
+            <Pill zone={ZR} tabs={RIGHT2} selected={5 + (PICK - 5) * picked} expansion={expansion} z={15} hover={t >= SK.pick - 10 && t < SK.pick + 3 ? PICK : null} styleHover={t >= SK.toBar - 6 && t < SK.toBar + 3} />
           </div>
         )}
       </Layer>
@@ -158,9 +166,9 @@ export const StackScene: React.FC<{ t: number; zoom: number }> = ({ t, zoom }) =
         x={p.x}
         y={p.y}
         zoom={zoom}
-        clicks={[SK.toPill, SK.toBar]}
-        opacity={Math.min(tween(t, s + 34, s + 44), 1 - tween(t, s + 328, s + 340, ease.inOutCubic))}
-        pressed={Math.max(press(t, SK.grab, SK.drop), press(t, SK.tabPress, SK.tabDrop), press(t, SK.toPill, SK.toPill + 4), press(t, SK.toBar, SK.toBar + 4))}
+        clicks={[SK.toPill, SK.pick, SK.toBar]}
+        opacity={Math.min(tween(t, s + 34, s + 44), 1 - tween(t, s + 332, s + 344, ease.inOutCubic))}
+        pressed={Math.max(press(t, SK.grab, SK.drop), press(t, SK.tabPress, SK.tabDrop), press(t, SK.toPill, SK.toPill + 4), press(t, SK.pick, SK.pick + 4), press(t, SK.toBar, SK.toBar + 4))}
       />
     </>
   );

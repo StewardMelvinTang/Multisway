@@ -21,12 +21,12 @@ Run this from the repository root, then open http://localhost:8765. Use this scr
 
 ## Trailer and clips
 
-The page shows the 57-second trailer (`media/trailer.mp4`, 1080p at 60 fps, with music and sound effects) straight under the hero, and three silent clips, one per feature: `stack`, `switch` and `shape` (1440×714 each, shown across the full column between the feature's sentence and its three points). All of it is cut from the launch cut in `../Promo`; [CLIPS.md](CLIPS.md) has the file names, sizes and budgets.
+The page shows the 69-second trailer (with music and sound effects) straight under the hero, and four silent clips, one per feature: `stack`, `switch`, `shape` and `move` (shown across the full column between the feature's sentence and its three points). Each video has a small H.264 file (`media/trailer.mp4` at 1080p, clips at 1440×714) and a 4K HEVC file (`media/trailer-4k.mp4`, `media/<clip>-<theme>-4k.mp4`); the page uses the 4K one on screens that can show it. The clips are drawn on the page's own background, in a light and a dark version that follow the page's theme, with no frame round them, and loop without a fade. All of it comes from the launch cut in `../Promo`; [CLIPS.md](CLIPS.md) has the file names, sizes, the rule for choosing a file, and Cloudflare's 25 MiB limit for one file.
 
 To make them again after the launch cut changes:
 
 ```bash
-Promo/scripts/render-launch.sh
+Promo/scripts/render-launch-4k.sh
 ```
 
 ```bash
@@ -37,9 +37,10 @@ How the page uses them (`site.js`):
 
 - **Trailer:** a `<video>` with a poster that loads nothing until it is played. It gets a large play button, and "Watch the trailer" in the hero scrolls to it and starts it.
 - **Trailer controls:** once it plays, the page's own bar replaces the browser's: play and pause, a scrubber that shows how much has loaded and the time under the pointer, the time, sound with a volume slider, and full screen. The bar steps aside after about two seconds without movement and returns when the pointer moves or the keyboard reaches it. A click on the picture plays or pauses and a double click goes full screen. Keys while the player has focus: Space or K, the arrows (5 seconds, volume), M and F. On a touch screen the first tap brings the bar back, and there is no volume slider. On an iPhone, full screen hands over to the system player. Without JavaScript the browser's own controls remain.
-- **Glow:** a blurred ring of colour glows behind the player (`.player-wrap` in `styles.css`; `--glow` sets its strength, and it holds still with Reduce Motion).
+- **Zone and chapter tabs:** the trailer sits in a faint lit zone, like a window in one of Multisway's zones, and the window carries a tab bar whose tabs are the trailer's chapters (`.player-wrap`, `.chapters` in `styles.css`; `addChapters` and `addSnap` in `site.js`). A tab jumps to its chapter and plays from there; the current tab is lit and fills as its chapter plays. When the trailer first comes into view the zone lights up and the window settles into it once; with Reduce Motion it is simply at rest. The chapter start times are in `index.html` and come from `Promo/src/launch/timeline.ts`. Without the script the tab bar stays hidden.
 - **Trailer hosted elsewhere:** not planned. The product owner decided on 2026-11-27 that the page keeps its own player even once the trailer is also on YouTube, so `data-embed` and `data-watch` stay empty. The switch is still there (the comment above the player in `index.html` describes it): with `data-embed` set, the page shows the poster and loads the host's player only when a visitor clicks, and adds one small line under the player naming the host. There is no line under the player otherwise. An embed brings the host's own controls; the page's bar belongs to the self-hosted video only.
 - **Feature clips:** load only when they scroll into view, and pause off-screen.
+- **4K files:** just before a video first plays, `sharpen` in `site.js` switches it to the file named in its `data-sharp` attribute when the screen can show the extra pixels and the browser can decode 4K HEVC in hardware ([CLIPS.md](CLIPS.md) has the rule). Nothing is switched earlier, because changing a video's source starts a download.
 - **Reduce Motion:** visitors see each clip's poster and a play button, and the answers under "Questions" open at once.
 - **Pause button:** every clip gets one.
 - **Light and dark:** the page follows the system until a visitor uses the switch at the bottom of the footer; the choice is kept in the browser's local storage (not a cookie, and nothing is sent anywhere). A small script in the page's head applies it before the first paint. The dark colours are listed twice in `styles.css` (system setting, and the visitor's choice); keep the two lists the same.
@@ -118,7 +119,11 @@ Then attach `multisway.com` under **Settings → Domains & Routes → Add → Cu
   curl -sI -r 0-99 https://multisway.com/media/trailer.mp4 | head -1
   ```
 
-  It should print `206`. If it prints `200`, the scrubber can't jump and `worker.js` is not being reached for `/media/`; check `run_worker_first` in `wrangler.jsonc`.
+  ```bash
+  curl -sI -r 0-99 https://multisway.com/media/trailer-4k.mp4 | head -1
+  ```
+
+  Each should print `206`. If it prints `200`, the scrubber can't jump and `worker.js` is not being reached for `/media/`; check `run_worker_first` in `wrangler.jsonc`.
 
 The function and `worker.js` were tested in Node with Resend and Cloudflare's file serving stubbed out (new address, repeat, bad address, hidden field, another site's post, missing key, Resend failing, no JavaScript). It has not run on Cloudflare or against the real Resend yet.
 
@@ -156,11 +161,11 @@ The page claims only what the README or HANDOFF backs up, and no speed or resour
 These were checked on 2026-11-27 in the built-in browser over the local server above:
 
 - **Widths and themes:** 1440 px and 375 px, each in light and dark.
-- **Layout:** no horizontal scrolling at those widths (the glow reaches past the player and is clipped by its section), and no console errors.
+- **Layout:** no horizontal scrolling at those widths (the chapter tabs scroll sideways inside their bar on a phone), and no console errors.
 - **Requests:** every request went to localhost.
-- **Trailer:** nothing loads until it is played; the large button and the hero's "Watch the trailer" both start it with sound. The glow shows around it in both themes.
+- **Trailer:** nothing loads until it is played; the large button and the hero's "Watch the trailer" both start it with sound. A chapter tab plays from its chapter, before and after the first play, with the 4K file at desktop size and the small one at phone width; each start time was checked against a frame of `trailer.mp4`.
 - **Trailer hosted elsewhere:** tried with a local stand-in address in `data-embed`. The poster shows, no frame exists until the click, then the frame loads with `autoplay=1`, and one line under the player names the host and links to `data-watch`. The attribute was emptied again afterwards.
-- **Clips:** they stay unloaded until they scroll into view, then play. A contact sheet of each clip was read for sliced tab titles and for the fades at both ends.
+- **Clips:** they stay unloaded until they scroll into view, then play. A contact sheet of each clip was read for sliced tab titles; each loop's seam (last frames into first) was read frame by frame; the decoded background was compared with the page's colour in both themes.
 - **Trailer controls:** with real clicks and keys at 1440 px: a click and a drag on the scrubber moved the video to those points, the time bubble followed the pointer, mute worked and a drag on the volume slider set the volume, the bar hid after about three idle seconds while playing and came back on movement, it stayed while paused, a click on the picture and Space each toggled once, Space paused straight after starting from the large button and from the hero's button without scrolling the page, the arrows, M and K worked, and the end shows "Play again". In one of four runs from the hero's button the video was found paused two seconds after starting, with nothing in the page having paused it; it did not happen again in the runs that logged every pause. At 375 px the bar fits with no overflow. Full screen could not be entered in this pane (it refuses the permission); its layout was looked at with a stand-in that applies the same styles.
 - **Questions:** an answer's height was read on every frame while it opened and closed: it grows and shrinks steadily. A click part-way reverses it from where it is, and two or three quick clicks leave it in the state the arrow shows.
 

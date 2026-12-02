@@ -1,3 +1,4 @@
+import React from "react";
 import { useCurrentFrame, useVideoConfig } from "remotion";
 
 // All promo timings are written in "T": frames at 30 fps. Components read T through `useT()`, so the
@@ -5,10 +6,18 @@ import { useCurrentFrame, useVideoConfig } from "remotion";
 // motion blur, which renders sub-frames.
 export const BASE_FPS = 30;
 
+/**
+ * A time in T that replaces the frame's own for everything inside it. The landing page's loops
+ * (src/launch/page.tsx) draw a chapter of the launch cut at times of their own, and the details
+ * inside the windows that read `useT()` (a caret, typing dots) must follow the same time.
+ */
+export const TimeOverride = React.createContext<number | null>(null);
+
 export function useT(): number {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  return (frame * BASE_FPS) / fps;
+  const override = React.useContext(TimeOverride);
+  return override ?? (frame * BASE_FPS) / fps;
 }
 
 // Music grid: "Funkee Monkeee" (Mixkit), 120 BPM, first beat 0.247 s into the file

@@ -2,7 +2,8 @@
 //
 // 1. Clips play only while on screen, never on their own when the visitor prefers reduced
 //    motion, and get a pause/play button once a clip file has actually loaded. They load only
-//    when they scroll into view.
+//    when they scroll into view. On a screen that can show more than the small files hold, the
+//    clips and the trailer use their 4K files instead (see `sharpen`).
 // 2. The trailer gets a large play button and its own controls in place of the browser's: play,
 //    a scrubber, the time, sound and full screen. If the player has a data-embed address (see the
 //    TODO in index.html), the video is instead swapped for a poster that loads that host's player
@@ -27,8 +28,102 @@
     `<svg class="icon-play" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="${playPath}" fill="currentColor"/></svg>`;
   const bigPlay = `<svg viewBox="0 0 16 16" width="28" height="28" aria-hidden="true"><path d="${playPath}" fill="currentColor"/></svg>`;
 
+  // Light and dark. Each clip is drawn on the page's own background, so it comes in a light and a
+  // dark version: <name>-light.mp4 and <name>-dark.mp4, each with its 4K file and poster. The markup
+  // names the light ones; this picks the version for the page's theme before a clip first loads, and
+  // swaps it in place (same time, still playing) when the theme changes.
+  const root = document.documentElement;
+  const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+  const isDark = () => (root.dataset.theme ? root.dataset.theme === 'dark' : systemDark.matches);
+  function themeClip(video) {
+    const name = video.dataset.themed;
+    const source = video.querySelector('source');
+    if (!name || !source) return;
+    const theme = isDark() ? 'dark' : 'light';
+    if (video.dataset.shown === theme) return;
+    const first = !video.dataset.shown;
+    video.dataset.shown = theme;
+    const sharp = (source.getAttribute('src') || '').endsWith('-4k.mp4');
+    video.dataset.small = `media/${name}-${theme}.mp4`;
+    video.dataset.sharp = `media/${name}-${theme}-4k.mp4`;
+    video.setAttribute('poster', `media/${name}-${theme}-poster.jpg`);
+    source.setAttribute('src', sharp ? video.dataset.sharp : video.dataset.small);
+    if (first || video.readyState === 0) return;
+    const at = video.currentTime;
+    const playing = !video.paused;
+    video.load();
+    video.addEventListener('loadedmetadata', () => {
+      video.currentTime = at;
+      if (playing) video.play().catch(() => {});
+    }, { once: true });
+  }
+  clips.forEach(themeClip);
+  const rethemeClips = () => clips.forEach(themeClip);
+  systemDark.addEventListener('change', rethemeClips);
+  new MutationObserver(rethemeClips).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+
+  // Sharper files. The markup names files that every browser plays and that suit a phone: the
+  // trailer at 1080p and the clips 1440 px wide, in H.264. Each video also names a 4K HEVC file in
+  // data-sharp. `sharpen` switches to it when the video is drawn on more pixels than the small
+  // file has and the browser says it can decode 4K HEVC smoothly in hardware. Phones (a window
+  // under 900 px wide or 600 px tall) and visitors who asked to save data keep the small files. If the 4K file then fails, the video
+  // goes back to the small one.
+  // It is called just before a video is first played or loaded, never earlier: changing the
+  // source needs load(), and load() starts a download even with preload="none".
+  const hevc4k = 'video/mp4; codecs="hvc1.2.4.L153.B0"';
+  const dpr = () => window.devicePixelRatio || 1;
+  let canSharpen = false;
+  const sharpAnswer = (async () => {
+    try {
+      const link = navigator.connection;
+      if (link && (link.saveData || /2g$/.test(link.effectiveType || ''))) return;
+      if (!window.matchMedia('(min-width: 900px) and (min-height: 600px)').matches) return;
+      const info = await navigator.mediaCapabilities.decodingInfo({
+        type: 'file',
+        video: { contentType: hevc4k, width: 3840, height: 2160, bitrate: 3000000, framerate: 60 },
+      });
+      canSharpen = Boolean(info.supported && info.smooth && info.powerEfficient);
+    } catch {
+      canSharpen = false;
+    }
+  })();
+  const sharpened = new WeakSet();
+  // `pixels` is how many device pixels wide the video can be shown.
+  function sharpen(video, pixels) {
+    if (sharpened.has(video)) return;
+    sharpened.add(video);
+    const source = video.querySelector('source');
+    const sharp = video.dataset.sharp;
+    if (!canSharpen || !sharp || !source || video.readyState > 0 || video.currentTime > 0) return;
+    if (pixels < (Number(video.getAttribute('width')) || 0) * 1.1) return;
+    const small = { src: source.getAttribute('src'), type: source.getAttribute('type') };
+    const back = () => {
+      if (!(source.getAttribute('src') || '').endsWith('-4k.mp4')) return;
+      const playing = !video.paused;
+      source.setAttribute('src', video.dataset.small || small.src);
+      source.setAttribute('type', small.type);
+      video.load();
+      if (playing) video.play().catch(() => {});
+    };
+    source.addEventListener('error', back, { once: true });
+    video.addEventListener('error', back, { once: true });
+    source.setAttribute('src', sharp);
+    source.setAttribute('type', hevc4k);
+    video.load();
+  }
+
+  // The browser picks a clip's file when the page loads, before themeClip runs, and keeps it
+  // until load(). themeClip only changes <source> for a clip that hasn't loaded, so pick again
+  // here, just before the clip is first played or loaded.
+  function pickFile(video) {
+    const source = video.querySelector('source');
+    if (source && video.readyState === 0 && video.currentSrc && video.currentSrc !== source.src) video.load();
+  }
+
   function update(video) {
     const s = state.get(video);
+    if (s.visible) sharpen(video, video.getBoundingClientRect().width * dpr());
+    if (s.visible) pickFile(video);
     if (s.wantsPlay && s.visible) {
       video.play().catch(() => {}); // A missing clip file rejects; the poster stays visible.
     } else {
@@ -81,20 +176,24 @@
     }
   });
 
-  if ('IntersectionObserver' in window) {
-    const observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        state.get(entry.target).visible = entry.isIntersecting;
-        update(entry.target);
-      }
-    }, { rootMargin: '200px 0px', threshold: 0 });
-    clips.forEach((video) => observer.observe(video));
-  } else {
-    clips.forEach((video) => {
-      state.get(video).visible = true;
-      update(video);
-    });
-  }
+  // Watching starts once the browser has said whether it can play the 4K files (a few
+  // milliseconds), so a clip never starts loading the small file and then changes its mind.
+  sharpAnswer.then(() => {
+    if ('IntersectionObserver' in window) {
+      const observer = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          state.get(entry.target).visible = entry.isIntersecting;
+          update(entry.target);
+        }
+      }, { rootMargin: '200px 0px', threshold: 0 });
+      clips.forEach((video) => observer.observe(video));
+    } else {
+      clips.forEach((video) => {
+        state.get(video).visible = true;
+        update(video);
+      });
+    }
+  });
 
   // The trailer's controls, for the video hosted here. The <video> keeps its `controls` attribute in
   // the HTML and loses it only once this bar is in place, so without this script the browser's
@@ -141,7 +240,7 @@
     const volume = ui.querySelector('.pc-volume');
     const fullButton = ui.querySelector('.pc-full');
 
-    // The time so far counts whole seconds passed; the length is rounded (56.9 s reads 0:57).
+    // The time so far counts whole seconds passed; the length is rounded (68.9 s reads 1:09).
     const clock = (seconds, round = Math.floor) => {
       const s = Math.max(0, round(seconds + 0.001));
       return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -361,6 +460,82 @@
     sync();
   }
 
+  // The trailer's chapter tabs, for the video hosted here. A tab jumps to its chapter and plays from
+  // there; the current chapter's tab is lit and fills as it plays. Before the first play the source
+  // may still change (sharpen() swaps in the 4K file, and its error fallback swaps back), so a jump
+  // asked for then is held and made once the file that finally loads knows its length.
+  function addChapters(player, video) {
+    const strip = player.parentElement.querySelector('.chapters');
+    if (!strip) return;
+    const tabs = Array.from(strip.querySelectorAll('.chapter'));
+    const starts = tabs.map((tab) => Number(tab.dataset.at) || 0);
+    const length = () => (Number.isFinite(video.duration) ? video.duration : Number(player.dataset.duration) || 0);
+    let current = -1;
+    let pending = null;
+    let frame = 0;
+
+    function paint() {
+      const at = pending ?? video.currentTime;
+      let i = 0;
+      starts.forEach((from, k) => { if (at + 0.05 >= from) i = k; });
+      if (i !== current) {
+        current = i;
+        tabs.forEach((tab, k) => (k === i ? tab.setAttribute('aria-current', 'true') : tab.removeAttribute('aria-current')));
+        // Keep the current tab in view when the strip scrolls (narrow screens), without moving the page.
+        const tab = tabs[i];
+        const left = tab.offsetLeft - strip.clientWidth / 2 + tab.offsetWidth / 2;
+        strip.scrollTo({ left, behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+      }
+      const end = starts[i + 1] ?? length();
+      const share = end > starts[i] ? (at - starts[i]) / (end - starts[i]) : 0;
+      tabs[i].style.setProperty('--p', Math.min(1, Math.max(0, share)).toFixed(4));
+    }
+    function run() {
+      paint();
+      frame = video.paused || video.ended ? 0 : requestAnimationFrame(run);
+    }
+
+    function jump(at) {
+      if (video.readyState >= 1) {
+        video.currentTime = Math.min(at, Math.max(0, length() - 0.1));
+        if (video.paused || video.ended) start();
+      } else {
+        pending = at;
+        start();
+      }
+      paint();
+    }
+    video.addEventListener('loadedmetadata', () => {
+      if (pending !== null) video.currentTime = pending;
+    });
+    video.addEventListener('seeked', () => { pending = null; paint(); });
+    video.addEventListener('play', () => { if (!frame) run(); });
+    for (const name of ['pause', 'ended', 'timeupdate']) video.addEventListener(name, paint);
+
+    tabs.forEach((tab, k) => {
+      tab.setAttribute('aria-label', `${tab.textContent.trim()}, from ${Math.floor(starts[k] / 60)}:${String(Math.floor(starts[k] % 60)).padStart(2, '0')}`);
+      tab.addEventListener('click', () => jump(starts[k]));
+    });
+    strip.hidden = false;
+    paint();
+  }
+
+  // The zone round the trailer lights up and the window settles into it, once, when the trailer
+  // first comes into view. Only set up while the trailer is still below the fold, so it never
+  // hides something that is already on screen; with Reduce Motion it stays at rest.
+  function addSnap(player) {
+    const zone = player.closest('.player-wrap');
+    if (!zone || reduceMotion.matches || !('IntersectionObserver' in window)) return;
+    if (zone.getBoundingClientRect().top < window.innerHeight * 0.85) return;
+    zone.dataset.snap = 'ready';
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      watch.disconnect();
+      requestAnimationFrame(() => { zone.dataset.snap = 'done'; });
+    }, { threshold: 0.35 });
+    watch.observe(zone);
+  }
+
   // The trailer. `start` plays it, wherever it is hosted.
   const player = document.querySelector('[data-trailer]');
   let start = null;
@@ -411,12 +586,18 @@
       button.className = 'player-play';
       button.setAttribute('aria-label', 'Play the trailer');
       button.innerHTML = bigPlay;
-      start = () => video.play().catch(() => {});
+      start = () => {
+        // The trailer can go full screen, so the screen's width counts, not only the player's.
+        sharpen(video, Math.max(video.getBoundingClientRect().width, window.screen.width) * dpr());
+        return video.play().catch(() => {});
+      };
       button.addEventListener('click', start);
       video.addEventListener('play', () => button.remove(), { once: true });
       video.after(button);
       addControls(player, video, () => start());
+      addChapters(player, video);
     }
+    addSnap(player);
   }
 
   // "Watch the trailer" scrolls to it and starts it (the click allows sound).
@@ -468,11 +649,8 @@
 
   // Light or dark. Until the visitor uses the switch, the page follows the system; afterwards it
   // keeps their choice (the small script in the page's head applies it before the first paint).
-  const root = document.documentElement;
   const themeRow = document.querySelector('.theme-row');
   const themeSwitch = document.querySelector('.theme-switch');
-  const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
-  const isDark = () => (root.dataset.theme ? root.dataset.theme === 'dark' : systemDark.matches);
   if (themeRow && themeSwitch) {
     const showTheme = () => themeSwitch.setAttribute('aria-checked', String(isDark()));
     themeSwitch.addEventListener('click', () => {

@@ -197,13 +197,18 @@ export type PillProps = {
   /** Opacity of the last tab (for one that just joined). */
   lastTabOpacity?: number;
   styleHover?: boolean;
+  /**
+   * 0…1: opened by a tap (README, "By touch"): 44 pt tall, larger targets and buttons, and every
+   * app's × showing.
+   */
+  touch?: number;
 };
 
-export function pillGeometry(zone: Rect, count: number, expansion: number) {
+export function pillGeometry(zone: Rect, count: number, expansion: number, touch = 0) {
   const e = expansion;
-  const row = 30 + 4 * e;
-  const tab = 30 + 100 * e;
-  const controls = 2 * 24 * e;
+  const row = 30 + 4 * e + 10 * touch;
+  const tab = 30 + 100 * e + 20 * touch;
+  const controls = 2 * (24 + 12 * touch) * e;
   const inset = 8;
   const width = Math.min(zone.w - 12, count * tab + controls + inset);
   const x = zone.x + (zone.w - width) / 2;
@@ -213,10 +218,11 @@ export function pillGeometry(zone: Rect, count: number, expansion: number) {
   return { row, tab, controls, width, x, y, step };
 }
 
-export const Pill: React.FC<PillProps> = ({ zone, tabs, selected, expansion, z, opacity = 1, hover = null, closeOpacity = 0, lifted = null, count, lastTabOpacity = 1, styleHover = false }) => {
+export const Pill: React.FC<PillProps> = ({ zone, tabs, selected, expansion, z, opacity = 1, hover = null, closeOpacity = 0, lifted = null, count, lastTabOpacity = 1, styleHover = false, touch = 0 }) => {
   const e = clamp01(expansion);
   const n = count ?? tabs.length;
-  const g = pillGeometry(zone, n, e);
+  const g = pillGeometry(zone, n, e, touch);
+  const icon = 16 + 6 * touch;
   const titleOpacity = clamp01((e - 0.25) / 0.55);
   return (
     <div
@@ -228,7 +234,7 @@ export const Pill: React.FC<PillProps> = ({ zone, tabs, selected, expansion, z, 
         height: g.row,
         zIndex: z,
         opacity,
-        borderRadius: 9,
+        borderRadius: 9 + 4 * touch,
         background: UI.material,
         ...blur,
         boxShadow: `inset 0 0 0 0.5px ${UI.materialStroke}, 0 2px 14px rgba(0,0,0,0.3)`,
@@ -246,11 +252,16 @@ export const Pill: React.FC<PillProps> = ({ zone, tabs, selected, expansion, z, 
             {hover === i && em < 0.5 && (
               <div style={{ position: "absolute", left: 2, top: 3, width: g.step - 4, height: g.row - 6, borderRadius: 6, background: UI.primary(0.1) }} />
             )}
-            <AppIcon kind={k} size={16} style={{ position: "absolute", left: 5 + 2 * e, top: (g.row - 16) / 2 }} />
+            <AppIcon kind={k} size={icon} style={{ position: "absolute", left: 5 + 2 * e + 2 * touch, top: (g.row - icon) / 2 }} />
+            {touch > 0.01 && (
+              <div style={{ position: "absolute", left: 5 + 2 * e + 2 * touch + icon - 6, top: (g.row - icon) / 2 - 5 }}>
+                <CloseGlyph size={11 + 3 * touch} opacity={touch * titleOpacity} />
+              </div>
+            )}
             <div
               style={{
                 position: "absolute",
-                left: 28,
+                left: 28 + 12 * touch,
                 right: 8,
                 top: 0,
                 height: g.row,
@@ -259,7 +270,7 @@ export const Pill: React.FC<PillProps> = ({ zone, tabs, selected, expansion, z, 
                 opacity: titleOpacity,
               }}
             >
-              <TabTitle text={APPS[k].title} size={12} e={em} />
+              <TabTitle text={APPS[k].title} size={12 + 1.5 * touch} e={em} />
             </div>
             {hover === i && e >= 0.75 && closeOpacity > 0 && (
               <div style={{ position: "absolute", left: 5 + 2 * e + 10, top: g.row / 2 - 12 }}>
@@ -275,7 +286,7 @@ export const Pill: React.FC<PillProps> = ({ zone, tabs, selected, expansion, z, 
             {styleHover && <div style={{ position: "absolute", inset: "5px 1px", borderRadius: 6, background: UI.primary(0.12) }} />}
             <StyleGlyph to="strip" />
           </div>
-          <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: UI.primary(0.6), fontSize: 11, fontWeight: 700 }}>×</div>
+          <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: UI.primary(0.6), fontSize: 11 + 3 * touch, fontWeight: 700 }}>×</div>
         </div>
       )}
     </div>
@@ -294,8 +305,8 @@ export function tabBarStyleButton(zone: Rect) {
 }
 
 /** Centre of tab `i` in a pill at the given expansion. */
-export function pillTabCenter(zone: Rect, count: number, i: number, expansion: number) {
-  const g = pillGeometry(zone, count, expansion);
+export function pillTabCenter(zone: Rect, count: number, i: number, expansion: number, touch = 0) {
+  const g = pillGeometry(zone, count, expansion, touch);
   return { x: g.x + 4 + (i + 0.5) * g.step, y: g.y + g.row / 2 };
 }
 
