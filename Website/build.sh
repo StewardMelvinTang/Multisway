@@ -8,7 +8,7 @@ set -eu
 cd "$(dirname "$0")"
 rm -rf dist
 mkdir dist
-cp index.html styles.css site.js dist/
+cp index.html styles.css site.js sitemap.xml dist/
 cp -R assets media dist/
 find dist -name '._*' -delete
 find dist -name '.DS_Store' -delete
