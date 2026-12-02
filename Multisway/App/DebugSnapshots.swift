@@ -1051,9 +1051,13 @@ enum DebugSnapshots {
                             }
                             for i in 1...20 {
                                 let t = CGFloat(i) / 20
-                                app.stackBar.debugTouchDrag(zone, .changed, start: start,
-                                                            screen: CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t))
+                                let at = CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)
+                                app.stackBar.debugTouchDrag(zone, .changed, start: start, screen: at)
                                 try? await Task.sleep(for: .milliseconds(20))
+                                if i % 4 == 0, i < 20, app.stackBar.lift.isActive {
+                                    let top = NSScreen.screens.first?.frame.maxY ?? 0
+                                    print("TOUCH drag step \(i)/20 at \(Int(at.x)),\(Int(top - at.y)) outcome=\(app.stackBar.lift.debugOutcome)"); fflush(stdout)
+                                }
                             }
                             try? await Task.sleep(for: .milliseconds(200))
                             print("TOUCH drag before lift-off outcome=\(app.stackBar.lift.debugOutcome) preview=\(app.showingDragPreview)"); fflush(stdout)

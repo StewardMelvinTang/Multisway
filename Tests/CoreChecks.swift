@@ -1323,12 +1323,26 @@ struct CoreChecks {
         precondition(near(805, 520) && near(780, 540))                       // where the lines cross
         precondition(!near(400, 300) && !near(1200, 800))                    // inside a zone
         precondition(!near(5, 300) && !near(1595, 300) && !near(400, 30) && !near(400, 1020))  // the display's edges
-        precondition(!near(775, 300) && near(775, 300, band: TabLiftGesture.boundaryBandByFinger))
+        precondition(near(775, 300) && !near(772, 300) && near(772, 300, band: TabLiftGesture.boundaryBandByFinger))
         precondition(!near(2000, 300))                                       // off the display
         // One zone: no lines at all.
         let full = WindowLayout.fullScreen.geometry(in: usable).zones.map(\.frame)
         precondition(!TabLiftGesture.isNearZoneBoundary(CGPoint(x: 800, y: 525), zones: full, usable: usable, band: 24))
-        // A narrow zone keeps most of itself: the band is at most 15 % of its width.
+        // The lines themselves, whole: the vertical one runs the display's height (two zones' edges on each side).
+        func lines(_ x: CGFloat, _ y: CGFloat) -> [TabLiftGesture.ZoneBoundary] {
+            TabLiftGesture.zoneBoundaries(near: CGPoint(x: x, y: y), zones: quarters, usable: usable, band: TabLiftGesture.boundaryBand)
+        }
+        precondition(lines(790, 300) == [.init(vertical: true, position: 800, start: 25, end: 1025)])
+        precondition(lines(1200, 540) == [.init(vertical: false, position: 525, start: 0, end: 1600)])
+        precondition(lines(805, 520).count == 2 && lines(400, 300).isEmpty)
+        // Left half whole, right half split: the horizontal line runs across the right half only.
+        let mixed = [CGRect(x: 0, y: 25, width: 800, height: 1000), CGRect(x: 800, y: 25, width: 800, height: 500),
+                     CGRect(x: 800, y: 525, width: 800, height: 500)]
+        precondition(TabLiftGesture.zoneBoundaries(near: CGPoint(x: 1200, y: 530), zones: mixed, usable: usable, band: 27)
+                     == [.init(vertical: false, position: 525, start: 800, end: 1600)])
+        precondition(TabLiftGesture.zoneBoundaries(near: CGPoint(x: 790, y: 900), zones: mixed, usable: usable, band: 27)
+                     == [.init(vertical: true, position: 800, start: 25, end: 1025)])
+        // A narrow zone keeps most of itself: the band is at most 17 % of its width.
         let narrow = [CGRect(x: 0, y: 0, width: 100, height: 500), CGRect(x: 100, y: 0, width: 900, height: 500)]
         let area = CGRect(x: 0, y: 0, width: 1000, height: 500)
         precondition(TabLiftGesture.isNearZoneBoundary(CGPoint(x: 90, y: 250), zones: narrow, usable: area, band: 24))
