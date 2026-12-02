@@ -1052,6 +1052,15 @@ h2 {
   font-size: clamp(1.05rem, 1rem + 0.3vw, 1.2rem);
 }
 
+/* The privacy page: one readable column of short sections. */
+
+.legal .container { max-width: 44rem; }
+.legal h1 { font-size: clamp(2.2rem, 1.6rem + 2.4vw, 3.2rem); font-weight: 720; letter-spacing: -0.026em; }
+.legal-date { margin-top: 8px; color: var(--muted); font-size: 15px; }
+.legal h2 { margin-top: 40px; font-size: 1.25rem; font-weight: 650; letter-spacing: -0.01em; }
+.legal p { margin-top: 10px; font-size: 17px; line-height: 1.6; }
+.legal a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+
 /* Feature blocks: a heading and one line, the clip, then three short points. */
 
 .feature + .feature { margin-top: clamp(72px, 10vw, 120px); }
@@ -1398,9 +1407,6 @@ h2 {
 .brand-small img { border-radius: 5px; }
 
 .site-footer nav ul { display: flex; flex-wrap: wrap; gap: 4px 20px; }
-
-.footer-privacy { max-width: 68ch; }
-.footer-privacy a { text-decoration: underline; text-underline-offset: 2px; }
 
 /* Light or dark: a switch with a sun and a moon. site.js shows it and remembers the choice. */
 .theme-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }

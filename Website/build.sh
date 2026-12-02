@@ -9,7 +9,7 @@ cd "$(dirname "$0")"
 rm -rf dist
 mkdir dist
 cp index.html styles.css site.js sitemap.xml dist/
-cp -R assets media dist/
+cp -R assets media privacy dist/
 find dist -name '._*' -delete
 find dist -name '.DS_Store' -delete
 echo "Built dist/: $(find dist -type f | wc -l | tr -d ' ') files"
