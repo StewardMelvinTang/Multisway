@@ -31,17 +31,19 @@ final class TouchReleaseWatcher {
         self.onRelease = onRelease
         guard tap == nil else { return }
         let mask = CGEventMask(1) << CGEventMask(NSEvent.EventType.gesture.rawValue)
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
+        let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
                                           eventsOfInterest: mask, callback: { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
             nonisolated(unsafe) let event = event
             MainActor.assumeIsolated {
+                EventAccess.received("TouchRelease", type)
                 let watcher = Unmanaged<TouchReleaseWatcher>.fromOpaque(context).takeUnretainedValue()
                 watcher.receive(type, event: event)
             }
             return Unmanaged.passUnretained(event)
-        }, userInfo: Unmanaged.passUnretained(self).toOpaque()),
-              let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
+        }, userInfo: Unmanaged.passUnretained(self).toOpaque())
+        EventAccess.tapCreated("TouchRelease", listenOnly: true, tap: created)
+        guard let tap = created, let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
             log.error("Could not watch trackpad touches")
             return
         }
@@ -68,6 +70,7 @@ final class TouchReleaseWatcher {
                                mouseButton: .left) else { return }
         up.flags = flags
         up.setIntegerValueField(.eventSourceUserData, value: releaseTag)
+        EventAccess.posting("TouchRelease mouse-up", .leftMouseUp, to: .cghidEventTap)
         up.post(tap: .cghidEventTap)
     }
 

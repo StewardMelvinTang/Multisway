@@ -76,18 +76,20 @@ final class PointerResizeMonitor {
     private func install() {
         let types: [CGEventType] = [.rightMouseDown, .rightMouseDragged, .rightMouseUp, .keyDown]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+        let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                           eventsOfInterest: mask, callback: { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
             // This callback runs on the main run loop installed below.
             nonisolated(unsafe) let event = event
             let consumed = MainActor.assumeIsolated {
+                EventAccess.received("PointerResize", type)
                 let monitor = Unmanaged<PointerResizeMonitor>.fromOpaque(context).takeUnretainedValue()
                 return monitor.consume(type, event: event)
             }
             return consumed ? nil : Unmanaged.passUnretained(event)
-        }, userInfo: Unmanaged.passUnretained(self).toOpaque()),
-              let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
+        }, userInfo: Unmanaged.passUnretained(self).toOpaque())
+        EventAccess.tapCreated("PointerResize", listenOnly: false, tap: created)
+        guard let tap = created, let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
             log.error("Could not install the resize-from-anywhere event tap")
             return
         }
@@ -104,7 +106,10 @@ final class PointerResizeMonitor {
     }
 
     private func consume(_ type: CGEventType, event: CGEvent) -> Bool {
-        if event.getIntegerValueField(.eventSourceUserData) == Self.replayTag { return false }
+        if event.getIntegerValueField(.eventSourceUserData) == Self.replayTag {
+            EventAccess.postArrived("PointerResize replay", seenBy: "PointerResize", type)
+            return false
+        }
         let point = event.location
         switch type {
         case .tapDisabledByTimeout:
@@ -185,6 +190,7 @@ final class PointerResizeMonitor {
         ownsButton = false
         for event in current.events {
             event.setIntegerValueField(.eventSourceUserData, value: Self.replayTag)
+            EventAccess.posting("PointerResize replay", event.type, to: .cgSessionEventTap)
             event.post(tap: .cgSessionEventTap)
         }
     }
