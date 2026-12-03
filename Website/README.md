@@ -157,7 +157,7 @@ The page claims only what the README or HANDOFF backs up, and no speed or resour
 | Snaps only with Shift, so it rarely meets macOS tiling; never changes tiling settings | README "macOS window tiling" |
 | A private beta comes first | HANDOFF M6 "External beta" |
 | Free and open source under Apache 2.0; the code is on GitHub; you can build it yourself with Xcode | The product owner's decision on 2026-12-03; `LICENSE` and the repository README on `main` |
-| The GitHub star count | `/api/stars` in `worker.js`, which asks GitHub's API and keeps the answer for 30 minutes; the page shows it from 10 stars up; `preview.py` answers with a made-up count (1, or `STARS=1280`) |
+| The GitHub star count | `/api/stars` in `worker.js`, which asks GitHub's API (or shields.io when GitHub refuses) and keeps the answer for 30 minutes; the page shows it from 10 stars up; `preview.py` answers with a made-up count (1, or `STARS=1280`) |
 | The trailer's own lines | `../Promo/README.md`, "What each line rests on" |
 
 ## Checked

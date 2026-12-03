@@ -59,6 +59,9 @@ export default {
 };
 
 const REPOSITORY = 'https://api.github.com/repos/StewardMelvinTang/Multisway';
+// shields.io answers from its own pool of GitHub tokens. GitHub's API allows 60 requests an hour
+// to each address without a token, and Cloudflare's addresses are shared, so it often says no.
+const SHIELDS = 'https://img.shields.io/github/stars/StewardMelvinTang/Multisway.json';
 const STARS_KEY = 'https://multisway.com/api/stars';
 
 async function stars(ctx) {
@@ -72,8 +75,18 @@ async function stars(ctx) {
       headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'multisway-site' },
     });
     if (answer.ok) count = (await answer.json()).stargazers_count;
+    else console.error('stars: GitHub answered', answer.status);
   } catch (error) {
     console.error('stars: could not reach GitHub', error);
+  }
+  if (typeof count !== 'number') {
+    try {
+      const answer = await fetch(SHIELDS, { headers: { 'User-Agent': 'multisway-site' } });
+      if (answer.ok) count = shieldsCount((await answer.json()).message);
+      else console.error('stars: shields.io answered', answer.status);
+    } catch (error) {
+      console.error('stars: could not reach shields.io', error);
+    }
   }
   if (typeof count !== 'number') {
     return new Response('{"ok":false}', {
@@ -87,4 +100,11 @@ async function stars(ctx) {
   });
   ctx.waitUntil(cache.put(STARS_KEY, response.clone()));
   return response;
+}
+
+// shields.io writes "1", "999", "1.2k" or "15k".
+function shieldsCount(message) {
+  const found = /^(\d+(?:\.\d+)?)(k)?$/i.exec(String(message || '').trim());
+  if (!found) return undefined;
+  return Math.round(Number(found[1]) * (found[2] ? 1000 : 1));
 }
