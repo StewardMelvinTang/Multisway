@@ -21,6 +21,7 @@ struct CoreChecks {
         checkZoneSplit()
         checkCombineZones()
         checkStackCover()
+        checkFocusIntent()
         checkStackParking()
         checkTabLift()
         checkStackReliability()
@@ -30,6 +31,7 @@ struct CoreChecks {
         checkShrinkLeaves()
         checkShownMembers()
         checkDragSizeWatch()
+        checkTouchPill()
         checkDisplayLayouts()
         checkAudioOwners()
         checkScreenLock()
@@ -662,6 +664,105 @@ struct CoreChecks {
 
     /// Stacked windows under the Dock (Part 36), with this Mac's geometry: usable area 0,39 1800x1073 with
     /// the Dock shown, 0,39 1800x1130 with it hidden; left zone 607 wide.
+    static func checkTouchPill() {
+        // Sizes: collapsed is the same by mouse and by touch; open by touch, rows are 44 pt, each app 176 pt,
+        // the hide and style buttons 36 pt. The mouse's sizes don't change.
+        let mouse = TouchPill.metrics(scale: 1, expansion: 1, touch: 0)
+        precondition(mouse == TouchPill.Metrics(row: 34, tab: 130, control: 24))
+        precondition(TouchPill.metrics(scale: 1, expansion: 0, touch: 0) == TouchPill.Metrics(row: 30, tab: 30, control: 0))
+        precondition(TouchPill.metrics(scale: 1, expansion: 0, touch: 1) == TouchPill.metrics(scale: 1, expansion: 0, touch: 0))
+        let finger = TouchPill.metrics(scale: 1, expansion: 1, touch: 1)
+        precondition(finger.row == TouchPill.rowHeight && finger.row == 44)
+        precondition(finger.tab == TouchPill.tabWidth && finger.control == TouchPill.target && finger.control >= 36)
+        // Between the two, and growing all the way: no jump when touch fades in or out.
+        let half = TouchPill.metrics(scale: 1, expansion: 1, touch: 0.5)
+        precondition(half.row == 39 && half.tab == 153 && half.control == 30)
+        var last: CGFloat = 0
+        for step in 0...10 {
+            let row = TouchPill.metrics(scale: 1, expansion: CGFloat(step) / 10, touch: 1).row
+            precondition(row >= last)
+            last = row
+        }
+        // A large pill size keeps its own, larger, expanded size by touch too.
+        let large = TouchPill.metrics(scale: 1.5, expansion: 1, touch: 1)
+        precondition(large.row == 51 && large.tab == 195 && large.control == 36)
+        precondition(TouchPill.target >= 36 && TouchPill.rowHeight >= 44)
+
+        // Opened at 10: it shrinks after 4 s with no touch; each touch starts that over.
+        var state = TouchPill.State()
+        precondition(state.deadline == nil && !state.shouldClose(at: 100))
+        state.open(at: 10)
+        precondition(state.isOpen && state.deadline == 14)
+        precondition(!state.shouldClose(at: 13.9) && state.shouldClose(at: 14))
+        state.touched(at: 12)
+        precondition(state.deadline == 16)
+        // The tap that opened it reaches an app's button too: not a choice. A later tap is.
+        precondition(state.isOpeningTap(at: 10.2) && !state.isOpeningTap(at: 10.5))
+        // A finger down (drag or long press): it doesn't shrink; lifted, the 4 s start again.
+        state.pressBegan(at: 13)
+        precondition(state.deadline == nil && !state.shouldClose(at: 30))
+        state.pressEnded(at: 30)
+        precondition(state.deadline == 34)
+        // A tap on an app: it shrinks 1 s later.
+        state.chose(at: 31)
+        precondition(state.deadline == 32 && state.shouldClose(at: 32) && !state.shouldClose(at: 31.9))
+        // The mouse moved (or a timer shrank it): closed, nothing pending; touches while closed do nothing.
+        state.close()
+        precondition(!state.isOpen && state.deadline == nil)
+        state.touched(at: 40)
+        state.chose(at: 40)
+        state.pressBegan(at: 40)
+        precondition(state == TouchPill.State() || (!state.isOpen && state.deadline == nil))
+        precondition(!state.isOpeningTap(at: 40))
+
+        // A tap somewhere else brings another app forward, or another window of one: the open pill shrinks.
+        var focus = TouchPill.State()
+        precondition(!focus.closes(forFocusOf: 7, at: 0))
+        focus.open(at: 100)
+        precondition(focus.closes(forFocusOf: 7, at: 101))
+        // Its own choices don't: chained taps half a second apart, each switching apps, each app confirming
+        // up to 0.65 s later and the cover passes after that.
+        focus.chose(at: 101)
+        focus.acted(on: [7], at: 101)
+        precondition(!focus.closes(forFocusOf: 7, at: 101.65))
+        focus.chose(at: 101.5)
+        focus.acted(on: [8], at: 101.5)
+        precondition(!focus.closes(forFocusOf: 7, at: 101.9) && !focus.closes(forFocusOf: 8, at: 102.1))
+        precondition(focus.ownAction(8, at: 102.1).map { abs($0 - 0.6) < 1e-9 } == true)
+        // Meanwhile a third app is still a tap elsewhere; so is the chosen app once its action is old.
+        precondition(focus.closes(forFocusOf: 9, at: 101.9))
+        precondition(focus.closes(forFocusOf: 7, at: 103.1) && focus.ownAction(7, at: 103.1) == nil)
+        // A finger down (a drag, or the menu open): nothing closes it meanwhile.
+        focus.pressBegan(at: 104)
+        precondition(!focus.closes(forFocusOf: 9, at: 104.5))
+        focus.pressEnded(at: 105)
+        precondition(focus.closes(forFocusOf: 9, at: 105.1))
+        // A drop moves a window of app 9 to another zone and focuses it: its own.
+        focus.acted(on: [9], at: 105.2)
+        precondition(!focus.closes(forFocusOf: 9, at: 105.9))
+        // Shrunk and opened again by a tap: what it just did is still its own.
+        focus.close()
+        precondition(!focus.isOpen && !focus.closes(forFocusOf: 9, at: 106) && focus.ownAction(9, at: 106) != nil)
+        focus.open(at: 106)
+        precondition(!focus.closes(forFocusOf: 9, at: 106.5) && focus.closes(forFocusOf: 9, at: 107.3))
+        // Old actions are forgotten.
+        focus.acted(on: [10], at: 200)
+        precondition(focus.own.keys.sorted() == [10])
+
+        // One menu per hold: the long press and macOS's right-click for the same finger ask within moments,
+        // before the menu shows; a request while it is open, or queued until just after it closes, is that hold.
+        var gate = TouchPill.MenuGate()
+        precondition(gate.request(at: 10))
+        precondition(!gate.request(at: 10.1))
+        gate.opened()
+        precondition(gate.isOpen && !gate.request(at: 12))
+        gate.closed(at: 13)
+        precondition(!gate.request(at: 13.2))
+        precondition(gate.request(at: 13.7))
+        precondition(!gate.request(at: 14))
+        precondition(gate.request(at: 14.4))
+    }
+
     static func checkDragSizeWatch() {
         // Edge in the user's log: asked for less on every step, it answers after about half a second. Never a minimum.
         var edge = DragSizeWatch(size: CGSize(width: 1113, height: 1043), at: 0)
@@ -1150,6 +1251,10 @@ struct CoreChecks {
         precondition(TabLiftGesture.pillSource(along: 300, length: 600, onEntry: true) == .entry)
         precondition(TabLiftGesture.pillSource(along: 300, length: 600, onEntry: false) == .grip)
         precondition(TabLiftGesture.pillSource(along: 0, length: 600, onEntry: false) == .grip)
+        // A finger's grip is a finger wide: 35 pt in on the first app still moves the pill, 36 pt lifts the app.
+        precondition(TabLiftGesture.pillSource(along: 35, length: 536, onEntry: true, minimumGrip: TouchPill.target) == .grip)
+        precondition(TabLiftGesture.pillSource(along: 36, length: 536, onEntry: true, minimumGrip: TouchPill.target) == .entry)
+        precondition(TabLiftGesture.pillSource(along: 20, length: 536, onEntry: true) == .entry)
         var endGrip = TabLiftGesture(source: TabLiftGesture.pillSource(along: 3, length: 400, onEntry: true), press: press)
         precondition(endGrip.update(pointer: CGPoint(x: 1100, y: 100)) == .movingPill)
 
@@ -1205,6 +1310,52 @@ struct CoreChecks {
         precondition(TabLiftGesture.destination(nil, source: source) == nil)
         precondition(TabLiftGesture.destination(ZoneID(display: "b", key: "left"), source: source)
                      == ZoneID(display: "b", key: "left"))
+
+        // Close to a line between zones, a drop frees the window. Four Quarters on a 1600×1000 area at (0, 25).
+        let usable = CGRect(x: 0, y: 25, width: 1600, height: 1000)
+        let quarters = WindowLayout.quarters.geometry(in: usable).zones.map(\.frame)
+        func near(_ x: CGFloat, _ y: CGFloat, band: CGFloat = TabLiftGesture.boundaryBand) -> Bool {
+            TabLiftGesture.isNearZoneBoundary(CGPoint(x: x, y: y), zones: quarters, usable: usable, band: band)
+        }
+        precondition(near(800, 300) && near(790, 300) && near(812, 300))     // the vertical line, either side
+        precondition(!near(755, 300) && !near(845, 300))                     // past the band
+        precondition(near(400, 525) && near(400, 510) && near(400, 545))     // the horizontal line
+        precondition(near(805, 520) && near(780, 540))                       // where the lines cross
+        precondition(!near(400, 300) && !near(1200, 800))                    // inside a zone
+        precondition(!near(5, 300) && !near(1595, 300) && !near(400, 30) && !near(400, 1020))  // the display's edges
+        precondition(near(762, 300) && !near(758, 300) && near(758, 300, band: TabLiftGesture.boundaryBandByFinger))
+        precondition(!near(2000, 300))                                       // off the display
+        // One zone: no lines at all.
+        let full = WindowLayout.fullScreen.geometry(in: usable).zones.map(\.frame)
+        precondition(!TabLiftGesture.isNearZoneBoundary(CGPoint(x: 800, y: 525), zones: full, usable: usable, band: 24))
+        // The lines themselves, whole: the vertical one runs the display's height (two zones' edges on each side).
+        func lines(_ x: CGFloat, _ y: CGFloat) -> [TabLiftGesture.ZoneBoundary] {
+            TabLiftGesture.zoneBoundaries(near: CGPoint(x: x, y: y), zones: quarters, usable: usable, band: TabLiftGesture.boundaryBand)
+        }
+        precondition(lines(790, 300) == [.init(vertical: true, position: 800, start: 25, end: 1025)])
+        precondition(lines(1200, 540) == [.init(vertical: false, position: 525, start: 0, end: 1600)])
+        precondition(lines(805, 520).count == 2 && lines(400, 300).isEmpty)
+        // Left half whole, right half split: the horizontal line runs across the right half only.
+        let mixed = [CGRect(x: 0, y: 25, width: 800, height: 1000), CGRect(x: 800, y: 25, width: 800, height: 500),
+                     CGRect(x: 800, y: 525, width: 800, height: 500)]
+        precondition(TabLiftGesture.zoneBoundaries(near: CGPoint(x: 1200, y: 530), zones: mixed, usable: usable, band: 27)
+                     == [.init(vertical: false, position: 525, start: 800, end: 1600)])
+        precondition(TabLiftGesture.zoneBoundaries(near: CGPoint(x: 790, y: 900), zones: mixed, usable: usable, band: 27)
+                     == [.init(vertical: true, position: 800, start: 25, end: 1025)])
+        // A narrow zone keeps most of itself: the band is at most 20 % of its width.
+        let narrow = [CGRect(x: 0, y: 0, width: 100, height: 500), CGRect(x: 100, y: 0, width: 900, height: 500)]
+        let area = CGRect(x: 0, y: 0, width: 1000, height: 500)
+        precondition(TabLiftGesture.isNearZoneBoundary(CGPoint(x: 90, y: 250), zones: narrow, usable: area, band: 24))
+        precondition(!TabLiftGesture.isNearZoneBoundary(CGPoint(x: 78, y: 250), zones: narrow, usable: area, band: 24))
+        precondition(TabLiftGesture.isNearZoneBoundary(CGPoint(x: 120, y: 250), zones: narrow, usable: area, band: 24))
+
+        // Where a freed window goes: centred on the drop, kept on the display, never bigger than it.
+        precondition(TabLiftGesture.freeFrame(size: CGSize(width: 600, height: 400), at: CGPoint(x: 800, y: 525), in: usable)
+                     == CGRect(x: 500, y: 325, width: 600, height: 400))
+        precondition(TabLiftGesture.freeFrame(size: CGSize(width: 600, height: 400), at: CGPoint(x: 1590, y: 30), in: usable)
+                     == CGRect(x: 1000, y: 25, width: 600, height: 400))
+        precondition(TabLiftGesture.freeFrame(size: CGSize(width: 2000, height: 1200), at: CGPoint(x: 800, y: 525), in: usable)
+                     == usable)
     }
 
     static func checkStackParking() {
@@ -1338,6 +1489,12 @@ struct CoreChecks {
                                                                    .init(id: hiddenFinder, pid: 2, frame: zoneA, isResized: true)])
         precondition(StackCover.selectionsToRaise([resized], onScreen: finderFront, activated: 2, focused: finderB).isEmpty)
         precondition(StackCover.selectionsToRaise([a], onScreen: [(2, zoneA)], activated: 2, focused: finderB).isEmpty)
+        // Whether anything of an app could come forward over another app's selection at all: Finder's hidden
+        // window behind Notes can; nothing of Notes or of a third app can; a window out of rotation can't.
+        precondition(StackCover.atRisk([a, b], activated: 2) && !StackCover.atRisk([a, b], activated: 1))
+        precondition(!StackCover.atRisk([a, b], activated: 3) && !StackCover.atRisk([b], activated: 2))
+        precondition(!StackCover.atRisk([resized], activated: 2) && !StackCover.atRisk([], activated: 2))
+        precondition(!StackCover.atRisk([StackCover.Stack(selected: nil, members: a.members)], activated: 2))
         // Each decision has its reason (for the log).
         precondition(StackCover.decide(a, onScreen: finderFront, activated: 2, focused: finderB) == .raise(notes))
         precondition(StackCover.decide(a, onScreen: fine, activated: 2, focused: finderB) == .alreadyCovered)
@@ -1359,6 +1516,65 @@ struct CoreChecks {
         precondition(StackCover.selectionToRestore(adoption, current: notes, activated: 2, focused: finderB, now: 100.2) == nil)
         precondition(StackCover.selectionToRestore(adoption, current: hiddenFinder, activated: 2, focused: finderB, now: 101.5) == nil)
         precondition(StackCover.selectionToRestore(nil, current: hiddenFinder, activated: 2, focused: finderB, now: 100.2) == nil)
+    }
+
+    static func checkFocusIntent() {
+        // Finder (pid 2) has F1 in a stack on one display and F2 hidden in a stack on another, behind Code (pid 1).
+        let big = CGRect(x: 0, y: 30, width: 999, height: 1053), mac = CGRect(x: -1800, y: 1070, width: 686, height: 1100)
+        let f1 = WindowID(), f2 = WindowID()
+        // Multisway switches to F1. While that is under way, Finder's focus on F2 is its own doing: ignored.
+        var switching = FocusIntent(pid: 2, window: f1, source: .switching, at: 100)
+        precondition(switching.verdict(pid: 2, window: f2, frame: mac, at: 100.02) == .ignore)
+        precondition(switching.verdict(pid: 2, window: f2, frame: mac, at: 100.3) == .ignore)
+        // The window being switched to is followed, and so is any other app's.
+        precondition(switching.verdict(pid: 2, window: f1, frame: big, at: 100.02) == .follow)
+        precondition(switching.verdict(pid: 1, window: f2, frame: mac, at: 100.02) == .follow)
+        // A switch that never confirms stops counting.
+        precondition(switching.verdict(pid: 2, window: f2, frame: mac, at: 101.1) == .follow)
+        precondition(!switching.isLive(at: 101.1) && switching.isLive(at: 100.9) && !switching.isLive(at: 99))
+        // Confirmed: focus on F2 soon after is held to see whether it lasts; later it is the user's choice.
+        switching.confirm(at: 100.18)
+        precondition(switching.verdict(pid: 2, window: f2, frame: mac, at: 100.3) == .settle)
+        precondition(switching.verdict(pid: 2, window: f2, frame: mac, at: 100.9) == .follow)
+        // The first confirmation counts.
+        switching.confirm(at: 100.7)
+        precondition(switching.confirmed == 100.18)
+
+        // A click on F1: focus on F2 within a second is held; on F1 itself, followed.
+        let click = FocusIntent(pid: 2, window: f1, frame: big, source: .click, at: 200)
+        precondition(click.verdict(pid: 2, window: f2, frame: mac, at: 200.05) == .settle)
+        precondition(click.verdict(pid: 2, window: f1, frame: big, at: 200.05) == .follow)
+        precondition(click.verdict(pid: 2, window: f2, frame: mac, at: 201.2) == .follow)
+        // A click on a window Multisway can't name: one at the clicked frame is taken as the clicked one.
+        let unnamed = FocusIntent(pid: 2, window: nil, frame: big, source: .click, at: 200)
+        precondition(unnamed.verdict(pid: 2, window: f1, frame: big.offsetBy(dx: 2, dy: -1), at: 200.05) == .follow)
+        precondition(unnamed.verdict(pid: 2, window: f2, frame: mac, at: 200.05) == .settle)
+        precondition(unnamed.verdict(pid: 2, window: f2, frame: nil, at: 200.05) == .settle)
+
+        // What a cover pass takes as the focused window: the one meant while focus passes over another.
+        let live = FocusIntent(pid: 2, window: f1, source: .switching, at: 100)
+        precondition(FocusIntent.coverFocus(live, pid: 2, reported: f2, frame: mac, at: 100.05) == f1)
+        precondition(FocusIntent.coverFocus(live, pid: 2, reported: f1, frame: big, at: 100.05) == f1)
+        precondition(FocusIntent.coverFocus(live, pid: 2, reported: nil, frame: nil, at: 100.05) == nil)
+        precondition(FocusIntent.coverFocus(live, pid: 2, reported: f2, frame: mac, at: 101.5) == f2)
+        precondition(FocusIntent.coverFocus(nil, pid: 2, reported: f2, frame: mac, at: 100.05) == f2)
+        precondition(FocusIntent.coverFocus(unnamed, pid: 2, reported: f2, frame: mac, at: 200.05) == nil)
+        precondition(FocusIntent.coverFocus(click, pid: 2, reported: f2, frame: mac, at: 200.05) == f1)
+        // The window to keep on top: only for a switch, while it counts.
+        precondition(live.switchTarget(pid: 2, at: 100.05) == f1 && live.switchTarget(pid: 1, at: 100.05) == nil)
+        precondition(live.switchTarget(pid: 2, at: 101.5) == nil && click.switchTarget(pid: 2, at: 200.05) == nil)
+        // Once the switch is confirmed nothing is pulled back to its window any more.
+        precondition(switching.switchTarget(pid: 2, at: 100.5) == nil && switching.switchTarget(pid: 2, at: 100.9) == nil)
+        // A click on one of the app's windows after the switch began ends it; one before doesn't.
+        precondition(live.isSuperseded(byClickAt: 100.2) && !live.isSuperseded(byClickAt: 99.8) && !click.isSuperseded(byClickAt: 300))
+
+        // With the passing focus set aside, the stack F2 is hidden in is covered again, not left alone.
+        let code = WindowID()
+        let macStack = StackCover.Stack(selected: code, members: [.init(id: code, pid: 1, frame: mac), .init(id: f2, pid: 2, frame: mac)])
+        let cameForward: [(pid: Int32, frame: CGRect)] = [(2, big), (2, mac), (1, mac)]
+        precondition(StackCover.decide(macStack, onScreen: cameForward, activated: 2, focused: f2) == .holdsFocused)
+        let taken = FocusIntent.coverFocus(live, pid: 2, reported: f2, frame: mac, at: 100.05)
+        precondition(StackCover.decide(macStack, onScreen: cameForward, activated: 2, focused: taken) == .raise(code))
     }
 
     static func checkCombineZones() {

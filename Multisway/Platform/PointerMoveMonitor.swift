@@ -119,18 +119,20 @@ final class PointerMoveMonitor {
     private func install() {
         let types: [CGEventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .flagsChanged, .keyDown, .keyUp]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+        let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                           eventsOfInterest: mask, callback: { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
             // This callback runs on the main run loop installed below.
             nonisolated(unsafe) let event = event
             let consumed = MainActor.assumeIsolated {
+                EventAccess.received("PointerMove", type)
                 let monitor = Unmanaged<PointerMoveMonitor>.fromOpaque(context).takeUnretainedValue()
                 return monitor.consume(type, event: event)
             }
             return consumed ? nil : Unmanaged.passUnretained(event)
-        }, userInfo: Unmanaged.passUnretained(self).toOpaque()),
-              let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
+        }, userInfo: Unmanaged.passUnretained(self).toOpaque())
+        EventAccess.tapCreated("PointerMove", listenOnly: false, tap: created)
+        guard let tap = created, let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
             log.error("Could not install the move-from-anywhere event tap")
             return
         }
@@ -149,7 +151,10 @@ final class PointerMoveMonitor {
     private func consume(_ type: CGEventType, event: CGEvent) -> Bool {
         let tag = event.getIntegerValueField(.eventSourceUserData)
         // Events Multisway posts itself go to the app untouched.
-        if tag == Self.replayTag || tag == TouchReleaseWatcher.releaseTag { return false }
+        if tag == Self.replayTag || tag == TouchReleaseWatcher.releaseTag {
+            EventAccess.postArrived(tag == Self.replayTag ? "PointerMove replay" : "TouchRelease mouse-up", seenBy: "PointerMove", type)
+            return false
+        }
         let point = event.location
         let flags = event.flags
         switch type {
@@ -280,6 +285,7 @@ final class PointerMoveMonitor {
 
     private func replay(_ event: CGEvent) {
         event.setIntegerValueField(.eventSourceUserData, value: Self.replayTag)
+        EventAccess.posting("PointerMove replay", event.type, to: .cgSessionEventTap)
         event.post(tap: .cgSessionEventTap)
     }
 
