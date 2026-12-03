@@ -52,10 +52,11 @@ class Handler(SimpleHTTPRequestHandler):
         return file
 
     def do_GET(self):
-        # Stands in for /api/stars in worker.js, which asks GitHub on Cloudflare. The count here
-        # is made up, so the buttons can be seen with a number.
+        # Stands in for /api/stars in worker.js, which asks GitHub on Cloudflare. The count is
+        # made up: STARS=1280 python3 Website/preview.py shows the buttons with a number (the page
+        # hides counts under 10); the default shows them without one, as on the site today.
         if self.path == "/api/stars":
-            body = b'{"stars": 1280}'
+            body = ('{"stars": %d}' % int(os.environ.get("STARS", "1"))).encode()
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))

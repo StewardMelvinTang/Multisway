@@ -809,15 +809,16 @@
     });
   }
   // The GitHub star count, from this site's own /api/stars (worker.js asks GitHub and keeps the
-  // answer for half an hour), so a visitor's browser never contacts GitHub. Without an answer the
-  // buttons keep their plain label.
+  // answer for half an hour), so a visitor's browser never contacts GitHub. Without an answer, or
+  // below MIN_STARS (a count of 1 or 2 reads as an empty room), the buttons keep their plain label.
+  const MIN_STARS = 10;
   const starSlots = document.querySelectorAll('[data-stars]');
   if (starSlots.length && 'fetch' in window) {
     fetch('/api/stars', { headers: { Accept: 'application/json' } })
       .then((response) => (response.ok ? response.json() : null))
       .then((answer) => {
         const stars = answer && answer.stars;
-        if (typeof stars !== 'number' || stars < 0) return;
+        if (typeof stars !== 'number' || stars < MIN_STARS) return;
         const text = stars < 1000 ? String(stars) : `${(stars / 1000).toFixed(stars < 10000 ? 1 : 0).replace(/\.0$/, '')}k`;
         starSlots.forEach((slot) => {
           slot.textContent = text;
