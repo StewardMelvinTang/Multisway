@@ -1,6 +1,6 @@
 # Multisway engineering rules
 
-Multisway is a lightweight native macOS utility for placing windows in zones and switching between windows in a stack. Read [HANDOFF.md](HANDOFF.md) for milestone scope and acceptance criteria and [README.md](README.md) for the local build command.
+Multisway is a lightweight native macOS utility for placing windows in zones and switching between windows in a stack. Read [HANDOFF.md](HANDOFF.md) for milestone scope and acceptance criteria and [docs/GUIDE.md](docs/GUIDE.md) for the local build command and how each feature behaves.
 
 ## Implementation
 
