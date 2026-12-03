@@ -20,6 +20,10 @@
 </p>
 
 <p align="center">
+  <a href="https://buymeacoffee.com/melvintanggames"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" height="44"></a>
+</p>
+
+<p align="center">
   Snap windows into zones on your Mac. Put several in one zone and they get tabs, like a browser.
   <br>
   <b><a href="https://multisway.com">Website</a> · <a href="https://multisway.com/#trailer">Trailer</a> · <a href="https://multisway.com/#waitlist">Join the beta</a></b>
