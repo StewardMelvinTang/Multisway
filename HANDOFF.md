@@ -9,8 +9,8 @@ Multisway is a native Mac menu bar utility. The first workflow is to keep a refe
 - Open `Multisway.xcodeproj` and use the shared **Multisway** scheme.
 - Swift 6 language mode, SwiftUI menu and Settings, and Apple frameworks with zero third-party packages. Build settings use a provisional macOS 14 minimum and bundle ID `com.multisway.app`. Verify the minimum OS with a live test before listing it publicly.
 - The native menu bar app supports snapping, stacks, shortcuts, drag previews, custom layouts, linked resizing, workspace profiles, and optional movement from a window’s content area. Settings shows Accessibility permission status and provides an explicit request button.
-- **Development machine:** Apple Silicon, macOS 27.2, Xcode 27.2 (27B52), Swift 6.4.2. Use the [README build command](README.md#run-locally) to keep DerivedData on the internal drive. At setup time, Xcode reported a CoreSimulator version mismatch. This project targets **My Mac**.
-- The checked-in default is ad hoc signing. On the development Mac, `Config/Local.xcconfig` (not checked in) signs builds with a self-signed certificate named `Multisway Local Signing`, so Accessibility access survives rebuilds; see the README. Developer ID signing and notarization belong to the distribution milestone.
+- **Development machine:** Apple Silicon, macOS 27.2, Xcode 27.2 (27B52), Swift 6.4.2. Use the [guide’s build command](docs/GUIDE.md#run-locally) to keep DerivedData on the internal drive. At setup time, Xcode reported a CoreSimulator version mismatch. This project targets **My Mac**.
+- The checked-in default is ad hoc signing. On the development Mac, `Config/Local.xcconfig` (not checked in) signs builds with a self-signed certificate named `Multisway Local Signing`, so Accessibility access survives rebuilds; see the [guide](docs/GUIDE.md#keep-accessibility-access-across-rebuilds). Developer ID signing and notarization belong to the distribution milestone.
 - M1 and M2 are in milestone branches. The M5 branch carries the M3 recovery, stack pill, and M4 layout work. [M3 verification](M3-VERIFICATION.md) records the hardware checks still open.
 - Start milestone work from the foundation on `main`. The SSD generated `._*` sidecars inside `.git` during cloning. If Git reports an invalid ref or pack index starting with `._`, inspect `.git` for those sidecars before changing refs or objects.
 
@@ -116,4 +116,4 @@ The reconnected SSD copy at `/Volumes/SHARED SSD 2/CODING/MacWindowZone` documen
 
 The November 12 change set (brand icons, file split of `WindowController` and `MultiswayApp`, open at login, auto-joining stacks) is described in [HANDOFF-2026-11-12.md](HANDOFF-2026-11-12.md).
 
-Use the checkout and internal DerivedData build in the README. Preserve the local M3 baseline and run the Core checks before live testing. Keep changes on the milestone branch for review, and obtain separate authorization to commit, push, or publish.
+Use the checkout and internal DerivedData build in the [guide](docs/GUIDE.md#run-locally). Preserve the local M3 baseline and run the Core checks before live testing. Keep changes on the milestone branch for review, and obtain separate authorization to commit, push, or publish.
