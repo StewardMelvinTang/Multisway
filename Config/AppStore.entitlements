@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The Mac App Store requires the App Sandbox. -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<!-- Settings → Exclusions → "Leave Alone…" picks apps with an open panel; without this macOS refuses
+	     to show it ("missing the User Selected File Read app sandbox entitlement"). -->
+	<key>com.apple.security.files.user-selected.read-only</key>
+	<true/>
+	<!-- Accessibility: without this the sandbox refuses the lookup of each app's Accessibility server
+	     (com.apple.axserver, a per-pid service, which the sandbox matches as a local name), so no other
+	     app's window can be read or moved, even with the permission granted. A temporary exception:
+	     App Review must accept it. See HANDOFF Part 48. -->
+	<key>com.apple.security.temporary-exception.mach-lookup.local-name</key>
+	<array>
+		<string>com.apple.axserver</string>
+	</array>
+</dict>
+</plist>

@@ -190,6 +190,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
             return
         }
         #endif
+        EventAccess.logLaunch()
         rememberExternalApp(NSWorkspace.shared.frontmostApplication)
         LaunchAtLogin.claimForThisCopy()
         StackAppearance.seedTabBarOpacity()
