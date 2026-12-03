@@ -94,7 +94,7 @@ final class TitleBarDragMonitor {
         // filter. It never consumes events intended for the app being dragged.
         let events: [CGEventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .flagsChanged]
         let mask = events.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap,
+        let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap,
                                           options: .listenOnly, eventsOfInterest: mask,
                                           callback: { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
@@ -104,7 +104,12 @@ final class TitleBarDragMonitor {
                 flags.insert(.maskShift)
             }
             let number = type == .leftMouseDown ? mouseWindowNumber(event) : nil
+            let tag = event.getIntegerValueField(.eventSourceUserData)
             MainActor.assumeIsolated {
+                EventAccess.received("TitleBarDrag", type)
+                if tag == TouchReleaseWatcher.releaseTag {
+                    EventAccess.postArrived("TouchRelease mouse-up", seenBy: "TitleBarDrag", type)
+                }
                 let monitor = Unmanaged<TitleBarDragMonitor>.fromOpaque(context).takeUnretainedValue()
                 switch type {
                 case .leftMouseDown: monitor.mouseDown(at: point, flags: flags, windowNumber: number)
@@ -120,8 +125,9 @@ final class TitleBarDragMonitor {
                 }
             }
             return Unmanaged.passUnretained(event)
-        }, userInfo: Unmanaged.passUnretained(self).toOpaque()),
-              let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else { return false }
+        }, userInfo: Unmanaged.passUnretained(self).toOpaque())
+        EventAccess.tapCreated("TitleBarDrag", listenOnly: true, tap: created)
+        guard let tap = created, let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else { return false }
         sessionTap = tap
         sessionSource = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)

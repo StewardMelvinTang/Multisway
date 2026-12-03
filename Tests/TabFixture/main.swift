@@ -27,6 +27,10 @@ import AppKit
 //   FIXTURE_RETITLE=ms   the title changes every ms
 //   FIXTURE_ONSCREEN=1   when a window that is mostly off its screen becomes key, it animates itself back on
 //                        screen (as Electron apps keep a focused window visible)
+//   FIXTURE_LASTKEY=ms   each time the app becomes active for another window, the window it used last takes the
+//                        focus and comes forward for ms, then gives it back
+//   FIXTURE_SCREEN=n     the windows open on that display (NSScreen.screens order)
+//   FIXTURE_QUIET=1      the app doesn't come forward at launch
 //   FIXTURE_PANELKEY=1   each time the app becomes active, a small utility panel takes the focus (like
 //                        Finder's desktop or an inspector: the app's focused window isn't a standard one)
 let env = ProcessInfo.processInfo.environment
@@ -136,7 +140,10 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     func applicationDidFinishLaunching(_ notification: Notification) {
         let titles = (env["FIXTURE_TITLES"] ?? "X-1").split(separator: ",").map(String.init)
         for (i, title) in titles.enumerated() {
-            let w = HostileWindow(contentRect: NSRect(x: 200 + 30 * i, y: 200 + 20 * i, width: 640, height: 420),
+            // FIXTURE_SCREEN=n: on that display (NSScreen.screens order), so a test can stay off the main one.
+            let screens = NSScreen.screens
+            let base = num("FIXTURE_SCREEN").map { Int($0) }.flatMap { screens.indices.contains($0) ? screens[$0].visibleFrame.origin : nil } ?? .zero
+            let w = HostileWindow(contentRect: NSRect(x: base.x + 200 + 30 * CGFloat(i), y: base.y + 200 + 20 * CGFloat(i), width: 640, height: 420),
                                   styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
             w.title = title
             w.isReleasedWhenClosed = false
@@ -155,7 +162,8 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
             w.contentView?.addSubview(text)
             w.initialFirstResponder = text
             w.makeFirstResponder(text)
-            w.makeKeyAndOrderFront(nil)
+            // FIXTURE_QUIET=1: the windows open without the app coming forward (it takes no focus at launch).
+            if env["FIXTURE_QUIET"] == "1" { w.orderFrontRegardless() } else { w.makeKeyAndOrderFront(nil) }
             windows.append(w)
             FileHandle.standardError.write("WIN \(w.windowNumber) \(title)\n".data(using: .utf8)!)
         }
@@ -172,7 +180,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
                 }
             }
         }
-        NSApp.activate()
+        if env["FIXTURE_QUIET"] != "1" { NSApp.activate() }
     }
     func textDidChange(_ notification: Notification) {
         guard let text = notification.object as? NSTextView else { return }
@@ -204,8 +212,17 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     }
     func windowDidResignKey(_ n: Notification) { log("RESIGNKEY \((n.object as? NSWindow)?.title ?? "?")") }
     var panel: NSPanel?
+    /// The window that was key when the app last stopped being active (FIXTURE_LASTKEY).
+    var keyAtResign: NSWindow?
     func applicationDidBecomeActive(_ n: Notification) {
         log("ACTIVE")
+        // FIXTURE_LASTKEY=ms: as the app comes forward for another window, the window it used last takes the
+        // focus (and comes forward) for ms, then gives it back: what Finder and Electron apps can do.
+        if let ms = num("FIXTURE_LASTKEY"), let last = keyAtResign, let now = NSApp.keyWindow, last !== now {
+            log("LASTKEY \(last.title) for \(Int(ms)) ms, then \(now.title)")
+            last.makeKeyAndOrderFront(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + ms / 1000) { now.makeKeyAndOrderFront(nil) }
+        }
         guard env["FIXTURE_PANELKEY"] == "1" else { return }
         let p = panel ?? NSPanel(contentRect: NSRect(x: 60, y: 60, width: 220, height: 90),
                                  styleMask: [.titled, .utilityWindow, .closable], backing: .buffered, defer: false)
@@ -213,6 +230,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         panel = p
         DispatchQueue.main.async { p.makeKeyAndOrderFront(nil); log("PANEL key") }
     }
+    func applicationWillResignActive(_ n: Notification) { keyAtResign = NSApp.keyWindow }
     func applicationDidResignActive(_ n: Notification) { log("INACTIVE") }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard ask.contains(sender.title), sender.attachedSheet == nil else { return true }

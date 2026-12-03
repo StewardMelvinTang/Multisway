@@ -311,6 +311,103 @@ struct ScreenLockState: Equatable, Sendable {
     }
 }
 
+/// The window the user is on the way to in an app that is coming forward: the one Multisway is switching
+/// to, or the one just clicked. As an app comes forward it often gives its focus, for a moment, to the window
+/// it used last (AppKit makes that window key again before the one asked for), and that window comes forward
+/// with it, over another stack's selection, on another display as like as not. That moment is not the user
+/// choosing that window: its stack keeps its selection, and the window is covered again (`StackCover`).
+struct FocusIntent: Equatable, Sendable {
+    enum Source: Equatable, Sendable {
+        /// Multisway's own switch: a tab, the pill, a shortcut, the picker.
+        case switching
+        /// A click on a window of the app.
+        case click
+    }
+
+    let pid: Int32
+    /// The stacked window meant. Nil for a click on a window Multisway can't name (not stacked, or two of the
+    /// app's stacked windows share that frame).
+    let window: WindowID?
+    /// For a click: the clicked window's frame on screen.
+    let frame: CGRect?
+    let source: Source
+    let at: Double
+    /// When the app reported the window being switched to as its focused one.
+    private(set) var confirmed: Double?
+
+    /// How long a switch that is never confirmed still counts. The switch itself gives up well before
+    /// (three looks, 90 ms apart) and clears its intent then.
+    static let switchLimit = 1.0
+    /// How long after a switch was confirmed, or after a click, focus on another window of the app is held
+    /// to see whether it lasts.
+    static let grace = 0.6
+    static let clickLimit = 1.0
+    /// How long focus must stay on that other window to count as chosen.
+    static let settle = 0.14
+
+    init(pid: Int32, window: WindowID?, frame: CGRect? = nil, source: Source, at: Double) {
+        self.pid = pid
+        self.window = window
+        self.frame = frame
+        self.source = source
+        self.at = at
+    }
+
+    mutating func confirm(at time: Double) {
+        if confirmed == nil { confirmed = time }
+    }
+
+    enum Verdict: Equatable, Sendable {
+        /// The user's choice: the window becomes its stack's selection at once.
+        case follow
+        /// A switch to another window of the app is still under way; how it ends decides what is selected.
+        case ignore
+        /// Selected only if the app's focus is still there `settle` later.
+        case settle
+    }
+
+    func isLive(at time: Double) -> Bool {
+        guard time >= at else { return false }
+        switch source {
+        case .switching: return confirmed.map { time - $0 < Self.grace } ?? (time - at < Self.switchLimit)
+        case .click: return time - at < Self.clickLimit
+        }
+    }
+
+    /// What to make of app `pid` reporting `window` (a stacked window, at `frame`) as its focused one.
+    func verdict(pid: Int32, window: WindowID, frame: CGRect?, at time: Double) -> Verdict {
+        guard pid == self.pid, isLive(at: time) else { return .follow }
+        if window == self.window { return .follow }
+        // A click this intent can't name: a window at the clicked frame is the clicked one, as far as can be told.
+        if self.window == nil, let frame, let clicked = self.frame, frame.matchesWindowFrame(clicked, tolerance: 4) {
+            return .follow
+        }
+        return source == .switching && confirmed == nil ? .ignore : .settle
+    }
+
+    /// The window a cover pass takes as the app's focused one. `reported` is what the app says (nil when that
+    /// isn't a stacked window). While the app's focus is passing over another of its windows, it is the window
+    /// meant instead (nil when that can't be named: then no stack counts as holding the focus), so the stack
+    /// that window is hidden in is covered again instead of being left alone.
+    static func coverFocus(_ intent: FocusIntent?, pid: Int32, reported: WindowID?, frame: CGRect?, at time: Double) -> WindowID? {
+        guard let intent, let reported else { return reported }
+        return intent.verdict(pid: pid, window: reported, frame: frame, at: time) == .follow ? reported : intent.window
+    }
+
+    /// The window being switched to, while the switch is still under way: the one to keep on top with the
+    /// focus. Not once the switch is confirmed: from then on the focus is left wherever it goes, so a window
+    /// the user turns to next is never pulled away from.
+    func switchTarget(pid: Int32, at time: Double) -> WindowID? {
+        source == .switching && confirmed == nil && pid == self.pid && isLive(at: time) ? window : nil
+    }
+
+    /// Whether a click on one of the app's windows at `time` ends this intent: the user has moved on from a
+    /// switch that began before it. (A click on a tab or the pill isn't such a click: it is the switch.)
+    func isSuperseded(byClickAt time: Double) -> Bool {
+        source == .switching && time > at
+    }
+}
+
 /// Keeping a stack's selected window on top when another app comes forward. Activating an app (⌘-Tab,
 /// the Dock, a click on one of its windows, or Multisway's own switching) brings all of that app's
 /// windows forward, including one hidden in a stack behind a window of another app, so the window on
@@ -338,6 +435,16 @@ enum StackCover {
         stacks.compactMap { stack in
             if case .raise(let id) = decide(stack, onScreen: onScreen, activated: activated, focused: focused) { return id }
             return nil
+        }
+    }
+
+    /// Whether a window of app `activated` coming forward could cover another app's selected window at all:
+    /// some stack whose selection is another app's holds one of its windows behind it. When none does, there
+    /// is nothing to look for, and no pass reads the window order or asks the app anything.
+    static func atRisk(_ stacks: [Stack], activated: Int32) -> Bool {
+        stacks.contains { stack in
+            guard let selected = stack.members.first(where: { $0.id == stack.selected }), selected.pid != activated else { return false }
+            return stack.members.contains { $0.id != stack.selected && $0.pid == activated && !$0.isResized }
         }
     }
 
