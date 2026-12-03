@@ -808,4 +808,24 @@
       status.textContent = message;
     });
   }
+  // The GitHub star count, from this site's own /api/stars (worker.js asks GitHub and keeps the
+  // answer for half an hour), so a visitor's browser never contacts GitHub. Without an answer the
+  // buttons keep their plain label.
+  const starSlots = document.querySelectorAll('[data-stars]');
+  if (starSlots.length && 'fetch' in window) {
+    fetch('/api/stars', { headers: { Accept: 'application/json' } })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((answer) => {
+        const stars = answer && answer.stars;
+        if (typeof stars !== 'number' || stars < 0) return;
+        const text = stars < 1000 ? String(stars) : `${(stars / 1000).toFixed(stars < 10000 ? 1 : 0).replace(/\.0$/, '')}k`;
+        starSlots.forEach((slot) => {
+          slot.textContent = text;
+          slot.hidden = false;
+          const holder = slot.closest('.gh-button-count');
+          if (holder) holder.hidden = false;
+        });
+      })
+      .catch(() => {});
+  }
 })();

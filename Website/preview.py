@@ -51,6 +51,19 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         return file
 
+    def do_GET(self):
+        # Stands in for /api/stars in worker.js, which asks GitHub on Cloudflare. The count here
+        # is made up, so the buttons can be seen with a number.
+        if self.path == "/api/stars":
+            body = b'{"stars": 1280}'
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        super().do_GET()
+
     def do_POST(self):
         # Stands in for functions/api/waitlist.js, which only runs on Cloudflare. Nothing is saved
         # or sent: every address is answered as if it had joined.

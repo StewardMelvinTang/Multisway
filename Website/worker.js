@@ -1,16 +1,20 @@
-// The Worker in front of the landing page on Cloudflare. It does two things and leaves the rest
+// The Worker in front of the landing page on Cloudflare. It does three things and leaves the rest
 // to the static files in dist/:
 //
 // 1. POST /api/waitlist runs the sign-up in functions/api/waitlist.js.
 // 2. Files under /media/ are answered with byte ranges. A browser asks for part of a video when
 //    the visitor drags the scrubber, and Safari won't play a video at all without them. If
 //    Cloudflare's file serving already answered with a part (206), that answer is passed on.
+// 3. GET /api/stars answers with the GitHub repository's star count, kept for half an hour, so the
+//    page can show it without the visitor's browser contacting GitHub.
 
 import { onRequestPost } from './functions/api/waitlist.js';
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
+
+    if (pathname === '/api/stars') return stars(ctx);
 
     if (pathname === '/api/waitlist') {
       if (request.method === 'POST') return onRequestPost({ request, env });
@@ -53,3 +57,34 @@ export default {
     return new Response(bytes.slice(start, end + 1), { status: 206, headers });
   },
 };
+
+const REPOSITORY = 'https://api.github.com/repos/StewardMelvinTang/Multisway';
+const STARS_KEY = 'https://multisway.com/api/stars';
+
+async function stars(ctx) {
+  const cache = caches.default;
+  const kept = await cache.match(STARS_KEY);
+  if (kept) return kept;
+
+  let count;
+  try {
+    const answer = await fetch(REPOSITORY, {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'multisway-site' },
+    });
+    if (answer.ok) count = (await answer.json()).stargazers_count;
+  } catch (error) {
+    console.error('stars: could not reach GitHub', error);
+  }
+  if (typeof count !== 'number') {
+    return new Response('{"ok":false}', {
+      status: 502,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
+
+  const response = new Response(JSON.stringify({ stars: count }), {
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=1800' },
+  });
+  ctx.waitUntil(cache.put(STARS_KEY, response.clone()));
+  return response;
+}

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Multisway: a Mac window manager with tabs for any app</title>
-  <meta name="description" content="A window manager for macOS. Snap windows into zones, stack windows from any app in one zone, and switch between them with tabs. Join the private beta.">
+  <meta name="description" content="A free, open-source window manager for macOS. Snap windows into zones, stack windows from any app in one zone, and switch between them with tabs.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#F4F7FB" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0A111E" media="(prefers-color-scheme: dark)">
@@ -21,8 +21,9 @@
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <!--
-    For search engines: the site's name, and what Multisway is. No price, rating or macOS version
-    until they are decided and checked (HANDOFF: verify the minimum OS before listing it).
+    For search engines: the site's name, and what Multisway is: free and open source (Apache 2.0,
+    on GitHub). No rating or macOS version until they are checked (HANDOFF: verify the minimum OS
+    before listing it).
   -->
   <script type="application/ld+json">
   {
@@ -37,7 +38,11 @@
         "@type": "SoftwareApplication",
         "name": "Multisway",
         "url": "https://multisway.com/",
-        "description": "A window manager for macOS. Snap windows into zones, stack windows from any app in one zone, and switch between them with tabs.",
+        "description": "A free, open-source window manager for macOS. Snap windows into zones, stack windows from any app in one zone, and switch between them with tabs.",
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "sameAs": ["https://github.com/StewardMelvinTang/Multisway"],
         "applicationCategory": "UtilitiesApplication",
         "operatingSystem": "macOS",
         "image": "https://multisway.com/assets/app-icon-256.png",
@@ -73,6 +78,7 @@
           <li><a href="#faq">FAQ</a></li>
         </ul>
       </nav>
+      <a class="header-gh" href="https://github.com/StewardMelvinTang/Multisway" aria-label="Multisway on GitHub"><svg class="gh-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg></a>
       <a class="button button-small header-cta" href="#waitlist">Join the beta</a>
     </div>
   </header>
@@ -82,7 +88,7 @@
       <div class="hero-grid" aria-hidden="true"></div>
       <div class="container hero-inner">
         <img draggable="false" class="hero-icon" src="assets/app-icon-256.png" width="104" height="104" alt="Multisway app icon">
-        <p class="eyebrow">A native window manager for macOS</p>
+        <p class="eyebrow">A free, open-source window manager for macOS</p>
         <h1 id="hero-title">
           <span class="h1-line">Stack windows from any app.</span>
           <span class="h1-line h1-accent">Switch with a tab.</span>
@@ -93,6 +99,15 @@
           <a class="button button-ghost" href="#trailer" data-play-trailer>
             <svg class="play-glyph" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 2.9v10.2c0 .6.7 1 1.2.6l7.4-5.1a.75.75 0 0 0 0-1.2L6.2 2.3c-.5-.4-1.2 0-1.2.6z" fill="currentColor"/></svg>
             Watch the trailer <span class="button-note">69 s</span>
+          </a>
+        </div>
+        <!-- The star count comes from /api/stars (worker.js asks GitHub and keeps the answer for
+             half an hour); site.js fills it in. Without it the button just says "Star". -->
+        <div class="hero-oss">
+          <a class="gh-chip" href="https://github.com/StewardMelvinTang/Multisway">
+            <svg class="gh-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>
+            <span>Free and open source</span>
+            <span class="gh-chip-star"><svg class="gh-star" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .9l2.08 4.22 4.66.68-3.37 3.28.8 4.64L8 11.53l-4.17 2.19.8-4.64L1.26 5.8l4.66-.68z"/></svg>Star<span class="gh-num" data-stars hidden></span></span>
           </a>
         </div>
       </div>
@@ -266,6 +281,21 @@
       </div>
     </section>
 
+    <section class="section oss" id="open-source" aria-labelledby="oss-title">
+      <div class="container">
+        <header class="section-head">
+          <p class="kicker">Open source</p>
+          <h2 id="oss-title">Free, with the code in the open</h2>
+          <p class="section-lede">Multisway is free and open source under the Apache 2.0 license. Read how it works, build it yourself with Xcode, or send a fix.</p>
+        </header>
+        <a class="button button-ghost gh-button" href="https://github.com/StewardMelvinTang/Multisway">
+          <svg class="gh-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>
+          View on GitHub
+          <span class="gh-button-count" hidden><svg class="gh-star" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .9l2.08 4.22 4.66.68-3.37 3.28.8 4.64L8 11.53l-4.17 2.19.8-4.64L1.26 5.8l4.66-.68z"/></svg><span data-stars></span></span>
+        </a>
+      </div>
+    </section>
+
     <section class="section" id="waitlist" aria-labelledby="waitlist-title">
       <div class="container">
         <div class="waitlist-stage">
@@ -308,7 +338,11 @@
         <div class="faq">
           <details>
             <summary>When can I try it?</summary>
-            <div class="faq-answer"><p>A private beta comes first. Join the waitlist and we’ll email you when there’s a spot.</p></div>
+            <div class="faq-answer"><p>A private beta comes first. Join the waitlist and we’ll email you when there’s a spot. If you have Xcode, you can build it yourself today from the code on GitHub.</p></div>
+          </details>
+          <details>
+            <summary>Is Multisway free?</summary>
+            <div class="faq-answer"><p>Yes. It’s free and open source under the Apache 2.0 license, and the code is on <a href="https://github.com/StewardMelvinTang/Multisway">GitHub</a>.</p></div>
           </details>
           <details>
             <summary>Does it work with any app?</summary>
@@ -347,6 +381,7 @@
             <li><a href="#features">Features</a></li>
             <li><a href="#faq">FAQ</a></li>
             <li><a href="#waitlist">Beta waitlist</a></li>
+            <li><a href="https://github.com/StewardMelvinTang/Multisway">GitHub</a></li>
             <li><a href="/privacy/">Privacy</a></li>
           </ul>
         </nav>
