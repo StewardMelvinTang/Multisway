@@ -9,18 +9,14 @@
 
 <p align="center">
   <img src="https://visitor-badge.laobi.icu/badge?page_id=StewardMelvinTang.Multisway" alt="Visitors">
-  <a href="https://github.com/StewardMelvinTang/Multisway/stargazers"><img src="https://img.shields.io/github/stars/StewardMelvinTang/Multisway?style=flat&logo=github&label=Stars&color=2F63CC" alt="GitHub stars"></a>
+  <a href="https://github.com/StewardMelvinTang/Multisway/stargazers"><img src="https://img.shields.io/github/stars/StewardMelvinTang/Multisway?style=flat&label=stars&logo=github&logoColor=white&color=2F63CC&cacheSeconds=3600" alt="GitHub stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-2F63CC" alt="License: Apache-2.0"></a>
-  <a href="https://github.com/StewardMelvinTang/Multisway/commits/main"><img src="https://img.shields.io/github/last-commit/StewardMelvinTang/Multisway?label=last%20commit&color=2F63CC" alt="Last commit"></a>
-  <br>
   <img src="https://img.shields.io/badge/macOS-native-101B2D?logo=apple&logoColor=white" alt="Native macOS app">
-  <img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6">
-  <img src="https://img.shields.io/badge/dependencies-none-101B2D" alt="No third-party packages">
   <a href="https://multisway.com/#waitlist"><img src="https://img.shields.io/badge/private%20beta-join%20the%20waitlist-2F63CC" alt="Private beta: join the waitlist"></a>
 </p>
 
 <p align="center">
-  <a href="https://buymeacoffee.com/melvintanggames"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" height="44"></a>
+  <a href="https://buymeacoffee.com/melvintanggames"><img src=".github/assets/buy-me-a-coffee.png" alt="Buy me a coffee" height="48"></a>
 </p>
 
 <p align="center">
