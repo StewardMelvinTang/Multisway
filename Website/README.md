@@ -148,9 +148,11 @@ The page claims only what the README or HANDOFF backs up, and no speed or resour
 | ⌃⌥ + arrow moves a window to the next zone | README "Place and switch windows", "Move windows with the keyboard" |
 | ⌘ added to a Shift-drag covers several zones | README "Drag to snap and pick a window" |
 | Workspace profiles change every display's layout | HANDOFF M5; README "Save a workspace profile" |
+| Search data in the page head (WebSite and SoftwareApplication): name, "UtilitiesApplication", operating system "macOS" only | No price, rating or macOS version until they are decided and checked |
 | Optional: hold ⌥⌘ and drag anywhere in a window to move it | README "Move or resize a window from its content area" (off by default; ⌥⌘ is the default keys) |
 | Lightweight; built natively in Swift and SwiftUI, with no third-party packages | README, first line and "Run locally"; HANDOFF "Current foundation". No figures are claimed |
 | Keep any app out of Multisway | README "Leave an app alone" |
+| One stack holds windows from different apps; an app with a minimum window size keeps its smallest size | README "Place and switch windows" |
 | Windows behind a tab stay open and keep running | README "Hidden stack windows off-screen" |
 | Snaps only with Shift, so it rarely meets macOS tiling; never changes tiling settings | README "macOS window tiling" |
 | A private beta comes first | HANDOFF M6 "External beta" |

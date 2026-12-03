@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Multisway: stack and switch windows on your Mac</title>
-  <meta name="description" content="Multisway is a native macOS menu bar app that keeps windows from different apps stacked in one zone of your screen, with tabs to switch between them. Watch the trailer and join the private beta waitlist.">
+  <title>Multisway: a Mac window manager with tabs for any app</title>
+  <meta name="description" content="A window manager for macOS. Snap windows into zones, stack windows from any app in one zone, and switch between them with tabs. Join the private beta.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#F4F7FB" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0A111E" media="(prefers-color-scheme: dark)">
   <link rel="canonical" href="https://multisway.com/">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://multisway.com/">
-  <meta property="og:title" content="Multisway: stack and switch windows on your Mac">
+  <meta property="og:title" content="Multisway: a Mac window manager with tabs for any app">
   <meta property="og:description" content="Snap windows into zones on your Mac. Put several in one zone and they get tabs, like a browser.">
   <meta property="og:image" content="https://multisway.com/media/trailer-poster.jpg">
   <meta property="og:image:width" content="1920">
@@ -20,6 +20,32 @@
   <link rel="icon" href="assets/favicon.ico" sizes="48x48">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <!--
+    For search engines: the site's name, and what Multisway is. No price, rating or macOS version
+    until they are decided and checked (HANDOFF: verify the minimum OS before listing it).
+  -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "name": "Multisway",
+        "url": "https://multisway.com/"
+      },
+      {
+        "@type": "SoftwareApplication",
+        "name": "Multisway",
+        "url": "https://multisway.com/",
+        "description": "A window manager for macOS. Snap windows into zones, stack windows from any app in one zone, and switch between them with tabs.",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "macOS",
+        "image": "https://multisway.com/assets/app-icon-256.png",
+        "screenshot": "https://multisway.com/media/trailer-poster.jpg"
+      }
+    ]
+  }
+  </script>
   <script>
     // Light or dark, if the visitor chose one with the switch in the footer. Done here, before
     // the page is drawn, so it doesn't flash the other one first.
@@ -285,6 +311,10 @@
             <div class="faq-answer"><p>A private beta comes first. Join the waitlist and we’ll email you when there’s a spot.</p></div>
           </details>
           <details>
+            <summary>Does it work with any app?</summary>
+            <div class="faq-answer"><p>Yes. One stack can hold windows from different apps, such as a browser, a chat app and a document. An app that won’t let its window get as small as the zone keeps the smallest size it allows. You can also keep any app out of Multisway.</p></div>
+          </details>
+          <details>
             <summary>Do the windows behind a tab keep running?</summary>
             <div class="faq-answer"><p>Yes. They stay open, so a video keeps playing. Click a tab to bring one forward.</p></div>
           </details>
@@ -297,8 +327,8 @@
             <div class="faq-answer"><p>Yes, on macOS 27 with a touchscreen Mac, or an iPad used as a display over Sidecar. Tap a pill to open it at finger size, tap an app to switch to it, or drag an app to another zone. The tab bar takes taps too. Without a touch screen, nothing changes.</p></div>
           </details>
           <details>
-            <summary>What if I unplug a display?</summary>
-            <div class="faq-answer"><p>Its stacks move to your main display. Plug it back in and it gets its layout back.</p></div>
+            <summary>Does it work with more than one display?</summary>
+            <div class="faq-answer"><p>Yes. Each display has its own layout, and a workspace profile changes them all in one step. Unplug a display and its stacks move to your main display; plug it back in and it gets its layout back.</p></div>
           </details>
         </div>
       </div>
