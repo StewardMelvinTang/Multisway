@@ -1,5 +1,6 @@
 import AppKit
 import os
+import ServiceManagement
 
 extension DebugSnapshots {
     /// Debug builds print session events for the scripted lock and screen saver tests; Release does nothing.
@@ -40,6 +41,15 @@ enum DebugSnapshots {
         // Apply the test layout before the launch's display recovery (and stack restore) runs.
         if let layout = defaults.string(forKey: "MultiswayDebugLayout") { app.chooseLayout(layout) }
         scheduleSweep(app: app)
+        if defaults.bool(forKey: "MultiswayDebugTapProbe") {
+            // Creates the trackpad watcher's tap for 5 s without a drag, so its result is logged too.
+            let watcher = TouchReleaseWatcher()
+            watcher.start {}
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(5))
+                watcher.stop()
+            }
+        }
         if let script = defaults.string(forKey: "MultiswayDebugCommands"), case let target = defaults.integer(forKey: "MultiswayDebugPID"), target > 0 {
             // Runs window commands against one app, e.g. "snap1,right,right,max,max,restore,left", 0.9 s apart.
             Task { @MainActor in
@@ -121,6 +131,41 @@ enum DebugSnapshots {
                         app.showStackPicker(fromMenu: false)
                         try? await Task.sleep(for: .seconds(0.6))
                         print("PICKING \(app.stackBar.isPicking) key=\(NSApp.keyWindow?.title ?? "none")"); fflush(stdout)
+                        continue
+                    }
+                    if step.hasPrefix("hotkey:") {
+                        // "hotkey:14": a real ⌃⌥ key press (key code 14 is E) posted to the system, as the
+                        // keyboard would send it, for the global shortcuts. Only while a test window is in front.
+                        let code = CGKeyCode(step.dropFirst(7)) ?? 14
+                        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                        guard let front, testPIDs.contains(front) else {
+                            print("HOTKEY refused: the app in front isn't a test app"); fflush(stdout); continue
+                        }
+                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
+                        let source = CGEventSource(stateID: .hidSystemState)
+                        for down in [true, false] {
+                            let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
+                            event?.flags = [.maskControl, .maskAlternate]
+                            event?.post(tap: .cghidEventTap)
+                        }
+                        continue
+                    }
+                    if step == "loginstatus" {
+                        // Read only: what SMAppService reports for this copy's login item. Nothing is registered.
+                        let status = SMAppService.mainApp.status
+                        print("LOGIN status=\(status.rawValue) (0 notRegistered, 1 enabled, 2 requiresApproval, 3 notFound)"); fflush(stdout)
+                        continue
+                    }
+                    if step == "openpanel" {
+                        // Shows the "Leave Alone" app chooser's kind of open panel for 2 s, then cancels it.
+                        print(String(format: "CMD %.4f openpanel", ProcessInfo.processInfo.systemUptime)); fflush(stdout)
+                        let panel = NSOpenPanel()
+                        panel.allowedContentTypes = [.application]
+                        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+                        panel.begin { response in print("OPENPANEL ended \(response.rawValue)"); fflush(stdout) }
+                        try? await Task.sleep(for: .seconds(2))
+                        print("OPENPANEL visible=\(panel.isVisible) frame=\(panel.frame)"); fflush(stdout)
+                        panel.cancel(nil)
                         continue
                     }
                     if step.hasPrefix("key:") {
@@ -1171,16 +1216,20 @@ enum DebugSnapshots {
                         try? await Task.sleep(for: .milliseconds(800))
                         continue
                     }
-                    if step.hasPrefix("drag:") {
+                    if step.hasPrefix("drag:") || step.hasPrefix("chorddrag:") {
                         // "drag:x1;y1;x2;y2": a real mouse drag (files in Finder, say); the pointer goes back.
-                        let n = step.dropFirst(5).split(separator: ";").compactMap { Double($0) }
+                        // "chorddrag:…" holds ⌥⌘ on every event, the default move-from-anywhere chord.
+                        let chord = step.hasPrefix("chorddrag:")
+                        let n = step.dropFirst(chord ? 10 : 5).split(separator: ";").compactMap { Double($0) }
                         guard n.count == 4 else { continue }
                         print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
                         let from = CGPoint(x: n[0], y: n[1]), to = CGPoint(x: n[2], y: n[3])
                         let back = CGEvent(source: nil)?.location
                         let source = CGEventSource(stateID: .hidSystemState)
                         func post(_ type: CGEventType, _ point: CGPoint) {
-                            CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+                            let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+                            if chord { event?.flags = [.maskAlternate, .maskCommand] }
+                            event?.post(tap: .cghidEventTap)
                         }
                         if refusesPress(at: from) { continue }
                         post(.mouseMoved, from)
