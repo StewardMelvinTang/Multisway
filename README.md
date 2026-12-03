@@ -39,16 +39,16 @@
   <tr>
     <td width="50%" valign="top">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset=".github/assets/stack-dark.jpg">
-        <img src=".github/assets/stack-light.jpg" alt="A window dragged with Shift held joins the stack in the right zone">
+        <source media="(prefers-color-scheme: dark)" srcset=".github/assets/stack-dark.webp">
+        <img src=".github/assets/stack-light.webp" alt="A window dragged with Shift held joins the stack in the right zone">
       </picture>
       <h3>Stack windows from any app</h3>
       Snap a second window into a zone and the two become a stack. Hold <kbd>⇧</kbd> and drag to snap, or drag a tab to another zone.
     </td>
     <td width="50%" valign="top">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset=".github/assets/switch-dark.jpg">
-        <img src=".github/assets/switch-light.jpg" alt="Clicking tabs brings each window forward in the same zone">
+        <source media="(prefers-color-scheme: dark)" srcset=".github/assets/switch-dark.webp">
+        <img src=".github/assets/switch-light.webp" alt="Clicking tabs brings each window forward in the same zone">
       </picture>
       <h3>Switch in place</h3>
       Click a tab and that window comes forward in the same spot. <kbd>⌃⌥Q</kbd> and <kbd>⌃⌥E</kbd> step through the stack; <kbd>⌃⌥W</kbd> picks by number or title.
@@ -57,16 +57,16 @@
   <tr>
     <td width="50%" valign="top">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset=".github/assets/shape-dark.jpg">
-        <img src=".github/assets/shape-light.jpg" alt="The layout changes and the stacks follow their zones">
+        <source media="(prefers-color-scheme: dark)" srcset=".github/assets/shape-dark.webp">
+        <img src=".github/assets/shape-light.webp" alt="The layout changes and the stacks follow their zones">
       </picture>
       <h3>Shape the layout</h3>
       Pick one of 12 layouts, or draw your own. Drag a divider to resize both sides, or right-click a tab to split a zone.
     </td>
     <td width="50%" valign="top">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset=".github/assets/move-dark.jpg">
-        <img src=".github/assets/move-light.jpg" alt="A window moved by dragging from the middle of its content">
+        <source media="(prefers-color-scheme: dark)" srcset=".github/assets/move-dark.webp">
+        <img src=".github/assets/move-light.webp" alt="A window moved by dragging from the middle of its content">
       </picture>
       <h3>Move and resize from anywhere</h3>
       Hold <kbd>⌥⌘</kbd> and drag anywhere inside a window; right-drag to resize. Off until you turn it on in Settings.
