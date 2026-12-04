@@ -820,7 +820,11 @@ extension WindowController {
 /// What a tab's right-click menu can offer for one window: each split side, with the reason when it
 /// can't be done, and merging the window's zone with the zone beside it.
 struct SplitAvailability: Sendable {
+    /// Why a side can't be split at all (the zone is too small, the app is left alone): the item is disabled.
     var problems: [ZoneSplitSide: String] = [:]
+    /// A window known (from the last 30 s) not to go as small as its half: the split still happens, and that
+    /// window keeps its own size, as on a first split before its limit was known. The menu says so.
+    var notes: [ZoneSplitSide: String] = [:]
     var merge: String?
 }
 
@@ -868,15 +872,14 @@ extension WindowController {
                           let added = split.frame(for: "new", in: display.usableBounds) else { continue }
                     // Learned minimum sizes: the window that moves, and the windows that stay.
                     let keptFrame = StackFrames.windowFrame(zone: kept, style: self.stackStyle, members: members.count - 1)
-                    if let limit = self.limit(for: id)?.minimum,
-                       limit.width > added.width + 2 || limit.height > added.height + 2 {
-                        result.problems[side] = "\(name)’s window can’t be that small."
+                    if let limit = self.limit(for: id)?.minimum, side.blocks(minimum: limit, in: added) {
+                        result.notes[side] = "\(name) may keep a larger size than its half."
                     } else if let other = members.first(where: { member in
                         guard member.id != id, let minimum = self.limit(for: member.id)?.minimum else { return false }
-                        return minimum.width > keptFrame.width + 2 || minimum.height > keptFrame.height + 2
+                        return side.blocks(minimum: minimum, in: keptFrame)
                     }), let pid = self.windows[other.id]?.pid {
                         let other = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "Another window"
-                        result.problems[side] = "\(other) needs more room than half the zone."
+                        result.notes[side] = "\(other) may keep a larger size than half the zone."
                     }
                 }
             }
@@ -912,7 +915,7 @@ extension WindowController {
                 self.focusGeneration += 1
                 self.focus(window, id: id, in: newZone, generation: self.focusGeneration, origin: nil, attempt: 0)
             }
-            self.verifyPlacement(in: [zone, newZone], layout: layout, revision: revision)
+            self.verifyPlacement(in: [zone, newZone], layout: layout, revision: revision, report: "Split")
         }
     }
 
@@ -958,7 +961,8 @@ extension WindowController {
     /// that: slow apps finish resizing late, and some apps size their windows in steps. A window that
     /// isn't where it should be is placed once more; one that settled at its zone's corner at a size of
     /// its own is recorded there, so it stays in its stack instead of counting as moved away.
-    func verifyPlacement(in zones: [ZoneID], layout: DisplayLayouts, revision: Int, delays: [Int] = [300, 1000]) {
+    func verifyPlacement(in zones: [ZoneID], layout: DisplayLayouts, revision: Int, delays: [Int] = [300, 1000],
+                         report: String? = nil) {
         guard let delay = delays.first else { return }
         queue.asyncAfter(deadline: .now() + .milliseconds(delay)) {
             guard self.displaysAreReady, self.displayState.withLock({ $0.revision == revision }),
@@ -990,10 +994,14 @@ extension WindowController {
                         self.stacks.reconcile(member.id, observedFrame: settled)
                         changed = true
                     }
+                    // The last look: a window that still isn't at its frame is reported once, with what it has.
+                    if let report, delays.count == 1, !settled.approximates(goal) {
+                        self.log.notice("\(report, privacy: .public): pid \(window.pid, privacy: .public)'s window in \(zone.keys.joined(separator: "+"), privacy: .public) is at \(Self.text(settled), privacy: .public), asked \(Self.text(goal), privacy: .public)")
+                    }
                 }
             }
             if changed { self.notifyStackChanged() }
-            self.verifyPlacement(in: zones, layout: layout, revision: revision, delays: Array(delays.dropFirst()))
+            self.verifyPlacement(in: zones, layout: layout, revision: revision, delays: Array(delays.dropFirst()), report: report)
         }
     }
 }
@@ -1008,35 +1016,105 @@ extension WindowController {
             $0.inputRevision += 1
             return $0.revision
         }
-        queue.async {
-            guard let kept = keys.first, self.displaysAreReady, self.displayState.withLock({ $0.revision == revision }),
-                  self.permissionAvailable(), self.dragTarget == nil, self.nativeDrag == nil, self.edgeResize == nil,
-                  self.pointerResize == nil else { return }
-            self.commandDisplayRevision = revision
-            self.focusGeneration += 1
-            let target = ZoneID(display: display, key: kept)
-            let rank = Dictionary(uniqueKeysWithValues: keys.enumerated().map { ($1, $0) })
-            // Every stack inside the combined area, by the first zone it covers (single zones before spans).
-            let sources = self.stacks.occupiedZones.filter { zone in
-                zone.display == display && zone.keys.allSatisfy { rank[$0] != nil }
-            }.sorted { lhs, rhs in
-                let left = lhs.keys.compactMap { rank[$0] }.min() ?? 0, right = rhs.keys.compactMap { rank[$0] }.min() ?? 0
-                return left != right ? left < right : lhs.keys.count < rhs.keys.count
-            }
-            // The window in front on screen stays the selected one.
-            let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-                as? [[String: Any]] ?? []).compactMap(Self.serverWindow).filter { $0.layer == 0 }
-            let members = sources.flatMap { self.stacks.members(in: $0) }
-            let front = onScreen.lazy.compactMap { server in
-                members.first { self.windows[$0.id]?.pid == server.pid && $0.frame.matchesWindowFrame(server.frame, tolerance: 4) }
-            }.first?.id
-            self.stacks.combine(sources, into: target, selecting: front)
-            self.trace("combine: \(sources.count) stack(s), \(members.count) window(s) into \(kept)")
-            self.reflow(layout, displays: displays)
-            self.notifyStackChanged()
-            self.retryRecovery(layout, displays: displays, revision: revision)
-            self.verifyPlacement(in: [target], layout: layout, revision: revision)
+        queue.async { self.combineStacks(keys, on: display, layout: layout, displays: displays, revision: revision, waited: 0) }
+    }
+
+    /// How long the windows of a merge wait for a drag or resize under way to end (checked every 60 ms).
+    static let combineWait = 3.0
+
+    /// The window side of `combineZones`, once no drag or resize is under way: the layout has already
+    /// changed, so the windows always follow it unless the displays change meanwhile. Every reason they
+    /// don't is logged.
+    private func combineStacks(_ keys: [String], on display: String, layout: DisplayLayouts, displays: [WindowDisplay],
+                               revision: Int, waited: Double) {
+        guard let kept = keys.first else { return }
+        let refused = [!displaysAreReady ? "the displays are settling" : nil,
+                       !displayState.withLock({ $0.revision == revision }) ? "the displays changed" : nil,
+                       !permissionAvailable() ? "no Accessibility access" : nil].compactMap { $0 }
+        guard refused.isEmpty else {
+            log.notice("Combine: windows of \(keys.joined(separator: "+"), privacy: .public) not placed: \(refused.joined(separator: ", "), privacy: .public)")
+            return
         }
+        let busy = [dragTarget != nil ? "a title-bar drag" : nil,
+                    nativeDrag != nil ? "a window moved by its title bar" : nil,
+                    edgeResize != nil ? "a window edge dragged" : nil,
+                    pointerResize != nil ? "a resize from anywhere" : nil].compactMap { $0 }
+        if !busy.isEmpty {
+            guard waited < Self.combineWait else {
+                log.notice("Combine: windows of \(keys.joined(separator: "+"), privacy: .public) not placed: \(busy.joined(separator: ", "), privacy: .public) still under way after \(Int(waited), privacy: .public) s")
+                return
+            }
+            queue.asyncAfter(deadline: .now() + .milliseconds(60)) {
+                self.combineStacks(keys, on: display, layout: layout, displays: displays, revision: revision, waited: waited + 0.06)
+            }
+            return
+        }
+        if waited > 0 {
+            log.notice("Combine: waited \(Int(waited * 1000), privacy: .public) ms for a drag or resize to end before placing the windows")
+        }
+        commandDisplayRevision = revision
+        focusGeneration += 1
+        let target = ZoneID(display: display, key: kept)
+        let rank = Dictionary(uniqueKeysWithValues: keys.enumerated().map { ($1, $0) })
+        // Every stack inside the combined area, by the first zone it covers (single zones before spans).
+        let sources = stacks.occupiedZones.filter { zone in
+            zone.display == display && zone.keys.allSatisfy { rank[$0] != nil }
+        }.sorted { lhs, rhs in
+            let left = lhs.keys.compactMap { rank[$0] }.min() ?? 0, right = rhs.keys.compactMap { rank[$0] }.min() ?? 0
+            return left != right ? left < right : lhs.keys.count < rhs.keys.count
+        }
+        // The window in front on screen stays the selected one.
+        let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []).compactMap(Self.serverWindow).filter { $0.layer == 0 }
+        let members = sources.flatMap { stacks.members(in: $0) }
+        let front = onScreen.lazy.compactMap { server in
+            members.first { self.windows[$0.id]?.pid == server.pid && $0.frame.matchesWindowFrame(server.frame, tolerance: 4) }
+        }.first?.id
+        stacks.combine(sources, into: target, selecting: front)
+        let rejoined = rejoinDraggedOut(into: target, keys: keys, layout: layout, displays: displays)
+        log.notice("Combine: \(sources.count, privacy: .public) stack(s), \(members.count, privacy: .public) window(s) into \(kept, privacy: .public)\(rejoined > 0 ? "; \(rejoined) window(s) dragged out of these zones rejoined" : "", privacy: .public)")
+        reflow(layout, displays: displays)
+        notifyStackChanged()
+        retryRecovery(layout, displays: displays, revision: revision)
+        verifyPlacement(in: [target], layout: layout, revision: revision, report: "Combine")
+    }
+
+    /// Remembers a window the user dragged out of `zone`, for a merge of that zone (`rejoinDraggedOut`).
+    func rememberDraggedOut(_ window: Window, from zone: ZoneID) {
+        let now = ProcessInfo.processInfo.systemUptime
+        draggedOut.removeAll { $0.window.matches(window) || now - $0.at > StackFrames.rejoinLimit }
+        draggedOut.append((window, zone, now))
+        if draggedOut.count > 16 { draggedOut.removeFirst() }
+    }
+
+    /// Windows dragged out of one of the zones `keys` (now combined into `target`) that still lie mostly inside
+    /// the merged zone join its stack behind its selection, so the reflow that follows gives them its frame:
+    /// a window dragged from a split-off half back into the other half is in that zone once the halves merge.
+    /// Returns how many joined.
+    func rejoinDraggedOut(into target: ZoneID, keys: [String], layout: DisplayLayouts, displays: [WindowDisplay]) -> Int {
+        guard let display = displays.first(where: { $0.id == target.display }),
+              let merged = layout.layout(for: display.id).region(target, in: display.usableBounds)?.frame else { return 0 }
+        let now = ProcessInfo.processInfo.systemUptime
+        let selected = stacks.selectedWindow(in: target)
+        var joined = 0
+        for entry in draggedOut where entry.zone.display == target.display && id(for: entry.window) == nil {
+            let frame = readFrame(of: entry.window, timeout: 0.25)
+            trace("rejoin: pid \(entry.window.pid) left \(entry.zone.keys) \(Int(now - entry.at)) s ago, now at \(String(describing: frame))")
+            guard let frame,
+                  StackFrames.rejoinsMerge(left: entry.zone.keys, merged: keys, frame: frame, mergedFrame: merged,
+                                           age: now - entry.at),
+                  !AppExclusions.excludes(pid: entry.window.pid, .snapping) else { continue }
+            let id = WindowID()
+            windows[id] = entry.window
+            observe(entry.window)
+            restoreFrames[id] = frame
+            stacks.place(id, in: target, frame: frame, restoreSize: frame.size)
+            log.notice("Combine: pid \(entry.window.pid, privacy: .public)'s window, dragged out of \(entry.zone.keys.joined(separator: "+"), privacy: .public) \(Int(now - entry.at), privacy: .public) s ago and still in the merged zone, rejoined it")
+            joined += 1
+        }
+        draggedOut.removeAll { entry in windows.values.contains { $0.matches(entry.window) } }
+        if let selected { stacks.select(selected, in: target) }
+        return joined
     }
 }
 

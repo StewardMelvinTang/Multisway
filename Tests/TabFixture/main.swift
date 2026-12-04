@@ -1,6 +1,7 @@
 import AppKit
 // Disposable test windows for Multisway's Debug runner: FIXTURE_TITLES="X-1,X-2" opens one window each.
 // FIXTURE_ASK="X-2": closing that window shows a sheet ("Save changes?") instead, like an unsaved document.
+// FIXTURE_TABBED=1: the windows are native tabs of one window; FIXTURE_TABSELECT=s selects the first tab s seconds in.
 // Hostile modes, for the windows listed in FIXTURE_HOSTILE (all windows when unset):
 //   FIXTURE_LATE=ms      a new size is applied ms later (Chromium, Electron); the move is immediate
 //   FIXTURE_LATESTART=s  FIXTURE_LATE only from that many seconds after launch (snap first, then be slow)
@@ -10,6 +11,7 @@ import AppKit
 //   FIXTURE_REVERTSIZE=ms ms after the window is made shorter from outside, it takes its old height back,
 //                        keeping its top-left corner (once per change)
 //   FIXTURE_MINW=pt      minimum width
+//   FIXTURE_MINH=pt      minimum height
 //   FIXTURE_MAXW=pt      maximum width (a window that can't fill a wide zone)
 //   FIXTURE_GRID=pt      heights snap down to multiples of pt (a terminal's rows)
 //   FIXTURE_GRIDNEAR=pt  heights round to the nearest FIXTURE_GRIDBASE + n × pt, up or down (Terminal:
@@ -149,7 +151,9 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
             w.isReleasedWhenClosed = false
             w.delegate = self
             w.hostile = hostileTitles?.contains(title) ?? true
-            if w.hostile, let minW = num("FIXTURE_MINW") { w.minSize = NSSize(width: minW, height: 120) }
+            if w.hostile, num("FIXTURE_MINW") != nil || num("FIXTURE_MINH") != nil {
+                w.minSize = NSSize(width: num("FIXTURE_MINW") ?? 120, height: num("FIXTURE_MINH") ?? 120)
+            }
             if w.hostile, let maxW = num("FIXTURE_MAXW") { w.maxSize = NSSize(width: maxW, height: 100_000) }
             let label = NSTextField(labelWithString: title)
             label.font = .systemFont(ofSize: 40, weight: .bold)
@@ -166,6 +170,19 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
             if env["FIXTURE_QUIET"] == "1" { w.orderFrontRegardless() } else { w.makeKeyAndOrderFront(nil) }
             windows.append(w)
             FileHandle.standardError.write("WIN \(w.windowNumber) \(title)\n".data(using: .utf8)!)
+        }
+        // FIXTURE_TABBED=1: every window after the first becomes a native tab of the first (as Finder's and
+        // Safari's tabs are: one frame, each tab its own window, only the front one on screen).
+        if env["FIXTURE_TABBED"] == "1", let first = windows.first {
+            for w in windows.dropFirst() { first.addTabbedWindow(w, ordered: .above) }
+            windows.last?.makeKeyAndOrderFront(nil)
+        }
+        // FIXTURE_TABSELECT=s: that many seconds after launch, the first tab is selected (as clicking it would).
+        if let seconds = num("FIXTURE_TABSELECT"), let first = windows.first {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+                first.makeKeyAndOrderFront(nil)
+                FileHandle.standardError.write("TABSELECT \(first.title)\n".data(using: .utf8)!)
+            }
         }
         if let stall = num("FIXTURE_SLOWAX") {
             Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { _ in Thread.sleep(forTimeInterval: stall / 1000) }

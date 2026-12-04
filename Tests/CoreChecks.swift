@@ -21,6 +21,10 @@ struct CoreChecks {
         checkZoneSplit()
         checkCombineZones()
         checkStackCover()
+        checkTabAnchor()
+        checkMergeRejoin()
+        checkPressTarget()
+        checkSplitBlocks()
         checkFocusIntent()
         checkStackParking()
         checkTabLift()
@@ -1463,6 +1467,112 @@ struct CoreChecks {
         // A parent loop or launchd stops the walk.
         precondition(AudioOwners.owner(of: .init(pid: 70, bundleID: nil, isPlaying: true), apps: apps,
                                        parent: { $0 == 70 ? 71 : 70 }) == nil)
+    }
+
+    /// The tabs sit just above the selected window while it is in its zone; once it is maximized (by ⌃⌥↩, the
+    /// green button, a double-click or a drag), elsewhere, or gone from the stack, they sit above the front-most
+    /// member still in its zone, so the maximized window covers them. The user's case on December 3: Finder
+    /// maximized from "right" (selected), with two Claude windows (one app, one frame) in the same stack.
+    static func checkTabAnchor() {
+        let zone = CGRect(x: 703, y: 69, width: 1097, height: 1043), full = CGRect(x: 0, y: 39, width: 1800, height: 1072)
+        let finder = WindowID(), landing = WindowID(), research = WindowID()
+        func stack(selected: WindowID?, finderResized: Bool, finderIn: Bool = true) -> StackCover.Stack {
+            StackCover.Stack(selected: selected, members: (finderIn ? [StackCover.Member(id: finder, pid: 699, frame: zone, isResized: finderResized)] : [])
+                             + [.init(id: landing, pid: 97560, frame: zone), .init(id: research, pid: 97560, frame: zone)])
+        }
+        // In its zone and selected: the tabs sit above it, and a switch may end.
+        let inZone: [(pid: Int32, frame: CGRect, number: UInt32)] = [(699, zone, 10), (97560, zone, 20), (97560, zone, 21)]
+        precondition(StackCover.tabAnchor(stack(selected: finder, finderResized: false), onScreen: inZone)
+                     == .init(number: 10, isSelection: true))
+        // Maximized (out of rotation, or not yet reconciled: its frame alone tells): above the front Claude window
+        // behind it, which the maximized window covers. Two windows of one app at one frame are no obstacle.
+        let maximized: [(pid: Int32, frame: CGRect, number: UInt32)] = [(699, full, 10), (97560, zone, 20), (97560, zone, 21)]
+        for resized in [true, false] {
+            precondition(StackCover.tabAnchor(stack(selected: finder, finderResized: resized), onScreen: maximized)
+                         == .init(number: 20, isSelection: false))
+        }
+        // Zoomed with the green button to a frame that only differs a little from the zone is still not in it.
+        let zoomed: [(pid: Int32, frame: CGRect, number: UInt32)] = [(699, CGRect(x: 661, y: 68, width: 1139, height: 1072), 10), (97560, zone, 20)]
+        precondition(StackCover.tabAnchor(stack(selected: finder, finderResized: true), onScreen: zoomed)?.number == 20)
+        // Restored (out of the stack) and maximized again: the selection is gone, the tabs sit above Claude.
+        precondition(StackCover.tabAnchor(stack(selected: nil, finderResized: false, finderIn: false), onScreen: maximized)
+                     == .init(number: 20, isSelection: false))
+        // Back in its zone: above it again.
+        precondition(StackCover.tabAnchor(stack(selected: finder, finderResized: false), onScreen: inZone)?.number == 10)
+        // A few points off (an app's own rounding) still counts as in its zone.
+        let nudged: [(pid: Int32, frame: CGRect, number: UInt32)] = [(699, zone.offsetBy(dx: 3, dy: 0), 10), (97560, zone, 20)]
+        precondition(StackCover.tabAnchor(stack(selected: finder, finderResized: false), onScreen: nudged)?.number == 10)
+        // No member in its zone on screen: no anchor.
+        precondition(StackCover.tabAnchor(stack(selected: finder, finderResized: true), onScreen: [(699, full, 10)]) == nil)
+    }
+
+    /// The user's case on December 3: Split Below in the left zone (0,39 703x1073 → upper "left" 0,39 703x536 and
+    /// lower "new" 0,575 703x537), the split-off window dragged by its title bar back up into the upper half (which
+    /// frees it), then Merge with Lower Zone. That window lies in the merged zone and rejoins its stack.
+    static func checkMergeRejoin() {
+        let merged = CGRect(x: 0, y: 39, width: 703, height: 1073)
+        let draggedBack = CGRect(x: 0, y: 137, width: 703, height: 537)
+        precondition(StackFrames.rejoinsMerge(left: ["new"], merged: ["left", "new"], frame: draggedBack, mergedFrame: merged, age: 8))
+        // Dragged out of the upper half instead, and still in the area: the same.
+        precondition(StackFrames.rejoinsMerge(left: ["left"], merged: ["left", "new"], frame: draggedBack, mergedFrame: merged, age: 8))
+        // Dragged into the right zone: left alone.
+        let elsewhere = CGRect(x: 760, y: 200, width: 703, height: 537)
+        precondition(!StackFrames.rejoinsMerge(left: ["new"], merged: ["left", "new"], frame: elsewhere, mergedFrame: merged, age: 8))
+        // Mostly over the line into the right zone (less than 70 % inside): left alone.
+        let straddling = CGRect(x: 300, y: 200, width: 703, height: 537)
+        precondition(!StackFrames.rejoinsMerge(left: ["new"], merged: ["left", "new"], frame: straddling, mergedFrame: merged, age: 8))
+        // Dragged out of a zone this merge doesn't take in (the right zone), even if it now lies inside: left alone.
+        precondition(!StackFrames.rejoinsMerge(left: ["right"], merged: ["left", "new"], frame: draggedBack, mergedFrame: merged, age: 8))
+        // Long ago: left alone.
+        precondition(!StackFrames.rejoinsMerge(left: ["new"], merged: ["left", "new"], frame: draggedBack, mergedFrame: merged,
+                                               age: StackFrames.rejoinLimit + 1))
+        // A window of a merged span (two keys) that both lie in the merge.
+        precondition(StackFrames.rejoinsMerge(left: ["left", "new"], merged: ["left", "new", "third"], frame: draggedBack,
+                                              mergedFrame: merged, age: 1))
+    }
+
+    /// The user's case on December 3: a click on "Merge with Lower Zone" in a tab's menu, over a test window.
+    /// The click chose the menu item; taking it for a title-bar press on the window below started a drag, and
+    /// the merge's windows stayed where they were while it lasted.
+    static func checkPressTarget() {
+        let own: Int32 = 500, app: Int32 = 77
+        let window = TitleBarDrag.ServerWindow(number: 10, pid: app, frame: CGRect(x: 0, y: 69, width: 1080, height: 506), layer: 0)
+        let menu = TitleBarDrag.ServerWindow(number: 20, pid: own, frame: CGRect(x: 182, y: 50, width: 240, height: 180), layer: 101)
+        let point = CGPoint(x: 242, y: 123)
+        // On the menu: no window under it is pressed. Another app's menu is the same.
+        precondition(TitleBarDrag.pressTarget(at: point, in: [menu, window], own: own) == nil)
+        let otherMenu = TitleBarDrag.ServerWindow(number: 21, pid: 900, frame: menu.frame, layer: 101)
+        precondition(TitleBarDrag.pressTarget(at: point, in: [otherMenu, window], own: own) == nil)
+        // Beside the menu: the window is pressed, as before.
+        precondition(TitleBarDrag.pressTarget(at: CGPoint(x: 600, y: 80), in: [menu, window], own: own) == window)
+        // Multisway's click-through panels below menu level (a pill's area, the touch layer, the zone preview) are
+        // looked through; its own ordinary windows (a tab bar) are pressed on, not through.
+        let pillArea = TitleBarDrag.ServerWindow(number: 30, pid: own, frame: CGRect(x: 0, y: 39, width: 1080, height: 1073), layer: 3)
+        precondition(TitleBarDrag.pressTarget(at: point, in: [pillArea, window], own: own) == window)
+        let tabBar = TitleBarDrag.ServerWindow(number: 31, pid: own, frame: CGRect(x: 0, y: 39, width: 1080, height: 46), layer: 0)
+        precondition(TitleBarDrag.pressTarget(at: CGPoint(x: 300, y: 60), in: [tabBar, window], own: own) == nil)
+        // An invisible window is looked through.
+        var invisible = menu
+        invisible.alpha = 0
+        precondition(TitleBarDrag.pressTarget(at: point, in: [invisible, window], own: own) == window)
+        // Nothing there.
+        precondition(TitleBarDrag.pressTarget(at: CGPoint(x: 1500, y: 900), in: [menu, window], own: own) == nil)
+    }
+
+    /// The user's right zone on December 3 (703,39 1097x1073, Tab bar style) with Spotify, whose minimum width
+    /// is 1168: it already keeps its own width there, so Split Below (which keeps the width) stays available.
+    /// Split Right halves the width, which it can't take.
+    static func checkSplitBlocks() {
+        let spotify = CGSize(width: 1168, height: 400)
+        let upperHalf = CGRect(x: 703, y: 69, width: 1097, height: 506), leftHalf = CGRect(x: 703, y: 69, width: 548, height: 1043)
+        precondition(!ZoneSplitSide.below.blocks(minimum: spotify, in: upperHalf))
+        precondition(ZoneSplitSide.right.blocks(minimum: spotify, in: leftHalf))
+        // A window that can't be shorter than 600 pt: Split Below is refused, Split Right isn't.
+        let tall = CGSize(width: 300, height: 600)
+        precondition(ZoneSplitSide.below.blocks(minimum: tall, in: upperHalf))
+        precondition(!ZoneSplitSide.right.blocks(minimum: tall, in: leftHalf))
+        // Within 2 pt (an app's rounding) still fits.
+        precondition(!ZoneSplitSide.below.blocks(minimum: CGSize(width: 0, height: 508), in: upperHalf))
     }
 
     static func checkStackCover() {
