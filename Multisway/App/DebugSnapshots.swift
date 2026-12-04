@@ -1646,6 +1646,30 @@ enum DebugSnapshots {
             model.currentLayoutID = app.selectedLayout.id
             model.displays = [DisplayChoice(id: "a", name: "1. Built-in Display"), DisplayChoice(id: "b", name: "2. Studio Display")]
             model.displayID = "a"
+            model.screenLayouts = WindowDisplay.connected.map { app.displayLayouts.layout(for: $0.id) }
+                .map { ScreenLayout(name: $0.name, zoneCount: $0.zones.count) }
+            if UserDefaults.standard.bool(forKey: "MultiswaySnapshotZoneMarks") {
+                // The Zones shortcuts with the stored shortcuts and set layouts on screen: the displays now
+                // connected, one 2-zone display, a 2-zone and a 4-zone display, and two different small layouts.
+                let wideLeft = ScreenLayout(name: "Wide Left / Narrow Right", zoneCount: 2)
+                let cases: [(String, [ScreenLayout])] = [
+                    ("connected", model.screenLayouts),
+                    ("one-2-zone", [wideLeft]),
+                    ("2-and-4-zone", [wideLeft, ScreenLayout(name: "Narrow Left / Wide Right", zoneCount: 4)]),
+                    ("2-and-3-zone", [wideLeft, ScreenLayout(name: "Three Columns", zoneCount: 3)]),
+                ]
+                model.pane = .shortcuts
+                for (name, layouts) in cases {
+                    model.screenLayouts = layouts
+                    report.append("\(name): zone counts \(layouts.map(\.zoneCount)), shortcuts \(app.settings.zones.keys.sorted())")
+                    await snapshot(SettingsView(model: model, shortcuts: app.settings, actions: SettingsActions()),
+                                   size: CGSize(width: SettingsView.windowSize.width, height: 1100), titled: false,
+                                   report: &report, to: folder.appendingPathComponent("zone-marks-\(name).png"))
+                }
+                try? report.joined(separator: "\n").write(to: folder.appendingPathComponent("zone-marks.txt"),
+                                                           atomically: true, encoding: .utf8)
+                exit(0)
+            }
             for pane in SettingsPane.allCases {
                 model.pane = pane
                 await snapshot(SettingsView(model: model, shortcuts: app.settings, actions: SettingsActions()),
