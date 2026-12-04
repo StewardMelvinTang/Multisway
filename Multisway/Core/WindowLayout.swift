@@ -809,6 +809,14 @@ extension WindowLayout {
         }
         return result
     }
+
+    /// The zone shortcut numbers that snap nowhere now: each lies beyond the zones of every connected
+    /// display's layout (`zoneCounts`, one per display). They are kept, since a layout with more zones
+    /// brings them back. With no display known, none is missing.
+    static func missingZoneNumbers(_ numbers: some Sequence<Int>, zoneCounts: [Int]) -> Set<Int> {
+        guard let largest = zoneCounts.max() else { return [] }
+        return Set(numbers.filter { $0 > largest })
+    }
 }
 
 // MARK: - Combining the zones on both sides of a divider
