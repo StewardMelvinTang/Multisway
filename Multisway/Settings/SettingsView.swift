@@ -57,6 +57,14 @@ final class SettingsModel {
     /// Connected displays and the one that the layout choices below apply to.
     var displays: [DisplayChoice] = []
     var displayID = ""
+    /// The layout each connected display uses, as zone shortcuts resolve it. Marks the shortcuts whose
+    /// zone none of them has.
+    var screenLayouts: [ScreenLayout] = []
+}
+
+struct ScreenLayout: Hashable, Sendable {
+    let name: String
+    let zoneCount: Int
 }
 
 struct DisplayChoice: Identifiable, Hashable, Sendable {
@@ -105,7 +113,7 @@ struct SettingsView: View {
                     case .layouts: LayoutsPane(model: model, actions: actions)
                     case .stacks: StacksPane(actions: actions)
                     case .movement: MovementPane(actions: actions)
-                    case .shortcuts: ShortcutsPane(shortcuts: shortcuts, actions: actions)
+                    case .shortcuts: ShortcutsPane(model: model, shortcuts: shortcuts, actions: actions)
                     case .permissions: PermissionsPane()
                     case .about: AboutPane(actions: actions)
                     }
@@ -784,6 +792,7 @@ struct KeyCap: View {
 // MARK: - Shortcuts
 
 private struct ShortcutsPane: View {
+    let model: SettingsModel
     let shortcuts: ShortcutSettings
     let actions: SettingsActions
 
@@ -804,6 +813,12 @@ private struct ShortcutsPane: View {
         }
     }
 
+    /// Why a zone shortcut does nothing now: no connected display's layout has that zone.
+    private var missingZoneNote: String {
+        let names = Set(model.screenLayouts.map(\.name))
+        return names.count == 1 ? "Not in \(names.first!)" : "Not in the layouts on your displays"
+    }
+
     var body: some View {
         Form {
             Section("Stacks") {
@@ -818,11 +833,15 @@ private struct ShortcutsPane: View {
             }
             Section("Zones") {
                 let zones = shortcuts.zones.sorted { $0.key < $1.key }
+                // Kept, not removed: the shortcut snaps again once a display uses a layout with that zone.
+                let missing = WindowLayout.missingZoneNumbers(zones.map(\.key),
+                                                              zoneCounts: model.screenLayouts.map(\.zoneCount))
                 if zones.isEmpty {
                     Text("No zone shortcuts yet.").foregroundStyle(.secondary)
                 }
                 ForEach(zones, id: \.key) { zone, combo in
-                    LabeledContent("Snap to Zone \(zone)") {
+                    let isMissing = missing.contains(zone)
+                    LabeledContent {
                         HStack(spacing: 6) {
                             if shortcuts.unavailable.contains(.snapZone(zone)) {
                                 Image(systemName: "exclamationmark.triangle.fill")
@@ -830,8 +849,14 @@ private struct ShortcutsPane: View {
                                     .help("macOS or another app already uses this shortcut.")
                             }
                             KeyCap(combo.displayString)
+                                .opacity(isMissing ? 0.45 : 1)
                         }
+                    } label: {
+                        Text("Snap to Zone \(zone)")
+                            .foregroundStyle(isMissing ? .secondary : .primary)
+                        if isMissing { Text(missingZoneNote) }
                     }
+                    .help(isMissing ? "Works again when a display uses a layout with \(zone) zones or more." : "")
                 }
                 LabeledContent("Zone shortcuts") {
                     Button("Edit in Layout Editor…", action: actions.editLayouts)
