@@ -500,6 +500,26 @@ struct CoreChecks {
         precondition(frames.count == 2 && frames[0].minX == 0 && frames[0].maxX == frames[1].minX && frames[1].maxX == 1800)
         // Reconnecting changes nothing stored: the same UUID resolves to the same layout.
         precondition(WorkspaceLibrary(assignments: workspaces.assignments).layouts(in: library).layout(for: external).id == "wide-right")
+        checkMissingZoneShortcuts()
+    }
+
+    /// Settings marks a zone shortcut whose number is beyond the zones of every connected display's layout.
+    /// The user's case: shortcuts for zones 1, 2 and 4, and only the laptop (Wide Left / Narrow Right, 2 zones).
+    static func checkMissingZoneShortcuts() {
+        let numbers = [1, 2, 4]
+        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: [2]) == [4])
+        // A display with a 4-zone layout connected: zone 4 snaps there, so nothing is marked.
+        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: [2, 4]).isEmpty)
+        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: [4]).isEmpty)
+        // A 3-zone layout: zone 3 would exist, zone 4 still doesn't. The boundary number itself is never missing.
+        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: [3, 2]) == [4])
+        precondition(WindowLayout.missingZoneNumbers([2, 3], zoneCounts: [2]) == [3])
+        // One full-screen zone: only zone 1 works.
+        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: [1]) == [2, 4])
+        // No display known (between a disconnect and recovery): mark nothing rather than everything.
+        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: []).isEmpty)
+        // With the real presets: Wide Left / Narrow Right has two zones.
+        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: [LayoutLibrary(selectedID: "wide-left").selected.zones.count]) == [4])
     }
 
     /// The user's Mac on November 23: one 1800 × 1169 display, usable area y 39…1112, Narrow Left / Wide
