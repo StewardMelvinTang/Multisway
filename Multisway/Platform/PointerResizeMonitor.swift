@@ -83,6 +83,7 @@ final class PointerResizeMonitor {
             nonisolated(unsafe) let event = event
             let consumed = MainActor.assumeIsolated {
                 EventAccess.received("PointerResize", type)
+                EventAccess.answered("PointerResize", type, event)
                 let monitor = Unmanaged<PointerResizeMonitor>.fromOpaque(context).takeUnretainedValue()
                 return monitor.consume(type, event: event)
             }
@@ -113,6 +114,7 @@ final class PointerResizeMonitor {
         let point = event.location
         switch type {
         case .tapDisabledByTimeout:
+            EventAccess.timedOut("PointerResize")
             cancel()
             if allowed || ownsButton, let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return false

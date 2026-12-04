@@ -448,6 +448,32 @@ enum StackCover {
         }
     }
 
+    /// The window a stack's tabs are ordered just above (`onScreen`: front to back, with each window's number):
+    /// the selected member's window while it is on screen where its stack placed it, otherwise the front-most
+    /// window of a member that is. A member maximized, zoomed or resized to another frame, or moved away, is
+    /// never the anchor, whatever did it (a Multisway command, the green button, a title-bar double-click, a
+    /// drag), and neither is a window that has left the stack: such a window lies in front of the anchor, so it
+    /// covers the tabs. Nil when no member is in place on screen.
+    static func tabAnchor(_ stack: Stack, onScreen: [(pid: Int32, frame: CGRect, number: UInt32)]) -> TabAnchor? {
+        let placed = stack.members.filter { !$0.isResized }
+        func window(of members: [Member]) -> UInt32? {
+            onScreen.first { window in
+                members.contains { $0.pid == window.pid && $0.frame.matchesWindowFrame(window.frame, tolerance: 4) }
+            }?.number
+        }
+        if let selected = placed.first(where: { $0.id == stack.selected }), let number = window(of: [selected]) {
+            return TabAnchor(number: number, isSelection: true)
+        }
+        return window(of: placed).map { TabAnchor(number: $0, isSelection: false) }
+    }
+
+    /// The window server number of the window a stack's tabs sit just above, and whether it is the stack's
+    /// selected window (a switch waits for that one to land before the tabs go back to the normal level).
+    struct TabAnchor: Equatable, Sendable {
+        let number: UInt32
+        let isSelection: Bool
+    }
+
     /// The visibility check marking a window as its stack's selection because it was in front.
     struct Adoption: Equatable, Sendable {
         let previous: WindowID

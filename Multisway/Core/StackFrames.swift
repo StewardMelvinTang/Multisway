@@ -91,6 +91,18 @@ enum StackFrames {
         return !overlap.isNull && overlap.width * overlap.height >= inZoneShare * frame.width * frame.height
     }
 
+    /// How long a window dragged out of a zone is remembered for `rejoinsMerge`.
+    static let rejoinLimit: Double = 600
+
+    /// Whether a window the user dragged out of a zone (its keys, `left`) `age` seconds ago rejoins when zones
+    /// `merged` (keys) combine into one at `mergedFrame`: the zone it left is one of them, and it lies mostly
+    /// inside the merged zone (`isInZone`), as a window dragged from a split-off half back into the other half
+    /// does. A window dragged anywhere else, or long ago, is left where it is.
+    static func rejoinsMerge(left: [String], merged: [String], frame: CGRect, mergedFrame: CGRect, age: Double) -> Bool {
+        age >= 0 && age <= rejoinLimit && !left.isEmpty && left.allSatisfy(merged.contains)
+            && isInZone(frame, zone: mergedFrame)
+    }
+
     /// A dimension counts as made smaller when it is at most this share of both the frame the window was
     /// placed at and its zone. A half tile is 0.5; the Dock (57 pt), the tab bar strip (30 pt) and an app's
     /// size steps are far above it.

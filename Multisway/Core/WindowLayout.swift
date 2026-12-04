@@ -704,6 +704,14 @@ enum ZoneSplitSide: String, CaseIterable, Sendable {
 
     var axis: SplitAxis { self == .right ? .columns : .rows }
     var title: String { self == .right ? "Split Right" : "Split Below" }
+
+    /// Whether a window whose known minimum size is `minimum` can't take `frame`, its half after this split.
+    /// Only the dimension the split halves counts (width for Split Right, height for Split Below): a window
+    /// already wider than its whole zone (Spotify, 1168 pt in a 1097 pt zone) keeps its own width either way,
+    /// so it never stands in the way of Split Below.
+    func blocks(minimum: CGSize, in frame: CGRect) -> Bool {
+        self == .right ? minimum.width > frame.width + 2 : minimum.height > frame.height + 2
+    }
 }
 
 extension ZoneNode {

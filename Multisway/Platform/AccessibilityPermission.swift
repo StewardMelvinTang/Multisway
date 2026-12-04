@@ -58,6 +58,25 @@ enum EventAccess {
         log.notice("Tap \(name, privacy: .public): first event, type \(type.rawValue, privacy: .public)")
     }
 
+    /// Called by the filtering taps for every event. macOS holds an event (and every event after it, the
+    /// pointer's moves included) until the tap answers; one answered late is logged, at most every 2 s.
+    static func answered(_ name: String, _ type: CGEventType, _ event: CGEvent) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard event.timestamp > 0, now > event.timestamp else { return }
+        let late = Double(now - event.timestamp) / 1_000_000
+        guard late >= 150, late < 60_000 else { return }
+        let time = ProcessInfo.processInfo.systemUptime
+        guard time - (lastLate[name] ?? 0) >= 2 else { return }
+        lastLate[name] = time
+        log.notice("Tap \(name, privacy: .public): type \(type.rawValue, privacy: .public) answered \(Int(late), privacy: .public) ms after it happened; the pointer waited that long")
+    }
+    private static var lastLate: [String: Double] = [:]
+
+    /// macOS turned a filtering tap off because it answered too slowly (the events waited meanwhile).
+    static func timedOut(_ name: String) {
+        log.notice("Tap \(name, privacy: .public): turned off by macOS for answering too slowly; turned back on")
+    }
+
     /// Called before every `CGEvent.post`. The post itself reports nothing back.
     static func posting(_ name: String, _ type: CGEventType, to location: CGEventTapLocation) {
         log.notice("Post \(name, privacy: .public): type \(type.rawValue, privacy: .public) to \(location == .cghidEventTap ? "HID" : "session", privacy: .public); post=\(CGPreflightPostEventAccess(), privacy: .public)")

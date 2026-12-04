@@ -1,8 +1,11 @@
 import AppKit
+import os
 import SwiftUI
 
 // Layout selection, persistence, the layout editor and linked zone resizing.
 extension MultiswayApp {
+    static let layoutLog = Logger(subsystem: "com.multisway.app", category: "Layouts")
+
     @objc func snapToZone(_ item: NSMenuItem) {
         perform(.snapSlot(item.tag), fromMenu: true)
     }
@@ -222,10 +225,11 @@ extension MultiswayApp {
             edit.representedObject = zone.display
             edit.image = Self.menuSymbol("rectangle.split.3x1")
             menu.addItem(edit)
-            // Say why a split isn't offered, once per reason.
+            // Say why a split isn't offered, and which window may keep a larger size than its half, once each.
             var reasons: [String] = []
             for side in ZoneSplitSide.allCases {
-                if let reason = availability.problems[side], !reasons.contains(reason) { reasons.append(reason) }
+                for reason in [availability.problems[side], availability.notes[side]].compactMap({ $0 })
+                where !reasons.contains(reason) { reasons.append(reason) }
             }
             for reason in reasons {
                 menu.addItem(.separator())
@@ -287,7 +291,10 @@ extension MultiswayApp {
     /// zones of the divider between them.
     func mergeZone(_ zone: ZoneID) {
         guard zone.keys.count == 1, let key = zone.keys.first,
-              let divider = displayLayouts.layout(for: zone.display).root.pairSplit(of: key) else { return }
+              let divider = displayLayouts.layout(for: zone.display).root.pairSplit(of: key) else {
+            Self.layoutLog.notice("Merge: \(zone.keys.joined(separator: "+"), privacy: .public) has no other half to merge with")
+            return
+        }
         combineZones(display: zone.display, divider: divider)
     }
 
@@ -296,8 +303,13 @@ extension MultiswayApp {
     /// move with their zones, and the windows of all those zones become one stack in the remaining zone.
     func combineZones(display: String, divider: String) {
         let current = displayLayouts.layout(for: display)
-        guard !dividers.isDragging, !pointerMove.isMoving, !pointerResize.isResizing,
-              let combined = current.combining(divider: divider) else { return }
+        let busy = [dividers.isDragging ? "a divider is being dragged" : nil,
+                    pointerMove.isMoving ? "a window is being moved from anywhere" : nil,
+                    pointerResize.isResizing ? "a window is being resized from anywhere" : nil].compactMap { $0 }
+        guard busy.isEmpty, let combined = current.combining(divider: divider) else {
+            Self.layoutLog.notice("Merge: divider \(divider.prefix(8), privacy: .public) not combined: \(busy.isEmpty ? "no such divider in this display's layout" : busy.joined(separator: ", "), privacy: .public)")
+            return
+        }
         commitLayoutChange(from: current, to: combined.layout, display: display)
         guard AccessibilityPermission.isGranted else { return }
         windows.combineZones([combined.kept] + combined.removed, on: display, layout: displayLayouts,
@@ -326,6 +338,9 @@ extension MultiswayApp {
         edit.representedObject = display
         edit.image = Self.menuSymbol("rectangle.split.3x1")
         menu.addItem(edit)
+        #if DEBUG
+        if MenuProbe.enabled { menu.delegate = MenuProbe.shared }
+        #endif
         menu.popUp(positioning: nil, at: point, in: view)
     }
 
@@ -383,7 +398,11 @@ final class MenuProbe: NSObject, NSMenuDelegate {
     static let shared = MenuProbe()
     static var enabled = false
 
+    /// The title of the item lit last, for a scripted click that looks for one (`rightclick:…;click…`).
+    nonisolated static let lit = OSAllocatedUnfairLock(initialState: "")
+
     func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        Self.lit.withLock { $0 = item?.title ?? "" }
         print(String(format: "HIGHLIGHT %.4f %@", ProcessInfo.processInfo.systemUptime, item?.title ?? "none")); fflush(stdout)
     }
 }

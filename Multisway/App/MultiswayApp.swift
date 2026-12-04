@@ -191,6 +191,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         }
         #endif
         EventAccess.logLaunch()
+        MenuWatch.shared.start()
         rememberExternalApp(NSWorkspace.shared.frontmostApplication)
         LaunchAtLogin.claimForThisCopy()
         StackAppearance.seedTabBarOpacity()
@@ -281,7 +282,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         windows.selectionsChanged = { [weak self] selections in self?.stackBar.applySelections(selections) }
         windows.focusChanged = { [weak self] pid in self?.stackBar.focusMoved(to: pid, window: true) }
         let numbers = windows
-        stackBar.readWindowNumbers = { done in numbers.selectedWindowNumbers(completion: done) }
+        stackBar.readAnchors = { done in numbers.tabAnchors(completion: done) }
         if Self.persistsStacks {
             let key = Self.stackKey
             windows.saveStackData = { data in MultiswayApp.stackDefaults.set(data, forKey: key) }
