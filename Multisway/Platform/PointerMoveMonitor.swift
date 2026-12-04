@@ -126,6 +126,7 @@ final class PointerMoveMonitor {
             nonisolated(unsafe) let event = event
             let consumed = MainActor.assumeIsolated {
                 EventAccess.received("PointerMove", type)
+                EventAccess.answered("PointerMove", type, event)
                 let monitor = Unmanaged<PointerMoveMonitor>.fromOpaque(context).takeUnretainedValue()
                 return monitor.consume(type, event: event)
             }
@@ -159,6 +160,7 @@ final class PointerMoveMonitor {
         let flags = event.flags
         switch type {
         case .tapDisabledByTimeout:
+            EventAccess.timedOut("PointerMove")
             cancel()
             if (allowed || ownsButton || ownsReturn), let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return false

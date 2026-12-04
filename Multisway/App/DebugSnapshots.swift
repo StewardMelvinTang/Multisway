@@ -364,7 +364,7 @@ enum DebugSnapshots {
                                                               displays: WindowDisplay.connected) { done.resume(returning: $0) }
                             }
                             for side in ZoneSplitSide.allCases {
-                                print("MENU \(side.title): \(availability.problems[side] ?? "available")")
+                                print("MENU \(side.title): \(availability.problems[side] ?? "available")\(availability.notes[side].map { " (note: \($0))" } ?? "")")
                             }
                             print("MENU merge: \(availability.merge.map { "Merge with \($0) Zone" } ?? "none")"); fflush(stdout)
                         } else if step == "merge" {
@@ -451,7 +451,8 @@ enum DebugSnapshots {
                         // screen, then close it: Escape, a click outside, or Return on its first item. Runs off the
                         // main thread, which the open menu holds.
                         // "rightclick:tab;right;0;wiggle": on tab 0 of the stack in zone "right" instead of a point;
-                        // "wiggle" sweeps the pointer over the menu's items for 4 s (every 8 ms), then Escape.
+                        // "wiggle" sweeps the pointer over the menu's items for 4 s (every 8 ms), then Escape;
+                        // "typem" chooses the first item starting with M ("Merge with … Zone") by typing it.
                         var fields = step.dropFirst(11).split(separator: ";").map(String.init)
                         var aimed: CGPoint?
                         if fields.first == "tab", fields.count >= 3, let display = app.layoutDisplay, let index = Int(fields[2]) {
@@ -546,6 +547,35 @@ enum DebugSnapshots {
                                 let away = CGPoint(x: point.x - 300, y: point.y + 200)
                                 mouse(.mouseMoved, away); usleep(80_000)
                                 mouse(.leftMouseDown, away); usleep(60_000); mouse(.leftMouseUp, away)
+                            case let wanted where wanted.hasPrefix("click"):
+                                // "clickMerge": the pointer goes down the menu until an item starting with that word lights
+                                // up, then a real left click there, as a hand chooses it.
+                                let word = String(wanted.dropFirst(5))
+                                // Down from where the menu opened (it opens below and to the right of the click).
+                                var target: CGPoint?
+                                var lit: [(y: Double, title: String)] = []
+                                for y in stride(from: point.y + 4, through: point.y + 200, by: 5) {
+                                    let at = CGPoint(x: point.x + 60, y: y)
+                                    mouse(.mouseMoved, at); usleep(200_000)
+                                    let title = MenuProbe.lit.withLock { $0 }
+                                    if lit.last?.title != title { lit.append((y, title)) }
+                                    if title.hasPrefix(word) { target = at; break }
+                                }
+                                print("SWEEP " + lit.map { "\(Int($0.y - point.y)):\($0.title)" }.joined(separator: " | ")); fflush(stdout)
+                                if let target {
+                                    print("CLICKITEM \(MenuProbe.lit.withLock { $0 }) at \(target)"); fflush(stdout)
+                                    usleep(150_000)
+                                    mouse(.leftMouseDown, target); usleep(70_000); mouse(.leftMouseUp, target)
+                                } else {
+                                    print("CLICKITEM no item starting with \(word)"); fflush(stdout)
+                                    key(53)
+                                }
+                            case let typed where typed.hasPrefix("type"):
+                                // "typem": type that letter (the menu selects the first item starting with it), then Return.
+                                let letters: [Character: CGKeyCode] = ["m": 46, "s": 1, "c": 8, "e": 14]
+                                for letter in typed.dropFirst(4) { if let code = letters[letter] { key(code) } }
+                                usleep(200_000)
+                                key(36)             // Return
                             case "choose":
                                 // Click the first item, just below and right of where the menu opened.
                                 let item = CGPoint(x: point.x + 50, y: point.y + 16)
@@ -557,7 +587,7 @@ enum DebugSnapshots {
                             usleep(500_000)
                             print("RIGHTCLICK closed by \(closing): menu open \(menuOnScreen())"); fflush(stdout)
                         }
-                        try? await Task.sleep(for: .seconds(closing == "wiggle" ? 9 : 4))
+                        try? await Task.sleep(for: .seconds(closing == "wiggle" ? 9 : closing.hasPrefix("click") ? 12 : 4))
                         continue
                     }
                     if step == "fakesaver" {

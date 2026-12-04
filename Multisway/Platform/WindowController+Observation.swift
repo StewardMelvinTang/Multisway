@@ -152,8 +152,9 @@ extension WindowController {
             let stored = stacks.member(id)?.frame
             let zone = stacks.zone(of: id)
             let place = zone.flatMap(zonePlace)
+            let answered = answersOwnWrite(id, observed: observed, zone: place?.frame)
             let outcome = stacks.reconcile(id, observedFrame: observed, zoneFrame: place?.frame, movedByUser: byUser,
-                                           answered: answersOwnWrite(id, observed: observed, zone: place?.frame),
+                                           answered: answered,
                                            maximum: limit(for: id)?.maximum ?? CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
             if outcome != .inPlace, let zone {
                 log.notice("Membership: pid \(window.pid, privacy: .public)'s window in \(zone.keys.joined(separator: "+"), privacy: .public) is at \(Self.text(observed), privacy: .public), expected \(Self.text(stored), privacy: .public): \(String(describing: outcome ?? .removed), privacy: .public)\(byUser ? " (dragged by the user)" : "", privacy: .public)")
@@ -164,13 +165,19 @@ extension WindowController {
                     let left = stacks.members(in: zone).count
                     let reason = outcome == .madeSmaller ? "made smaller than its zone outside Multisway (another tiler, macOS tiling or a resize)"
                                                          : "dragged out of its zone by the user"
+                    if outcome != .madeSmaller { rememberDraggedOut(window, from: zone) }
                     log.notice("Membership: pid \(window.pid, privacy: .public)'s window left \(zone.keys.joined(separator: "+"), privacy: .public): \(reason, privacy: .public)\(left == 1 ? "; the stack is down to one window" : left == 0 ? "; the zone is empty" : "", privacy: .public)")
                 }
                 remove(id)
                 return nil
             }
-            // A window in its zone that reaches past the usable area (under the Dock) is fitted again.
-            if outcome == .keptInZone, let zone, let place, StackFrames.overflows(observed, usable: place.display.usableBounds) {
+            // A window in its zone that reaches past the usable area (under the Dock) is fitted again. Not while it
+            // is still answering Multisway's own move (an app that animates a zoom back into the zone passes through
+            // larger frames, for up to `ownWriteGrace`): those frames used up the refits meant for a window that
+            // really stays too large.
+            let justMoved = ownWrites[id].map { ProcessInfo.processInfo.systemUptime - $0.time < Self.ownWriteGrace } ?? false
+            if outcome == .keptInZone, !(answered && justMoved), let zone, let place,
+               StackFrames.overflows(observed, usable: place.display.usableBounds) {
                 let now = ProcessInfo.processInfo.systemUptime
                 let recent = (overflowRefits[id] ?? []).filter { now - $0 < Self.refitCooldown }
                 if recent.count < Self.overflowRetries {

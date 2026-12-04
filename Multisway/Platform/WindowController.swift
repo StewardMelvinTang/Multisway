@@ -106,15 +106,16 @@ struct StackSnapshot: Equatable, Sendable {
     let memberIDs: Set<WindowID>
     let snapRevision: UUID?
     let selected: WindowID?
-    /// The selected window's window server number, so the tabs can sit just above it.
-    var windowNumber: CGWindowID? = nil
+    /// The window the tabs sit just above (`StackCover.tabAnchor`): the selected window while it is in its
+    /// zone, otherwise the front-most member that is.
+    var anchor: StackCover.TabAnchor? = nil
 }
 
 extension StackSnapshot {
     /// The same stack with another window selected.
     func selecting(_ id: WindowID?) -> StackSnapshot {
         StackSnapshot(zone: zone, frame: frame, title: title, dockEdges: dockEdges, choices: choices,
-                      memberIDs: memberIDs, snapRevision: snapRevision, selected: id, windowNumber: nil)
+                      memberIDs: memberIDs, snapRevision: snapRevision, selected: id, anchor: nil)
     }
 }
 
@@ -246,6 +247,9 @@ final class WindowController: @unchecked Sendable {
     var restoreFrames: [WindowID: CGRect] = [:]
     /// Unsnapped windows that were maximized, with the frame to return to (most recent last).
     var maximizeReturns: [(window: Window, frame: CGRect)] = []
+    /// Windows the user dragged out of a zone (most recent last), with that zone and when: a merge that takes
+    /// in that zone brings one still lying inside the merged zone back into its stack (`StackFrames.rejoinsMerge`).
+    var draggedOut: [(window: Window, zone: ZoneID, at: TimeInterval)] = []
     /// Lets the app list stacks in its menu without asking the worker queue. Set once at launch.
     var stacksSummary: (@MainActor @Sendable ([StackSummary]) -> Void)?
     /// Each stack's selected window, sent as soon as it changes so the tabs' highlight moves at once,
@@ -611,7 +615,7 @@ final class WindowController: @unchecked Sendable {
                let zone = self.stacks.zone(of: id) {
                 snapshot = self.stackSnapshot(in: zone, focusedID: id, layout: layout, displays: displays)
                 if snapshot?.choices.contains(where: { $0.id == id }) != true { snapshot = nil }
-                snapshot?.windowNumber = self.selectedWindowNumbers()[zone]
+                snapshot?.anchor = self.tabAnchors()[zone]
             }
             let result = snapshot
             DispatchQueue.main.async { completion(result) }
@@ -625,11 +629,11 @@ final class WindowController: @unchecked Sendable {
             var snapshots: [StackSnapshot] = []
             if self.displaysAreReady, self.permissionAvailable() {
                 let shown = onScreenOnly ? self.onScreenStackZones(layout: layout, displays: displays) : nil
-                let numbers = self.selectedWindowNumbers()
+                let anchors = self.tabAnchors()
                 snapshots = self.stacks.occupiedZones.compactMap { zone in
                     if let shown, !shown.contains(zone) { return nil }
                     var snapshot = self.stackSnapshot(in: zone, focusedID: nil, layout: layout, displays: displays)
-                    snapshot?.windowNumber = numbers[zone]
+                    snapshot?.anchor = anchors[zone]
                     return snapshot
                 }
             }
@@ -652,7 +656,7 @@ final class WindowController: @unchecked Sendable {
     }
 
     /// Each stack's tabs show while one of its windows is on screen. They are not hidden when another
-    /// window lies over them: the panel sits just above the stack's selected window (`windowNumber`), so a
+    /// window lies over them: the panel sits just above the stack's selected window (`anchor`), so a
     /// window in front of that window covers the tabs too. The stack's front window (the front-most
     /// member on screen) is also the one its tabs mark, however it got there.
     func onScreenStackZones(layout: DisplayLayouts, displays: [WindowDisplay]) -> Set<ZoneID> {
@@ -694,30 +698,33 @@ final class WindowController: @unchecked Sendable {
         return shown
     }
 
-    /// The window server number of each stack's selected window that is on screen, for ordering the tabs
-    /// just above it. Reads only the window list.
-    func selectedWindowNumbers(completion: @escaping @MainActor @Sendable ([ZoneID: CGWindowID]) -> Void) {
+    /// For each stack, the window its tabs are ordered just above (`StackCover.tabAnchor`). Reads only the
+    /// window list.
+    func tabAnchors(completion: @escaping @MainActor @Sendable ([ZoneID: StackCover.TabAnchor]) -> Void) {
         queue.async {
-            let numbers = self.selectedWindowNumbers()
-            DispatchQueue.main.async { completion(numbers) }
+            let anchors = self.tabAnchors()
+            DispatchQueue.main.async { completion(anchors) }
         }
     }
 
-    func selectedWindowNumbers() -> [ZoneID: CGWindowID] {
+    func tabAnchors() -> [ZoneID: StackCover.TabAnchor] {
         let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []).compactMap { info -> (pid: pid_t, frame: CGRect, number: CGWindowID)? in
                 guard let window = Self.serverWindow(info), window.layer == 0,
                       let number = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value else { return nil }
                 return (window.pid, window.frame, number)
             }
-        var numbers: [ZoneID: CGWindowID] = [:]
+        // The selected window while it is where its stack put it; when it is maximized or elsewhere (or the
+        // selection has just left), the front-most member that is: the tabs then sit below that window.
+        var anchors: [ZoneID: StackCover.TabAnchor] = [:]
         for zone in stacks.occupiedZones {
-            guard let id = stacks.selectedWindow(in: zone), let member = stacks.member(id),
-                  let pid = windows[id]?.pid else { continue }
-            let matches = onScreen.filter { $0.pid == pid && $0.frame.matchesWindowFrame(member.frame, tolerance: 4) }
-            if let first = matches.first { numbers[zone] = first.number }
+            let members = stacks.members(in: zone).compactMap { member in
+                windows[member.id].map { StackCover.Member(id: member.id, pid: $0.pid, frame: member.frame, isResized: member.isResized) }
+            }
+            let stack = StackCover.Stack(selected: stacks.selectedWindow(in: zone), members: members)
+            if let anchor = StackCover.tabAnchor(stack, onScreen: onScreen) { anchors[zone] = anchor }
         }
-        return numbers
+        return anchors
     }
 
     func captureMenuTarget(_ token: UUID, pid: pid_t?) {

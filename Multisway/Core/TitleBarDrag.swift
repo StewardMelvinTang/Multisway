@@ -54,3 +54,32 @@ struct DragSnapSelection {
         return region
     }
 }
+
+extension TitleBarDrag {
+    /// A window on screen as the window server lists it (front to back).
+    struct ServerWindow: Equatable, Sendable {
+        let number: UInt32
+        let pid: Int32
+        let frame: CGRect
+        let layer: Int
+        var alpha: Double = 1
+    }
+
+    /// The level of pop-up and context menus (`CGWindowLevelForKey(.popUpMenuWindow)`); Multisway's own panels
+    /// stay far below it.
+    static let menuLayer = 101
+
+    /// The window a left press at `point` lands on, for a title-bar drag: the front-most ordinary window
+    /// (layer 0) there, unless it is Multisway's own (`own`), or a menu lies over it. A press on a menu item
+    /// (Multisway's tab menu, a divider's menu, another app's menu) chooses that item; it never begins a drag of
+    /// the window under the menu. Invisible windows and the panels between menus and ordinary windows (pills,
+    /// overlays, which let clicks through) are looked through, as before.
+    static func pressTarget(at point: CGPoint, in windows: [ServerWindow], own: Int32) -> ServerWindow? {
+        for window in windows where window.alpha != 0 && window.frame.contains(point) {
+            if window.layer >= menuLayer { return nil }
+            guard window.layer == 0 else { continue }
+            return window.pid == own ? nil : window
+        }
+        return nil
+    }
+}

@@ -33,9 +33,9 @@ final class StackBar {
         didSet { for pill in pills.values { pill.menuOpen = isShowingMenu } }
     }
 
-    /// Reads each stack's selected window number (`WindowController.selectedWindowNumbers`), then
-    /// calls back with them; set by the app.
-    var readWindowNumbers: ((@escaping @MainActor @Sendable ([ZoneID: CGWindowID]) -> Void) -> Void)?
+    /// Reads the window each stack's tabs sit above (`WindowController.tabAnchors`), then calls back with
+    /// them; set by the app.
+    var readAnchors: ((@escaping @MainActor @Sendable ([ZoneID: StackCover.TabAnchor]) -> Void) -> Void)?
     private var mouseUpMonitor: Any?
     private var orderRequest: UUID?
     /// The clear layer under a pill a finger opened: a tap anywhere else closes that pill (`TouchCatcher`).
@@ -65,10 +65,10 @@ final class StackBar {
         for pill in pills.values { pill.touchScreensChanged() }
     }
 
-    /// Puts each panel directly above its stack's selected window.
-    func order(_ numbers: [ZoneID: CGWindowID]) {
+    /// Puts each panel directly above its stack's anchor window (`StackCover.tabAnchor`).
+    func order(_ anchors: [ZoneID: StackCover.TabAnchor]) {
         for (zone, pill) in pills where visible[zone] != nil && zone != pickingZone {
-            pill.order(above: numbers[zone])
+            pill.order(above: anchors[zone])
         }
         resolveOverlaps()
     }
@@ -117,13 +117,13 @@ final class StackBar {
     /// Re-orders the panels after something may have raised a window over them: an app coming forward,
     /// a click, a switch. Each delay is one check; a newer request replaces the pending ones.
     func orderSoon(after delays: [Int] = [0, 120, 400]) {
-        guard !visible.isEmpty, let readWindowNumbers else { return }
+        guard !visible.isEmpty, let readAnchors else { return }
         let request = UUID()
         orderRequest = request
         for delay in delays {
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
                 guard let self, self.orderRequest == request, !self.visible.isEmpty else { return }
-                readWindowNumbers { [weak self] numbers in self?.order(numbers) }
+                readAnchors { [weak self] anchors in self?.order(anchors) }
             }
         }
     }
@@ -765,7 +765,7 @@ private final class StackPill: NSObject {
         if let settings {
             window.order(.below, relativeTo: settings.windowNumber)
         } else if !picking {
-            order(above: snapshot.windowNumber, showing: showing)
+            order(above: snapshot.anchor, showing: showing)
         }
         startMotion()
         updateProximity(at: NSEvent.mouseLocation)
@@ -826,14 +826,17 @@ private final class StackPill: NSObject {
         }
     }
 
-    /// Puts the panel directly above the stack's selected window (window server number `number`), so
-    /// windows in front of that window cover it. Without a number (the window isn't on screen yet), a
-    /// panel being shown goes to the front.
-    func order(above number: CGWindowID?, showing: Bool = false) {
+    /// Puts the panel directly above the stack's anchor window (`StackCover.tabAnchor`: the selected window
+    /// while it is in its zone, otherwise the front-most member that is), so windows in front of that window
+    /// cover it, a member maximized over the zone included. Without an anchor (no member on screen in its
+    /// zone yet), a panel being shown goes to the front. During a switch, the panel stays above everything
+    /// until the selected window itself has landed.
+    func order(above anchor: StackCover.TabAnchor?, showing: Bool = false) {
         guard let panel, panel.isVisible || showing, !picking else { return }
+        let number = anchor?.number
         if let hold = switchHold {
             let elapsed = ProcessInfo.processInfo.systemUptime - hold
-            guard (number != nil && elapsed >= Self.switchSettle) || elapsed >= Self.switchLimit else { return }
+            guard (anchor?.isSelection == true && elapsed >= Self.switchSettle) || elapsed >= Self.switchLimit else { return }
             switchHold = nil
             applyLevel()
             #if DEBUG

@@ -276,6 +276,7 @@ extension WindowController {
         } else if let member = drag.member, display.bounds.contains(point) {
             let restored = drag.gesture.restoredFrame(size: member.restoreSize, at: point, in: display.usableBounds)
             _ = place(drag.window, from: frame, at: restored)
+            if let zone = stacks.zone(of: member.id) { rememberDraggedOut(drag.window, from: zone) }
             remove(member.id, reason: "dragged out of its zone by the user")
         }
     }
@@ -309,15 +310,15 @@ extension WindowController {
         }
         guard let descriptions = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                              kCGNullWindowID) as? [[String: Any]] else { return nil }
-        for info in descriptions {
-            guard let window = Self.serverWindow(info), window.layer == 0,
-                  window.frame.contains(point),
-                  (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0,
-                  let number = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value else { continue }
-            guard window.pid != ProcessInfo.processInfo.processIdentifier else { return nil }
-            return (number, window.pid, window.frame)
+        // A press on a menu (Multisway's tab or divider menu included) is on that menu, not on the window below it.
+        let listed = descriptions.compactMap { info -> TitleBarDrag.ServerWindow? in
+            guard let window = Self.serverWindow(info),
+                  let number = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value else { return nil }
+            return .init(number: number, pid: window.pid, frame: window.frame, layer: window.layer,
+                         alpha: (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1)
         }
-        return nil
+        return TitleBarDrag.pressTarget(at: point, in: listed, own: ProcessInfo.processInfo.processIdentifier)
+            .map { ($0.number, $0.pid, $0.frame) }
     }
 
     static func serverWindow(_ info: [String: Any]) -> (pid: pid_t, frame: CGRect, layer: Int)? {
