@@ -186,6 +186,7 @@ extension MultiswayApp {
         settingsModel.currentLayoutID = selected.id
         settingsModel.displays = displayChoices
         settingsModel.displayID = layoutDisplay ?? ""
+        settingsModel.screenLayouts = layoutsOnScreen.map { ScreenLayout(name: $0.name, zoneCount: $0.zones.count) }
         layoutMenu.addItem(.separator())
         let edit = NSMenuItem(title: "Edit Layouts…", action: #selector(showLayoutEditor), keyEquivalent: "")
         edit.target = self
