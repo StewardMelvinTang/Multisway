@@ -43,8 +43,8 @@
   --ghost-glow: rgba(16, 27, 45, 0.3);
   --gutter: 20px;
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "Helvetica Neue", Arial, sans-serif;
-  /* Headings only. Stored on this site (assets/fonts), so the page still loads nothing from elsewhere. */
-  --font-display: "Host Grotesk", var(--font);
+  /* Headings: the system font too (SF Pro on Apple devices). Apple's licence keeps SF Pro off the web. */
+  --font-display: var(--font);
   color-scheme: light dark;
 }
 
@@ -159,23 +159,6 @@ body {
 }
 
 img, video { display: block; max-width: 100%; height: auto; }
-
-/* Host Grotesk, SIL Open Font License (assets/fonts/HostGrotesk-OFL.txt), Latin letters only. */
-@font-face {
-  font-family: "Host Grotesk";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("assets/fonts/host-grotesk-latin-700.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Host Grotesk";
-  font-style: normal;
-  font-weight: 800;
-  font-display: swap;
-  src: url("assets/fonts/host-grotesk-latin-800.woff2") format("woff2");
-}
 
 h1, h2, h3 {
   margin: 0;
