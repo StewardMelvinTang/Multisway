@@ -1464,7 +1464,8 @@ h2 {
 /* "Other features" list */
 
 /* A plain list: each item sits under a hairline, with its icon in the accent colour and no card
-   around it. */
+   around it. With a pointer, the icon of the item under it, a little dimmed at rest, comes to full
+   colour with a soft glow. */
 .mini-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
@@ -1474,6 +1475,14 @@ h2 {
 .mini {
   padding: 24px 0 8px;
   border-top: 1px solid var(--border);
+}
+
+@media (hover: hover) {
+  .mini .mini-icon { opacity: 0.6; transition: opacity 0.2s ease, filter 0.25s ease; }
+  .mini:hover .mini-icon {
+    opacity: 1;
+    filter: drop-shadow(0 0 6px rgba(var(--grid-lit), 0.55)) drop-shadow(0 0 14px rgba(var(--grid-lit), 0.3));
+  }
 }
 
 .mini-icon {
