@@ -8,8 +8,8 @@
 | Trailer sound effects | Synthesised by `Promo/scripts/make-sfx.mjs`; no samples or recordings | Owned by Multisway |
 | Text, layout, CSS and JavaScript | Written for this page; the first draft came from an earlier session on November 19, 2026 | Owned by Multisway |
 | Hero zone grid and card spotlight (`site.js`, `styles.css`) | Written for this page in plain CSS and JavaScript. The ideas come from [React Bits](https://reactbits.dev): its Spotlight Card, and its pointer-reactive grid backgrounds. No React Bits code is included | Owned by Multisway. React Bits itself is under MIT with the Commons Clause (free to use in a site; its components may not be resold or redistributed), read on 2026-11-27 |
-| Fonts | None loaded: the page uses the visitor's system font | n/a |
-| Icons in the page (the trailer's controls, the clips' play and pause, and the six on the "Also built in" cards) | Inline SVG drawn for this page; no icon library was used | Owned by Multisway |
+| Heading font: Host Grotesk, bold and extra bold, Latin letters (`assets/fonts/*.woff2`) | The Host Grotesk Project Authors ([Element-Type/HostGrotesk](https://github.com/Element-Type/HostGrotesk)), files from Fontsource, downloaded 2026-12-05 and served from this site | SIL Open Font License 1.1, text in `assets/fonts/HostGrotesk-OFL.txt`. Body text still uses the visitor's system font |
+| Icons in the page (the trailer's controls, the clips' play and pause, and the six in "Other features") | Inline SVG drawn for this page; no icon library was used | Owned by Multisway |
 
 - **Apple:** no Apple artwork, SF Symbols or Apple fonts are embedded. "Mac" and "macOS" appear as descriptive names, with the trademark notice in the footer.
 - **MacWindowZone:** the page uses nothing from it.

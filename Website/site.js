@@ -12,7 +12,7 @@
 //    visitor stays on the page.
 // 4. The answers under "Questions" slide open and shut.
 // 5. The switch in the footer turns dark mode on or off and remembers the choice.
-// 6. The zones behind the title light up under the pointer, and the "Also built in" cards get a
+// 6. The zones behind the title light up under the pointer, and the waitlist card gets a
 //    spotlight that follows it.
 
 (() => {
@@ -727,16 +727,7 @@
     window.addEventListener('resize', measure);
   }
 
-  // The spotlight on the "Also built in" cards: tell each card where the pointer is over it.
-  document.querySelectorAll('.mini').forEach((card) => {
-    card.addEventListener('pointermove', (event) => {
-      const box = card.getBoundingClientRect();
-      card.style.setProperty('--mx', `${event.clientX - box.left}px`);
-      card.style.setProperty('--my', `${event.clientY - box.top}px`);
-    });
-  });
-
-  // The beta card: the same spotlight, and a slight turn towards the pointer (at most 2 degrees).
+  // The beta card: a spotlight under the pointer, and a slight turn towards the pointer (at most 2 degrees).
   // Not on a touch screen or with Reduce Motion.
   const betaCard = document.querySelector('.waitlist');
   if (betaCard && window.matchMedia('(hover: hover)').matches && !reduceMotion.matches) {
@@ -828,5 +819,54 @@
         });
       })
       .catch(() => {});
+  }
+  // The Open source window: its tabs switch like Multisway's own, and Copy puts the commands on
+  // the clipboard.
+  const oss = document.querySelector('[data-oss]');
+  if (oss) {
+    const tabs = Array.from(oss.querySelectorAll('[role="tab"]'));
+    const choose = (tab, focus) => {
+      tabs.forEach((other) => {
+        const on = other === tab;
+        other.setAttribute('aria-selected', String(on));
+        other.tabIndex = on ? 0 : -1;
+        document.getElementById(other.getAttribute('aria-controls')).hidden = !on;
+      });
+      if (focus) tab.focus();
+    };
+    tabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => choose(tab, false));
+      tab.addEventListener('keydown', (event) => {
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        choose(tabs[(index + step + tabs.length) % tabs.length], true);
+      });
+    });
+
+    // If the clipboard is refused, the commands are selected instead, ready for Command-C.
+    const copy = oss.querySelector('[data-copy]');
+    if (copy) {
+      const selectCommands = () => {
+        const range = document.createRange();
+        range.selectNodeContents(oss.querySelector('.oss-terminal code'));
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      };
+      copy.addEventListener('click', () => {
+        const done = () => {
+          copy.dataset.copied = '';
+          copy.setAttribute('aria-label', 'Copied');
+          clearTimeout(copy.reset);
+          copy.reset = setTimeout(() => {
+            delete copy.dataset.copied;
+            copy.setAttribute('aria-label', 'Copy the commands');
+          }, 1600);
+        };
+        if (navigator.clipboard) navigator.clipboard.writeText(copy.dataset.copy).then(done, selectCommands);
+        else selectCommands();
+      });
+    }
   }
 })();

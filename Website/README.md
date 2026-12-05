@@ -45,7 +45,7 @@ How the page uses them (`site.js`):
 - **Pause button:** every clip gets one.
 - **Light and dark:** the page follows the system until a visitor uses the switch at the bottom of the footer; the choice is kept in the browser's local storage (not a cookie, and nothing is sent anywhere). A small script in the page's head applies it before the first paint. The dark colours are listed twice in `styles.css` (system setting, and the visitor's choice); keep the two lists the same.
 - **Zone grid:** a faint grid behind the title. On a Mac with a pointer, the zone under it lights up and fades, as a zone does under a dragged window. Not on touch screens or with Reduce Motion.
-- **Card spotlight:** the "Also built in" cards show a soft light under the pointer.
+- **Card spotlight:** the waitlist card shows a soft light under the pointer.
 - **Questions:** each answer slides open and shut. Without JavaScript the `<details>` elements open and close on their own.
 
 ## How much the page says
@@ -54,7 +54,7 @@ The page is meant to be understood at a glance, so the visuals carry it and the 
 
 - **Hero:** the title and one line. The line under the buttons ("In development…") is gone.
 - **Each feature:** a heading, one sentence, the clip, then three points of a few words each, shown as chips.
-- **Also built in:** six cards with an icon, a title and one line.
+- **Other features:** a list of six, each with an icon, a title and one line.
 - **Questions:** four, with answers of one to three short sentences.
 - **Removed:** the Requirements section and everything about the Accessibility permission, at the product owner's request; the hero clip, "How it works", "Made for the Mac" and the tour dialog from the first version.
 - **Kept on purpose:** the one small line under the features that says the trailer and clips are recreations and names the two illustrated views. It is what keeps those views honest; removing it is the product owner's call.
@@ -146,7 +146,7 @@ The page claims only what the README or HANDOFF backs up, and no speed or resour
 | Right-click a tab to split a zone | README "Drag to snap and pick a window", "Close a window from its tab" |
 | One layout per display; an unplugged display gets its layout back, and its stacks move to the main display meanwhile | README "Several displays", "Display and sleep recovery" |
 | ⌃⌥ + arrow moves a window to the next zone | README "Place and switch windows", "Move windows with the keyboard" |
-| ⌘ added to a Shift-drag covers several zones | README "Drag to snap and pick a window" |
+| Files dropped on a tab open in that window's app; resting on a tab brings its window forward | Guide "Drag to snap and pick a window" (dropping files on tabs, spring-loading) |
 | Workspace profiles change every display's layout | HANDOFF M5; README "Save a workspace profile" |
 | Search data in the page head (WebSite and SoftwareApplication): name, "UtilitiesApplication", operating system "macOS" only | No price, rating or macOS version until they are decided and checked |
 | Optional: hold ⌥⌘ and drag anywhere in a window to move it | README "Move or resize a window from its content area" (off by default; ⌥⌘ is the default keys) |
