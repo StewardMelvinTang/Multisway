@@ -2,6 +2,9 @@ import React from "react";
 import { C } from "../theme";
 import { clamp, glide2, press, S, spr, tween, type K2, type Rect } from "../lib/motion";
 import { Window } from "../stage/Window";
+import { tabBarTabCenter } from "../stage/StackBars";
+import { Ghost } from "../stage/Overlays";
+import type { Kind } from "../stage/apps";
 import { depth, Layer } from "./space";
 import { Ptr, type HintItem } from "./kit";
 import { T } from "./timeline";
@@ -80,6 +83,115 @@ export const MoveScene: React.FC<{ t: number; zoom: number; focusUntil: number }
         </Layer>
       )}
       <Ptr x={p.x} y={p.y} zoom={zoom} opacity={shown} pressed={Math.max(carried, sizing)} />
+    </>
+  );
+};
+
+// ---------------------------------------------------------------- the landing page's version
+
+/**
+ * The landing page's Move clip tells the story from the start: the Browser window leaves the left
+ * stack by its tab, is freed on the line between the zones (README, "Drag a tab to another zone",
+ * "Out of every zone"), and is then moved and resized from its middle with ⌥⌘. Only the page's loop
+ * (page.tsx) turns this on; the launch cut keeps MoveScene.
+ */
+export const PageMove = React.createContext(false);
+
+/** The left stack after the Browser tab has left it. */
+export const LEFT3: Kind[] = ["pdf", "code", "chat"];
+const LEFT_ZONE: Rect = { x: 0, y: 24, w: 640, h: 876 };
+const LINE = 640;
+const browserTab = tabBarTabCenter(LEFT_ZONE, 4, 1);
+
+export const PK = { press: m + 30, lift: m + 36, drop: m + 66, grab: m + 86, put: m + 108, rgrab: m + 118, rdrop: m + 140 };
+/** Where the tab is let go: on the line between the left zone and the right ones. */
+const DROP = { x: LINE + 10, y: 380 };
+/** The freed window: its size before it was snapped, centred where it was let go. */
+const B: Rect = { x: DROP.x - 240, y: DROP.y - 150, w: 480, h: 340 };
+const GRIP2 = { x: B.x + 240, y: B.y + 185 };
+const MOVE2 = { x: 170, y: 40 };
+const GROW2 = { x: 110, y: 90 };
+
+const PAGE_PTR: K2[] = [
+  [m + 6, 1100, 760],
+  [m + 26, browserTab.x + 4, browserTab.y + 6, true],
+  [m + 36, browserTab.x + 4, browserTab.y + 6, true],
+  [m + 50, 470, 250],
+  [m + 62, DROP.x, DROP.y, true],
+  [m + 68, DROP.x, DROP.y, true],
+  [m + 82, GRIP2.x, GRIP2.y, true],
+  [m + 88, GRIP2.x, GRIP2.y, true],
+  [m + 106, GRIP2.x + MOVE2.x, GRIP2.y + MOVE2.y, true],
+  [m + 120, GRIP2.x + MOVE2.x, GRIP2.y + MOVE2.y, true],
+  [m + 138, GRIP2.x + MOVE2.x + GROW2.x, GRIP2.y + MOVE2.y + GROW2.y, true],
+  [m + 146, GRIP2.x + MOVE2.x + GROW2.x, GRIP2.y + MOVE2.y + GROW2.y, true],
+  [m + 164, 1150, 790],
+];
+const pagePtr = (t: number) => glide2(t, PAGE_PTR);
+
+export const PAGE_MOVE_HINTS: HintItem[] = [
+  { at: m + 10, out: m + 64, label: "Drag a tab out to free its window." },
+  { at: m + 74, out: m + 110, keys: ["⌥", "⌘"], label: "Hold, then drag anywhere to move.", presses: [PK.grab] },
+  { at: m + 116, out: m + 148, keys: ["⌥", "⌘"], label: "Right-drag to resize.", presses: [PK.rgrab] },
+];
+
+/** How far the dragged tab is into the band either side of the line, 0 to 1 (40 pt wide). */
+const freeAt = (t: number) => {
+  if (t < PK.lift || t >= PK.drop + 6) return 0;
+  const near = 1 - clamp((Math.abs(pagePtr(t).x - LINE) - 30) / 40);
+  return t < PK.drop ? near : 1 - tween(t, PK.drop, PK.drop + 6);
+};
+
+/** The dashed outline a tab shows where letting go would free its window. */
+const FreeOutline: React.FC<{ x: number; y: number; opacity: number }> = ({ x, y, opacity }) =>
+  opacity <= 0.01 ? null : (
+    <div style={{ position: "absolute", left: x - 130, top: y - 92, width: 260, height: 184, opacity, zIndex: 2890, borderRadius: 12, border: "2px dashed rgba(244,247,251,0.85)", background: "rgba(106,155,242,0.14)", scale: String(0.92 + 0.08 * opacity) }}>
+      <div style={{ position: "absolute", left: "50%", bottom: 10, translate: "-50% 0", padding: "3px 9px", borderRadius: 999, background: "rgba(20,28,46,0.85)", color: "#F4F7FB", fontSize: 11, fontWeight: 600, whiteSpace: "nowrap" }}>Free window</div>
+    </div>
+  );
+
+/** The page's Move scene: tab out, freed, moved, resized. */
+export const PageMoveScene: React.FC<{ t: number; zoom: number }> = ({ t, zoom }) => {
+  if (t < m) return null;
+  const p = pagePtr(t);
+  const free = freeAt(t);
+  const lift = t >= PK.lift && t < PK.drop ? spr(t, PK.lift, S.ui) : 0;
+  const ghost = t >= PK.lift && t < PK.drop + 8;
+  const open = t >= PK.drop ? spr(t, PK.drop, S.ui) : 0;
+  const at = { x: GRIP2.x + MOVE2.x, y: GRIP2.y + MOVE2.y };
+  const moved = t < PK.grab ? { x: 0, y: 0 } : t < PK.put ? { x: p.x - GRIP2.x, y: p.y - GRIP2.y } : MOVE2;
+  const grown = t < PK.rgrab ? { x: 0, y: 0 } : t < PK.rdrop ? { x: p.x - at.x, y: p.y - at.y } : GROW2;
+  const rect: Rect = { x: B.x + moved.x, y: B.y + moved.y, w: B.w + grown.x, h: B.h + grown.y };
+  const carried = press(t, PK.grab, PK.put);
+  const sizing = press(t, PK.rgrab, PK.rdrop);
+  const shown = Math.min(tween(t, m + 6, m + 16), 1 - tween(t, m + 152, m + 164));
+  const size = clamp(1.5 / Math.sqrt(zoom), 1, 1.7);
+  return (
+    <>
+      {t >= PK.drop && (
+        <Layer z={depth(8, 0) + 3 * carried}>
+          <Window kind={KIND} rect={rect} z={30} focused opacity={clamp(open * 2)} scale={0.9 + 0.1 * clamp(open, 0, 1.06)} lift={0.5 * carried} />
+        </Layer>
+      )}
+      {free > 0.01 && (
+        <Layer z={depth(6, 0)}>
+          {/* The line between the zones lights up along its whole length. */}
+          <div style={{ position: "absolute", left: LINE - 2, top: 24, width: 4, height: 876, zIndex: 2401, opacity: free, borderRadius: 2, background: "#8DB6FA", boxShadow: "0 0 14px 3px rgba(106,155,242,0.85)" }} />
+        </Layer>
+      )}
+      {ghost && (
+        <Layer z={depth(7, 0) + 20 * lift}>
+          <FreeOutline x={p.x} y={p.y} opacity={free} />
+          <Ghost x={p.x} y={p.y} kind={KIND} lift={(lift || 1) * (1 - 0.45 * free)} titleOpacity={1 - free} opacity={t < PK.drop ? clamp(lift * 2) : 1 - tween(t, PK.drop, PK.drop + 7)} />
+        </Layer>
+      )}
+      {shown > 0.001 && (
+        <Layer z={9}>
+          <Mouse x={p.x} y={p.y} side="left" opacity={carried * shown} size={size} />
+          <Mouse x={p.x} y={p.y} side="right" opacity={sizing * shown} size={size} />
+        </Layer>
+      )}
+      <Ptr x={p.x} y={p.y} zoom={zoom} opacity={shown} pressed={Math.max(press(t, PK.press, PK.drop), carried, sizing)} />
     </>
   );
 };

@@ -14,7 +14,7 @@ import { OpeningLines, PileLayers, TidyLanding, titleCard } from "./open";
 import { STACK_HINTS, stackApp, StackScene } from "./stack";
 import { SWITCH_HINTS, switchApp, SwitchScene } from "./switch";
 import { SecondDisplay, SHAPE_HINTS, ShapeScene } from "./shape";
-import { MOVE_APP, MOVE_HINTS, MK, MoveScene } from "./move";
+import { MOVE_APP, MOVE_HINTS, MK, MoveScene, PAGE_MOVE_HINTS, PageMove, PageMoveScene } from "./move";
 import {
   Hand,
   TOUCH_HINTS,
@@ -124,8 +124,13 @@ export const appAt = (t: number) =>
             ? MOVE_APP
             : touchApp(t);
 
+/** The hints of the landing page's Move clip, which tells Move differently (move.tsx, PageMove). */
+export const PAGE_HINTS = HINTS.filter((h) => !MOVE_HINTS.includes(h)).concat(PAGE_MOVE_HINTS);
+
 /** What is on the laptop's screen at time `t`. */
-export const LaptopScenes: React.FC<{ t: number; zoom: number }> = ({ t, zoom }) => (
+export const LaptopScenes: React.FC<{ t: number; zoom: number }> = ({ t, zoom }) => {
+  const pageMove = React.useContext(PageMove);
+  return (
   <>
     {t < T.flip ? (
       <PileLayers t={t} />
@@ -140,9 +145,10 @@ export const LaptopScenes: React.FC<{ t: number; zoom: number }> = ({ t, zoom })
     ) : (
       <TouchScene t={t} />
     )}
-    {t >= T.move && <MoveScene t={t} zoom={zoom} focusUntil={UK.tap2} />}
+    {t >= T.move && (pageMove ? <PageMoveScene t={t} zoom={zoom} /> : <MoveScene t={t} zoom={zoom} focusUntil={UK.tap2} />)}
   </>
-);
+  );
+};
 
 export const Launch: React.FC<LaunchProps> = ({
   audio = "all",

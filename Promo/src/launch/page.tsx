@@ -5,7 +5,8 @@ import { lerp } from "../lib/motion";
 import { WindowDetail } from "../stage/Window";
 import { viewAt } from "./camera";
 import { CAMERA_EASE, Hints } from "./kit";
-import { appAt, HINTS, LaptopScenes, LAUNCH_FPS } from "./Launch";
+import { appAt, HINTS, LaptopScenes, LAUNCH_FPS, PAGE_HINTS } from "./Launch";
+import { PageMove } from "./move";
 import { PageLook, Space, type View } from "./space";
 import { T } from "./timeline";
 
@@ -76,7 +77,7 @@ const Frame: React.FC<{ t: number; view: View; bg: string; opacity?: number }> =
       <Space view={view} app={appAt(t)} device="laptop" frame={0}>
         <LaptopScenes t={t} zoom={view.zoom} />
       </Space>
-      <Hints t={t} items={HINTS} />
+      <Hints t={t} items={React.useContext(PageMove) ? PAGE_HINTS : HINTS} />
     </AbsoluteFill>
   </TimeOverride.Provider>
 );
@@ -106,10 +107,12 @@ export const PageLoop: React.FC<PageLoopProps> = ({ clip, theme }) => {
     );
   }
   return (
+    <PageMove.Provider value={clip === "move"}>
     <PageLook.Provider value>
       <WindowDetail.Provider value>
         <AbsoluteFill style={{ background: bg }}>{body}</AbsoluteFill>
       </WindowDetail.Provider>
     </PageLook.Provider>
+    </PageMove.Provider>
   );
 };

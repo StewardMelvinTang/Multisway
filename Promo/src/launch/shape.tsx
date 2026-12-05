@@ -10,6 +10,7 @@ import { DESK, depth, Layer, type View } from "./space";
 import { FULL, Ptr, SnapPulse, type HintItem, type ViewKey } from "./kit";
 import { LEFT2, RIGHT2 } from "./stack";
 import { T } from "./timeline";
+import { LEFT3, PageMove, PK } from "./move";
 
 // 0:32–0:44 — Shape (bars 17–22), and the second display (bars 26–27). The layout changes four times, a bar each: the zones light up, the
 // two stacks follow their zones and windows from the right stack snap into the new ones (an
@@ -200,11 +201,16 @@ export const ShapeScene: React.FC<{ t: number; zoom: number }> = ({ t, zoom }) =
   const menu = t < HK.menu ? 0 : t < HK.split ? spr(t, HK.menu, S.pop) : 1 - tween(t, HK.split, HK.split + 6);
   const seamSplit = envelope(t, HK.split + 2, HK.split + 40, 8, 14);
   const bars5 = 1 - tween(t, HK.split, HK.split + 8);
+  // The landing page's Move clip takes the Browser tab out of the left stack.
+  const pageMove = React.useContext(PageMove);
+  const tabOut = pageMove && t >= PK.drop;
+  const tabGone = tabOut ? tween(t, PK.drop, PK.drop + 9) : 0;
   return (
     <>
       <Layer z={depth(1, 0)}>
         <Window kind="chat" rect={stackFrame(left, true)} z={10} squareTop />
-        <TabBar zone={left} tabs={LEFT2} selected={3} z={12} />
+        {tabGone < 1 && <TabBar zone={left} tabs={LEFT2} selected={3} z={12} opacity={1 - tabGone} lifted={pageMove && t >= PK.lift && t < PK.drop ? 1 : null} hover={pageMove && t >= PK.press - 8 && t < PK.lift ? 1 : null} />}
+        {tabOut && <TabBar zone={left} tabs={LEFT3} selected={2} z={13} opacity={tabGone} />}
       </Layer>
       <Layer z={depth(2, 0)}>
         {sp > 0 && <Window kind="terminal" rect={stackFrame(RU, true)} z={10} squareTop opacity={clamp(sp * 1.6)} />}
