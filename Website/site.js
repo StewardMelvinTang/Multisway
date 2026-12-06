@@ -770,6 +770,47 @@
     const label = button.textContent;
     const failed = 'That didn’t go through. Please try again in a moment.';
 
+    // Cloudflare Turnstile: the script comes from challenges.cloudflare.com, and only once the
+    // visitor starts on the form, so a visit that never touches it loads nothing from elsewhere.
+    // worker.js writes the site key into data-sitekey; without one (the local preview) the form
+    // goes without a token.
+    const siteKey = form.dataset.sitekey || '';
+    const slot = form.querySelector('[data-turnstile]');
+    let widget = null;
+    let loading = null;
+    const loadCheck = () => {
+      if (!siteKey || !slot) return Promise.resolve(null);
+      loading ??= new Promise((resolve) => {
+        const script = document.createElement('script');
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+        script.async = true;
+        script.addEventListener('load', () => {
+          try {
+            widget = window.turnstile.render(slot, { sitekey: siteKey, action: 'waitlist', theme: 'auto', appearance: 'interaction-only' });
+          } catch {
+            widget = null;
+          }
+          resolve(widget);
+        });
+        script.addEventListener('error', () => resolve(null));
+        document.head.append(script);
+      });
+      return loading;
+    };
+    form.addEventListener('focusin', loadCheck, { once: true });
+    form.addEventListener('pointerenter', loadCheck, { once: true });
+
+    // The token, once Turnstile has one: it usually does by the time the visitor has typed.
+    const tokenFor = async () => {
+      if ((await loadCheck()) === null || !window.turnstile) return '';
+      for (let i = 0; i < 150; i += 1) {
+        const token = window.turnstile.getResponse(widget);
+        if (token) return token;
+        await new Promise((done) => setTimeout(done, 100));
+      }
+      return '';
+    };
+
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       if (form.dataset.state === 'sending') return;
@@ -781,10 +822,13 @@
       let ok = false;
       let message = failed;
       try {
+        const fields = new FormData(form);
+        const token = await tokenFor();
+        if (token) fields.set('cf-turnstile-response', token);
         const response = await fetch(form.action, {
           method: 'POST',
           headers: { Accept: 'application/json' },
-          body: new URLSearchParams(new FormData(form)),
+          body: new URLSearchParams(fields),
         });
         const answer = await response.json();
         ok = response.ok && answer.ok === true;
@@ -797,6 +841,8 @@
       button.textContent = label;
       form.dataset.state = ok ? 'joined' : 'error';
       status.textContent = message;
+      // A token works once; a second try needs a fresh one.
+      if (!ok && widget !== null && window.turnstile) window.turnstile.reset(widget);
     });
   }
   // The GitHub star count, from this site's own /api/stars (worker.js asks GitHub and keeps the

@@ -1,0 +1,37 @@
+# Multisway
+
+> Multisway is a free, open-source window manager for macOS. It snaps windows into zones on the screen, and when several windows share one zone they become a stack with tabs on top, like a browser, so you switch between windows from any app with a click. It is a native Mac app built in Swift and SwiftUI, released under the Apache 2.0 license. It is not out yet: there is a private beta first, with a waitlist on multisway.com.
+
+## Key facts
+
+- Platform: macOS (a native Mac app, built in Swift 6, SwiftUI and AppKit, with no third-party dependencies).
+- Price and license: free and open source, under the Apache License 2.0. All of the code is on GitHub.
+- Status: not released yet. A private beta comes first; people join the waitlist on the website. Anyone with Xcode can build it from the source code today.
+- Website: https://multisway.com/
+- Source code: https://github.com/StewardMelvinTang/Multisway
+- Developer: Melvin Tang (https://github.com/StewardMelvinTang)
+- Contact: hello@multisway.com
+
+## What it does
+
+- Zones: pick one of 12 built-in layouts, or make your own in the layout editor (split, merge and resize zones). Each display has its own layout.
+- Stacks: snap a second window into a zone and the two become a stack. Hold Shift and drag a window to snap it. Windows from different apps can share one stack.
+- Tabs: each stack shows tabs as a bar or as a compact pill. Click a tab to bring that window forward in the same spot, or drag a tab to another zone.
+- Switching: Control-Option-Q and Control-Option-E step through the stack; Control-Option-W picks a window by number or title. Every shortcut can be changed.
+- Resizing: drag the line between two windows and both sides resize. Right-click a tab to split its zone.
+- Move and resize from anywhere: hold Option-Command and drag anywhere inside a window to move it, or right-drag to resize it. Off until you turn it on in Settings.
+- Keyboard: Control-Option and the arrow keys move windows between zones and displays.
+- Files: drop files onto a tab to open them in that app.
+- Displays and workspaces: each display keeps its own layout, and a workspace switches all of them at once.
+- Touch: on macOS 27 with a touchscreen Mac, or an iPad used as a display over Sidecar, a tap opens a stack's pill at finger size.
+- App exclusions: a list of apps Multisway leaves alone.
+
+## How it differs from other Mac window managers
+
+Window managers such as Rectangle or Magnet put a window in a spot on the screen. Multisway does that too, and also lets several windows share one spot, with tabs to switch between them.
+
+## Pages
+
+- [Home](https://multisway.com/): what Multisway does, a 69-second trailer, the feature list, the FAQ and the beta waitlist.
+- [Privacy](https://multisway.com/privacy/): what the waitlist keeps and how to come off it.
+- [Source code and issues](https://github.com/StewardMelvinTang/Multisway): the full source, build instructions and bug reports.

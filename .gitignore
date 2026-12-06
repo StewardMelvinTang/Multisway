@@ -15,5 +15,7 @@ Config/Local.xcconfig
 
 # The landing page as built for Cloudflare Pages, and local secrets for its function
 Website/dist/
+Website/node_modules/
+Website/media-sizes.json
 .dev.vars
 .wrangler/

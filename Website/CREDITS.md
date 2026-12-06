@@ -13,4 +13,4 @@
 
 - **Apple:** no Apple artwork, SF Symbols or Apple fonts are embedded. "Mac" and "macOS" appear as descriptive names, with the trademark notice in the footer.
 - **MacWindowZone:** the page uses nothing from it.
-- **Other sites:** the page loads nothing from another site. If the trailer is later played from a video host (`data-embed` in `index.html`), that host's player loads only after a visitor clicks play, and the page says so under the player.
+- **Other sites:** the page loads nothing from another site until a visitor starts on the waitlist form, which then loads Cloudflare Turnstile from `challenges.cloudflare.com` (the privacy page says so). If the trailer is later played from a video host (`data-embed` in `index.html`), that host's player loads only after a visitor clicks play, and the page says so under the player.

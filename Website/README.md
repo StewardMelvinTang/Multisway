@@ -74,9 +74,17 @@ Search `index.html` for `TODO(`:
 
 The form posts to `/api/waitlist` on the same site. `site.js` sends it in the background and shows "You're on the list" in the card; without JavaScript the browser posts the form and gets a small page back. The function (`functions/api/waitlist.js`) saves the address as a contact in [Resend](https://resend.com) and then sends one thank-you email. It was chosen on 2026-11-29 to replace Buttondown, whose form sent visitors to Buttondown's own page and put its name on every email.
 
-What the function does to limit misuse: it ignores posts from other sites, has a hidden field that only scripts fill in, gives the same answer whether or not an address is already on the list, and asks Resend to send at most one thank-you per address per day. There is no confirm-your-email step and no CAPTCHA. If junk sign-ups show up, add a Cloudflare rate-limiting rule for `/api/waitlist` or Cloudflare Turnstile.
+What the function does to limit misuse, in order:
 
-In the local preview, `preview.py` answers `/api/waitlist` itself: nothing is saved or sent.
+- It turns away any post without an `Origin` header naming this site (browsers send one with every form post and fetch).
+- It allows 5 tries a minute from one IP address (the `WAITLIST_LIMITER` rate-limit binding in `wrangler.jsonc`).
+- A hidden field that only scripts fill in gets a fake "joined".
+- It checks the Cloudflare Turnstile token with Cloudflare. With no `TURNSTILE_SECRET_KEY` set, nobody can sign up. The widget loads only once a visitor starts on the form, and shows itself only when Cloudflare wants a click. Without JavaScript there is no token, so the reply page asks the visitor to turn JavaScript on.
+- It tells a visitor when an address is already on the list ("You're already on the list"), which the product owner accepted on 2026-11-29; that answer sends no second email. Resend is also asked to send at most one thank-you per address per day.
+
+There is no confirm-your-email step. A double opt-in (the thank-you email carries a link, and the address joins the list only when it is clicked) would stop anyone from adding someone else's address at all; it is proposed, not built.
+
+In the local preview, `preview.py` answers `/api/waitlist` itself: nothing is saved or sent. To run the real Worker locally, use `npm run dev` (below).
 
 ### Resend (once)
 
@@ -89,30 +97,41 @@ In the local preview, `preview.py` answers `/api/waitlist` itself: nothing is sa
 
 ### Cloudflare Workers
 
-The site runs as a Cloudflare Worker named `multisway`, connected to this repository (created 2026-11-30). `wrangler.jsonc` tells Cloudflare what to publish: the files in `dist/`, with `worker.js` in front of `/api/*` and `/media/*`. `worker.js` runs the sign-up and answers byte-range requests for the videos itself, in case Cloudflare's file serving does not.
+The site runs as a Cloudflare Worker named `multisway`, connected to this repository (created 2026-11-30). `wrangler.jsonc` tells Cloudflare what to publish: the files in `dist/`, with `worker.js` in front of every request. `worker.js` runs the sign-up, writes the Turnstile site key into the form, answers byte-range requests for the videos (streaming the part, never holding a whole file), and adds the security headers to every answer: a Content-Security-Policy, HSTS, Referrer-Policy, X-Content-Type-Options, X-Frame-Options, Cross-Origin-Opener-Policy and Permissions-Policy. The policy lets in only this site, plus `challenges.cloudflare.com` for Turnstile, and the two inline theme scripts by hash: change either script and update `SCRIPT_HASHES` in `worker.js`. `workers_dev` and `preview_urls` are off, so only multisway.com serves it.
+
+The deploy tool is pinned: `package.json` and `package-lock.json` fix wrangler at one version, and `npm run deploy` runs that one.
 
 In the Worker's **Settings → Build**:
 
 - Branch: the branch that holds this folder.
 - Root directory: `Website`
-- Build command: `sh build.sh`
-- Deploy command: `npx wrangler deploy`
+- Build command: `npm ci && sh build.sh`
+- Deploy command: `npm run deploy`
 
 In **Settings → Variables and Secrets**:
 
-- `RESEND_API_KEY`: the key from Resend, added as a secret. Required.
+- `RESEND_API_KEY`: the key from Resend, added as a **secret** (encrypted). Required.
+- `TURNSTILE_SECRET_KEY`: the Turnstile widget's secret key, added as a **secret**. Required: without it nobody can sign up.
+- `TURNSTILE_SITE_KEY`: the widget's site key, as plain text. Required: without it the form has no check, and sign-ups fail.
 - `RESEND_SEGMENT_ID`: the segment id. Optional.
 - `WAITLIST_FROM`: optional; the default is `Multisway <hello@multisway.com>`.
 - `WAITLIST_REPLY_TO`: optional; an address someone reads. When set, the email says "reply to be taken off the list".
 
 Then attach `multisway.com` under **Settings → Domains & Routes → Add → Custom domain**. Menu names are as last known and may differ a little.
 
-`functions/api/waitlist.js` keeps the shape of a Cloudflare Pages Function, so the folder would also deploy as a Pages project (root `Website`, build `sh build.sh`, output `dist`), without `worker.js`.
+To run the Worker on this Mac, with the headers, the rate limit and Turnstile, put Cloudflare's published Turnstile test keys in `Website/.dev.vars` (ignored by git) and run `npm run dev`:
+
+```
+TURNSTILE_SITE_KEY=1x00000000000000000000AA
+TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
+```
+
+Leave `RESEND_API_KEY` out of `.dev.vars`, so a local sign-up stops before Resend with "That didn't go through (Code: key-missing)".
 
 ### Check after the first deploy
 
 - Sign up with your own address: the card should change to "You're on the list", the contact should appear in Resend, and the email should arrive.
-- Sign up with the same address again. The card should say the same thing. Resend's docs don't say what it answers for an address it already has; the function treats `409` as "already there". If the second try shows "That didn't go through", look at the Worker's log in Cloudflare (**Observability** or **Logs**) for the status Resend returned, and add it next to `409` in `waitlist.js`.
+- Sign up with the same address again. The card should say "You're already on the list", and no second email arrives. Resend's docs don't say what it answers for an address it already has; the function treats `409` as "already there". If the second try shows "That didn't go through", look at the Worker's log in Cloudflare (**Observability** or **Logs**) for the status Resend returned, and add it next to `409` in `waitlist.js`.
 - Trailer seeking:
 
   ```bash

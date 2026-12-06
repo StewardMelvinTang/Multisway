@@ -1,18 +1,28 @@
-// The waitlist sign-up, as a Cloudflare Pages Function at POST /api/waitlist.
+// The waitlist sign-up at POST /api/waitlist. worker.js, the site's Cloudflare Worker, calls it.
 //
-// It saves the address as a contact in Resend, then sends one thank-you email. The page calls it
-// with fetch and gets JSON back; a browser without JavaScript posts the form and gets a small
-// page back. Settings, under the Pages project's "Variables and Secrets":
+// Before anything else it checks, in this order, and turns the request away if one fails:
+//   1. the request comes from this site's own page (an Origin header naming multisway.com);
+//   2. the sender's address (CF-Connecting-IP) is under the rate limit (WAITLIST_LIMITER);
+//   3. the Cloudflare Turnstile token in the form is valid, checked with Cloudflare (siteverify).
+//      This fails closed: with no TURNSTILE_SECRET_KEY set, nobody can sign up.
+// Then it saves the address as a contact in Resend and sends one thank-you email. The page calls
+// it with fetch and gets JSON back. Without JavaScript the form still posts, but there is no
+// Turnstile token, so the reply page asks the visitor to turn JavaScript on.
 //
-//   RESEND_API_KEY       secret, required. A "Full access" key: a sending-only key can't add contacts.
-//   RESEND_SEGMENT_ID    optional. Adds each contact to this Resend segment.
-//   WAITLIST_FROM        optional. Defaults to "Multisway <hello@multisway.com>".
-//   WAITLIST_REPLY_TO    optional. An address that someone reads. When set, the email offers
-//                        "reply to be taken off the list".
+// Settings, under the Worker's Settings → Variables and Secrets:
+//   RESEND_API_KEY        secret, required. Must be able to add contacts and send email.
+//   TURNSTILE_SECRET_KEY  secret, required. The Turnstile widget's secret key.
+//   TURNSTILE_SITE_KEY    plain text, required. The widget's site key; worker.js writes it into the form.
+//   RESEND_SEGMENT_ID     optional. Adds each contact to this Resend segment.
+//   WAITLIST_FROM         optional. Defaults to "Multisway <hello@multisway.com>".
+//   WAITLIST_REPLY_TO     optional (set in wrangler.jsonc). An address that someone reads. When set,
+//                         the email offers "reply to be taken off the list".
+//   WAITLIST_LIMITER      binding, from wrangler.jsonc.
 //
 // See Website/README.md for the set-up steps.
 
 const RESEND = 'https://api.resend.com';
+const SITEVERIFY = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const USER_AGENT = 'multisway-waitlist/1.0'; // Resend turns away requests that have none.
 const EMAIL_SHAPE = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]{2,}$/;
 
@@ -21,6 +31,9 @@ const MESSAGES = {
   already: 'You’re already on the list. We’ll email you when the private beta opens.',
   invalid: 'That email address doesn’t look right.',
   failed: 'That didn’t go through. Please try again in a moment.',
+  busy: 'Too many tries from here. Please wait a minute and try again.',
+  check: 'Please complete the quick check above the button, then try again.',
+  nojs: 'Joining needs JavaScript, for a quick check that keeps out spam. Please turn it on and try again.',
 };
 
 export async function onRequestPost({ request, env }) {
@@ -29,9 +42,18 @@ export async function onRequestPost({ request, env }) {
   // report of "it didn't work" can be traced without the logs. It never holds an address or a key.
   const reply = (status, key, code) => respond(status, key, wantsJSON, code);
 
-  // Only this site's own page may post here.
+  // Only this site's own page may post here. Browsers send Origin with every form post and fetch.
   const origin = request.headers.get('Origin');
-  if (origin && hostOf(origin) !== hostOf(request.url)) return reply(403, 'failed', 'origin');
+  if (!origin || hostOf(origin) !== hostOf(request.url)) return reply(403, 'failed', 'origin');
+
+  // A handful of tries a minute from one address.
+  const ip = request.headers.get('CF-Connecting-IP') || '';
+  if (env.WAITLIST_LIMITER) {
+    const { success } = await env.WAITLIST_LIMITER.limit({ key: ip || 'unknown' });
+    if (!success) return reply(429, 'busy');
+  } else {
+    console.error('waitlist: WAITLIST_LIMITER binding is missing');
+  }
 
   let fields;
   try {
@@ -43,6 +65,17 @@ export async function onRequestPost({ request, env }) {
   // People never see the "hp_note" field, and its name means nothing to browser autofill.
   // A script that fills it in is told it worked.
   if (fields.hp_note) return reply(200, 'joined');
+
+  // Cloudflare Turnstile. No secret configured means no sign-ups, rather than unchecked ones.
+  if (!env.TURNSTILE_SECRET_KEY) {
+    console.error('waitlist: TURNSTILE_SECRET_KEY is not set');
+    return reply(503, 'failed', 'check-missing');
+  }
+  const token = String(fields['cf-turnstile-response'] || '');
+  if (!token) return reply(400, wantsJSON ? 'check' : 'nojs');
+  const human = await turnstile(env.TURNSTILE_SECRET_KEY, token, ip);
+  if (human === null) return reply(502, 'failed', 'check-unreachable');
+  if (!human) return reply(403, 'check');
 
   const email = String(fields.email || '').trim().toLowerCase();
   if (email.length > 254 || !EMAIL_SHAPE.test(email)) return reply(400, 'invalid');
@@ -70,9 +103,10 @@ export async function onRequestPost({ request, env }) {
   // Two sign-ups at the same moment can both miss the look-up; Resend refuses the second.
   if (saved.status === 409) return reply(200, 'already');
   if (!saved.ok) {
-    const detail = await saved.text();
-    console.error('waitlist: contact not saved', saved.status, detail);
-    return reply(502, 'failed', `contact-${saved.status}${errorName(detail)}`);
+    // Only the status and Resend's error name are logged: its message can repeat the address.
+    const name = errorName(await saved.text());
+    console.error('waitlist: contact not saved', saved.status, name);
+    return reply(502, 'failed', `contact-${saved.status}${name}`);
   }
 
   // The address is saved, so this is a success even if the thank-you fails (the free plan stops
@@ -81,7 +115,7 @@ export async function onRequestPost({ request, env }) {
     const sent = await resend(env, '/emails', thankYou(email, env), {
       'Idempotency-Key': `waitlist-welcome-${await sha256(email)}`,
     });
-    if (!sent.ok) console.error('waitlist: thank-you not sent', sent.status, await sent.text());
+    if (!sent.ok) console.error('waitlist: thank-you not sent', sent.status, errorName(await sent.text()));
   } catch (error) {
     console.error('waitlist: thank-you not sent', error);
   }
@@ -92,6 +126,27 @@ export async function onRequestPost({ request, env }) {
 // Anything but a POST.
 export function onRequest() {
   return new Response('Method not allowed', { status: 405, headers: { Allow: 'POST' } });
+}
+
+/** Cloudflare's answer for a Turnstile token: true, false, or null when it can't be asked. */
+async function turnstile(secret, token, ip) {
+  const form = new FormData();
+  form.append('secret', secret);
+  form.append('response', token);
+  if (ip) form.append('remoteip', ip);
+  try {
+    const answer = await fetch(SITEVERIFY, { method: 'POST', body: form });
+    if (!answer.ok) {
+      console.error('waitlist: Turnstile answered', answer.status);
+      return null;
+    }
+    const outcome = await answer.json();
+    if (!outcome.success) console.error('waitlist: Turnstile check failed', (outcome['error-codes'] || []).join(','));
+    return outcome.success === true;
+  } catch (error) {
+    console.error('waitlist: could not reach Turnstile', error);
+    return null;
+  }
 }
 
 // With a body this is a POST, without one a GET.
@@ -176,7 +231,19 @@ async function readFields(request) {
   return Object.fromEntries(await request.formData());
 }
 
-function respond(status, key, wantsJSON, code) {
+// The style of the small page a browser without JavaScript lands on. Its hash goes in that page's
+// Content-Security-Policy, so the style may run while no other inline style or script can.
+const REPLY_STYLE = `
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
+         font: 17px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+  main { max-width: 420px; text-align: center; }
+  h1 { font-size: 28px; margin: 0 0 12px; }
+  p { margin: 0 0 20px; }
+`;
+let replyStyleHash;
+
+async function respond(status, key, wantsJSON, code) {
   const ok = status === 200;
   const message = code ? `${MESSAGES[key]} (Code: ${code})` : MESSAGES[key];
   if (wantsJSON) {
@@ -186,6 +253,7 @@ function respond(status, key, wantsJSON, code) {
     });
   }
   // Without JavaScript the browser leaves the page, so it gets a small one to land on.
+  replyStyleHash ??= await base64Sha256(REPLY_STYLE);
   return new Response(
     `<!doctype html>
 <html lang="en">
@@ -194,14 +262,7 @@ function respond(status, key, wantsJSON, code) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>${ok ? 'You’re on the list' : 'Something went wrong'} · Multisway</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
-         font: 17px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
-  main { max-width: 420px; text-align: center; }
-  h1 { font-size: 28px; margin: 0 0 12px; }
-  p { margin: 0 0 20px; }
-</style>
+<style>${REPLY_STYLE}</style>
 </head>
 <body>
 <main>
@@ -211,7 +272,14 @@ function respond(status, key, wantsJSON, code) {
 </main>
 </body>
 </html>`,
-    { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } },
+    {
+      status,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Content-Security-Policy': `default-src 'none'; style-src 'sha256-${replyStyleHash}'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
+      },
+    },
   );
 }
 
@@ -231,6 +299,11 @@ function hostOf(address) {
   } catch {
     return '';
   }
+}
+
+async function base64Sha256(text) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return btoa(String.fromCharCode(...new Uint8Array(digest)));
 }
 
 async function sha256(text) {

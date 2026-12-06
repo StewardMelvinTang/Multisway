@@ -1350,8 +1350,8 @@ h2 {
 .oss-note { margin-top: 18px; color: var(--oss-muted); font-size: 14px; }
 
 .oss-langs { display: flex; height: 8px; margin-top: 18px; overflow: hidden; border-radius: 4px; background: var(--oss-track); }
-.oss-langs span:first-child { background: #F05138; }
-.oss-langs span:last-child { background: var(--oss-other); }
+.oss-langs span:first-child { width: 96%; background: #F05138; }
+.oss-langs span:last-child { width: 4%; background: var(--oss-other); }
 
 .oss-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; font-size: 14px; }
 .oss-legend li { display: flex; align-items: center; gap: 7px; }
@@ -1607,6 +1607,8 @@ h2 {
 }
 .form-note a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .form-note a:hover { color: var(--text); }
+
+.form-turnstile:not(:empty) { margin-top: 14px; display: flex; justify-content: center; }
 
 .form-status { margin-top: 12px; font-size: 15px; font-weight: 600; }
 .form-status:empty { display: none; }

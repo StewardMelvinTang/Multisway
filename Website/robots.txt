@@ -1,0 +1,12 @@
+# Every crawler may read the whole site: search engines, and the AI search and answer
+# engines that cite pages (OAI-SearchBot, PerplexityBot, ClaudeBot, Google-Extended,
+# Bingbot and the rest). Only the sign-up endpoint is left out.
+#
+# Content signals: search, AI answers that cite this site, and AI training are all welcome
+# (the site owner allowed training on 2026-12-06).
+User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=yes
+Allow: /
+Disallow: /api/
+
+Sitemap: https://multisway.com/sitemap.xml

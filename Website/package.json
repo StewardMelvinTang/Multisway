@@ -1,0 +1,13 @@
+{
+  "name": "multisway-website",
+  "private": true,
+  "description": "The multisway.com landing page and the Cloudflare Worker in front of it.",
+  "scripts": {
+    "build": "sh build.sh",
+    "dev": "sh build.sh && wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "4.165.0"
+  }
+}

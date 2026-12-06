@@ -10,20 +10,29 @@
   <meta name="theme-color" content="#0A111E" media="(prefers-color-scheme: dark)">
   <link rel="canonical" href="https://multisway.com/">
   <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Multisway">
+  <meta property="og:locale" content="en_US">
   <meta property="og:url" content="https://multisway.com/">
   <meta property="og:title" content="Multisway: a Mac window manager with tabs for any app">
   <meta property="og:description" content="Snap windows into zones on your Mac. Put several in one zone and they get tabs, like a browser.">
   <meta property="og:image" content="https://multisway.com/media/trailer-poster.jpg">
   <meta property="og:image:width" content="1920">
   <meta property="og:image:height" content="1080">
+  <meta property="og:image:alt" content="A Mac screen split into two zones, each a stack of windows with a tab bar on top, under the title “This is Multisway.”">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Multisway: a Mac window manager with tabs for any app">
+  <meta name="twitter:description" content="Snap windows into zones on your Mac. Put several in one zone and they get tabs, like a browser.">
+  <meta name="twitter:image" content="https://multisway.com/media/trailer-poster.jpg">
+  <meta name="twitter:image:alt" content="A Mac screen split into two zones, each a stack of windows with a tab bar on top, under the title “This is Multisway.”">
+  <link rel="alternate" type="text/plain" href="https://multisway.com/llms.txt" title="Multisway for language models">
   <link rel="icon" href="assets/favicon.ico" sizes="48x48">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <!--
-    For search engines: the site's name, and what Multisway is: free and open source (Apache 2.0,
-    on GitHub). No rating or macOS version until they are checked (HANDOFF: verify the minimum OS
-    before listing it).
+    For search engines and AI answer engines: the site's name, and what Multisway is: free and
+    open source (Apache 2.0, on GitHub), not released yet. No rating, price offer, release date or
+    macOS version until they are real and checked (HANDOFF: verify the minimum OS before listing
+    it). The FAQ items below must match the visible FAQ word for word.
   -->
   <script type="application/ld+json">
   {
@@ -31,22 +40,87 @@
     "@graph": [
       {
         "@type": "WebSite",
+        "@id": "https://multisway.com/#website",
         "name": "Multisway",
-        "url": "https://multisway.com/"
+        "url": "https://multisway.com/",
+        "inLanguage": "en",
+        "about": { "@id": "https://multisway.com/#app" }
       },
       {
         "@type": "SoftwareApplication",
+        "@id": "https://multisway.com/#app",
         "name": "Multisway",
         "url": "https://multisway.com/",
         "description": "A free, open-source window manager for macOS. Snap windows into zones, stack windows from any app in one zone, and switch between them with tabs.",
-        "isAccessibleForFree": true,
-        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-        "license": "https://www.apache.org/licenses/LICENSE-2.0",
-        "sameAs": ["https://github.com/StewardMelvinTang/Multisway"],
         "applicationCategory": "UtilitiesApplication",
+        "applicationSubCategory": "Window manager",
         "operatingSystem": "macOS",
+        "isAccessibleForFree": true,
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "featureList": [
+          "Snap windows into zones, with 12 built-in layouts and a layout editor",
+          "Stack windows from any app in one zone and switch between them with tabs",
+          "Tabs as a bar or as a compact pill",
+          "Keyboard shortcuts to step through a stack or pick a window by title",
+          "Drag the line between two windows to resize both",
+          "A layout per display, and workspaces that switch every display at once",
+          "Touch support on touchscreen Macs and an iPad over Sidecar"
+        ],
         "image": "https://multisway.com/assets/app-icon-256.png",
-        "screenshot": "https://multisway.com/media/trailer-poster.jpg"
+        "screenshot": "https://multisway.com/media/trailer-poster.jpg",
+        "sameAs": ["https://github.com/StewardMelvinTang/Multisway"],
+        "author": {
+          "@type": "Person",
+          "@id": "https://multisway.com/#developer",
+          "name": "Melvin Tang",
+          "sameAs": ["https://github.com/StewardMelvinTang"]
+        },
+        "subjectOf": { "@id": "https://multisway.com/#source" }
+      },
+      {
+        "@type": "SoftwareSourceCode",
+        "@id": "https://multisway.com/#source",
+        "name": "Multisway source code",
+        "codeRepository": "https://github.com/StewardMelvinTang/Multisway",
+        "programmingLanguage": "Swift",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "targetProduct": { "@id": "https://multisway.com/#app" }
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://multisway.com/#faq",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "What is Multisway?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Multisway is a free, open-source window manager for macOS. It snaps windows into zones on your screen, and when several windows share a zone they become a stack with tabs on top, like a browser. Click a tab and that window comes forward in the same spot, whichever app it belongs to." }
+          },
+          {
+            "@type": "Question",
+            "name": "When can I try it?",
+            "acceptedAnswer": { "@type": "Answer", "text": "There’s a private beta first. Join the waitlist and I’ll email you when there’s a spot. If you have Xcode, you don’t have to wait: the code is on GitHub and you can build it yourself." }
+          },
+          {
+            "@type": "Question",
+            "name": "Is it really free?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Yes. Multisway is open source under the Apache 2.0 license, so you can read every line of it on GitHub." }
+          },
+          {
+            "@type": "Question",
+            "name": "How is this different from Rectangle or Magnet?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Those put a window in a spot on the screen, and they’re good at it. Multisway does that too, but it also lets several windows share one spot, with tabs on top to switch between them." }
+          },
+          {
+            "@type": "Question",
+            "name": "Does it work with any app?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Pretty much. One stack can mix a browser, a chat app and a document. If an app won’t let its window get as small as the zone, it keeps the smallest size it allows." }
+          },
+          {
+            "@type": "Question",
+            "name": "What permission does it need?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Accessibility access, which you allow in System Settings → Privacy & Security → Accessibility. Window managers need it to move and resize other apps’ windows." }
+          }
+        ]
       }
     ]
   }
@@ -303,7 +377,7 @@
           </div>
           <div class="oss-panel" id="oss-code" role="tabpanel" aria-labelledby="oss-tab-code" hidden>
             <p class="oss-panel-title">Swift 6, SwiftUI and AppKit</p>
-            <div class="oss-langs" role="img" aria-label="Languages in the repository: Swift 96 percent, other 4 percent"><span style="width: 96%"></span><span style="width: 4%"></span></div>
+            <div class="oss-langs" role="img" aria-label="Languages in the repository: Swift 96 percent, other 4 percent"><span></span><span></span></div>
             <ul class="oss-legend">
               <li><i class="swift"></i>Swift 96%</li>
               <li><i></i>Python and shell 4%</li>
@@ -335,6 +409,12 @@
               <input id="waitlist-email" name="email" type="email" autocomplete="email" inputmode="email" spellcheck="false" placeholder="you@example.com" required>
               <button class="button" type="submit">Join the waitlist</button>
             </div>
+            <!-- Cloudflare Turnstile, the check that keeps scripts off the list. site.js loads it from
+                 challenges.cloudflare.com only once the visitor starts on the form, with the site
+                 key worker.js writes into this form's data-sitekey. It shows itself only when
+                 Cloudflare wants the visitor to click. -->
+            <div class="form-turnstile" data-turnstile></div>
+            <noscript><p class="form-note">Joining needs JavaScript, for a quick check that keeps out spam.</p></noscript>
             <div class="form-trap" aria-hidden="true">
               <label for="waitlist-hp">Leave this empty</label>
               <input id="waitlist-hp" name="hp_note" type="text" tabindex="-1" autocomplete="off">
@@ -355,6 +435,10 @@
         </header>
         <div class="faq">
           <details>
+            <summary>What is Multisway?</summary>
+            <div class="faq-answer"><p>Multisway is a free, open-source window manager for macOS. It snaps windows into zones on your screen, and when several windows share a zone they become a stack with tabs on top, like a browser. Click a tab and that window comes forward in the same spot, whichever app it belongs to.</p></div>
+          </details>
+          <details>
             <summary>When can I try it?</summary>
             <div class="faq-answer"><p>There’s a private beta first. Join the waitlist and I’ll email you when there’s a spot. If you have Xcode, you don’t have to wait: the code is on <a href="https://github.com/StewardMelvinTang/Multisway">GitHub</a> and you can build it yourself.</p></div>
           </details>
@@ -369,6 +453,10 @@
           <details>
             <summary>Does it work with any app?</summary>
             <div class="faq-answer"><p>Pretty much. One stack can mix a browser, a chat app and a document. If an app won’t let its window get as small as the zone, it keeps the smallest size it allows.</p></div>
+          </details>
+          <details>
+            <summary>What permission does it need?</summary>
+            <div class="faq-answer"><p>Accessibility access, which you allow in System Settings → Privacy &amp; Security → Accessibility. Window managers need it to move and resize other apps’ windows.</p></div>
           </details>
           <details>
             <summary>Can I change the shortcuts?</summary>
@@ -412,8 +500,7 @@
           </ul>
         </nav>
       </div>
-      <!-- TODO(developer name): decide which name appears as the developer, e.g. "© 2026 <name>". -->
-      <p>© 2026 Multisway. This page sets no cookies and uses no analytics.</p>
+      <p>© 2026 Melvin Tang. This page sets no cookies and uses no analytics.</p>
       <p>Mac and macOS are trademarks of Apple Inc., registered in the U.S. and other countries and regions.</p>
       <p class="theme-row" hidden>
         <button class="theme-switch" type="button" role="switch" aria-checked="false" aria-label="Dark mode">
