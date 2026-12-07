@@ -13,6 +13,8 @@ cp index.html styles.css site.js sitemap.xml robots.txt llms.txt dist/
 # The IndexNow key: a file named after the key, holding the key, so Bing accepts URL pings.
 cp 1cc1c523b110d85f87ec3a0aaa4068e5.txt dist/
 cp -R assets media privacy dist/
+# Google and older browsers look for the icon at the site root first.
+cp assets/favicon.ico dist/favicon.ico
 find dist -name '._*' -delete
 find dist -name '.DS_Store' -delete
 # Each video's size in bytes, for worker.js's range answers: Cloudflare's file serving hands the
