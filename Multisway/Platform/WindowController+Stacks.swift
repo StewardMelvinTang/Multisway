@@ -170,17 +170,7 @@ extension WindowController {
             return
         }
 
-        if attempt == 0, offscreen[id] != nil, let layout = settledLayouts,
-           let display = settledDisplays.first(where: { $0.id == zone.display }),
-           let region = layout.layout(for: display.id).region(zone, in: display.usableBounds) {
-            // A parked window comes into its zone before its app is asked to focus it.
-            bringIn(id, in: zone, zoneFrame: region.frame, on: display)
-            if let started {
-                let milliseconds = Double(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
-                log.notice("Switch: window in its zone after \(milliseconds, privacy: .public) ms")
-            }
-        }
-        if attempt == 0, offscreen[id] == nil { fitChosenWindow(window, id: id, in: zone) }
+        if attempt == 0 { fitChosenWindow(window, id: id, in: zone) }
         if attempt == 0 {
             let now = ProcessInfo.processInfo.systemUptime
             switchIntent = FocusIntent(pid: window.pid, window: id, source: .switching, at: now)
@@ -218,8 +208,6 @@ extension WindowController {
         _ = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
         _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
         _ = AXUIElementSetAttributeValue(window.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        // The window that was in front goes out of the way now that the chosen one is on top.
-        if attempt == 0, parkingEnabled { arrangeParking(zones: [zone]) }
         queue.asyncAfter(deadline: .now() + .milliseconds(90)) {
             self.focus(window, id: id, in: zone, generation: generation, origin: origin, attempt: attempt + 1,
                        started: started)
@@ -316,9 +304,8 @@ extension WindowController {
             let ids = self.windows.filter { $0.value.pid == pid && self.stacks.zone(of: $0.key) != nil }.map(\.key)
             guard !ids.isEmpty else { return }
             if hidden {
-                let shown = ids.filter { self.offscreen[$0] == nil }
-                self.pendingRecovery.formUnion(shown)
-                self.unshown.formUnion(shown)
+                self.pendingRecovery.formUnion(ids)
+                self.unshown.formUnion(ids)
                 self.notifyStackChanged()
             } else {
                 // All of them at once, so each is placed again as one of the stack's tabs.
@@ -498,7 +485,7 @@ extension WindowController {
                     let title = window.flatMap { self.attribute($0.element, kAXTitleAttribute, as: String.self) } ?? "?"
                     lines.append("FRAME zone=\(zone.keys.joined(separator: "+")) n=\(members.count) pid=\(window?.pid ?? 0)"
                                  + " title=\(title) style=\(self.stackStyle.rawValue) stored=\(text(member.frame)) actual=\(text(actual))"
-                                 + (selected == member.id ? " selected" : "") + (self.offscreen[member.id] != nil ? " parked" : ""))
+                                 + (selected == member.id ? " selected" : ""))
                 }
             }
             if lines.isEmpty { lines = ["FRAME none"] }
@@ -510,8 +497,7 @@ extension WindowController {
 
     /// Closes one stack window as its own close button would (an Accessibility press on that button), from
     /// the × on its tab or the tab's menu. Not Quit: only that window. The window leaves its stack through
-    /// the usual window-destroyed path. A hidden (off-screen) window that is still there a moment later has
-    /// most likely asked to save in a sheet: it is shown, so the user sees the question.
+    /// the usual window-destroyed path.
     func closeStackWindow(_ id: WindowID, in zone: ZoneID) {
         queue.async {
             guard self.permissionAvailable() else {
@@ -525,14 +511,6 @@ extension WindowController {
                 return
             }
             self.log.notice("Close: pressed the close button of a window in \(zone.keys.joined(separator: "+"), privacy: .public)")
-            guard self.offscreen[id] != nil else { return }
-            self.queue.asyncAfter(deadline: .now() + .milliseconds(300)) {
-                guard self.windows[id] != nil, self.stacks.zone(of: id) == zone, self.offscreen[id] != nil,
-                      self.attribute(window.element, kAXRoleAttribute, as: String.self) != nil else { return }
-                self.log.notice("Close: the hidden window is still open (a sheet, most likely); showing it")
-                self.focusGeneration += 1
-                self.focus(window, id: id, in: zone, generation: self.focusGeneration, origin: nil, attempt: 0)
-            }
         }
     }
 
@@ -600,7 +578,7 @@ extension WindowController {
                 lookAgain = ((lookAgain?.zones ?? []).union([zone]), min(lookAgain?.delay ?? 150, 150))
                 continue
             }
-            guard !member.isResized, !pendingRecovery.contains(member.id), offscreen[member.id] == nil,
+            guard !member.isResized, !pendingRecovery.contains(member.id),
                   let window = windows[member.id], case .frame(let observed) = frame(of: window) else { continue }
             // Something else made it clearly smaller than its zone since it was placed (another tiler, macOS
             // tiling): it leaves its stack where it is, rather than being fitted back.
@@ -932,7 +910,7 @@ extension WindowController {
         #if DEBUG
         // The Debug command runner adopts only windows of the apps it was given, never the user's own.
         let testApps = Set(["MultiswayDebugPID", "MultiswayDebugPID2", "MultiswayDebugPID3"]
-            .map { pid_t(UserDefaults.standard.integer(forKey: $0)) }.filter { $0 > 0 })
+            .map { pid_t(LaunchArguments.current.integer(forKey: $0)) }.filter { $0 > 0 })
         #endif
         for server in onScreen.prefix(40) where StackFrames.fills(server.frame, zone: region.frame) {
             guard DispatchTime.now() < deadline, adopted.count < 6 else { break }
@@ -975,7 +953,6 @@ extension WindowController {
                 let target = self.stackFrame(zone, zoneFrame: region.frame)
                 for member in self.stacks.members(in: zone) {
                     guard let window = self.windows[member.id], !self.pendingRecovery.contains(member.id),
-                          self.offscreen[member.id] == nil,
                           let actual = self.readFrame(of: window, timeout: 0.5) else { continue }
                     let goal = self.fittedFrame(for: member.id, zone: target, within: region.frame, on: display)
                     var settled = actual
@@ -1155,7 +1132,7 @@ extension WindowController {
     /// maybe with another of its windows over another stack's selection, and the passes for that were
     /// skipped while the button was down (or ran out, during a long drag): they start over now.
     func coverAfterPress(_ pid: pid_t) {
-        guard !parkingEnabled, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, coverAtRisk(pid) else { return }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, coverAtRisk(pid) else { return }
         keepStacksCoveredOnQueue(activated: pid)
     }
 
@@ -1165,8 +1142,6 @@ extension WindowController {
     }
 
     func keepStacksCoveredOnQueue(activated pid: pid_t, revision: Int? = nil) {
-        // With hidden windows parked off-screen there is nothing for an app to bring forward over a stack.
-        guard !parkingEnabled else { return }
         coverGeneration += 1
         // From now on the visibility check mustn't adopt a window of this app that came forward with it.
         let now = ProcessInfo.processInfo.systemUptime

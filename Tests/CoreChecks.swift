@@ -26,10 +26,8 @@ struct CoreChecks {
         checkPressTarget()
         checkSplitBlocks()
         checkFocusIntent()
-        checkStackParking()
         checkTabLift()
         checkStackReliability()
-        checkParkingArrival()
         checkDockOverlap()
         checkDockReveal()
         checkShrinkLeaves()
@@ -652,40 +650,6 @@ struct CoreChecks {
                      == CGRect(x: 0, y: 39, width: 400, height: 1073))
     }
 
-    /// Parking: an app that comes forward with no stacked window in focus (a panel, Finder's desktop).
-    static func checkParkingArrival() {
-        let a = WindowID(), b = WindowID(), c = WindowID()
-        // All its stacked windows parked, nothing of its own in focus: the one parked last comes back. Before,
-        // nothing did: the app came forward showing only its panel, its window still off-screen.
-        precondition(StackParking.windowToBringBack(focus: .none, members: [(a, 10.0), (b, 30.0), (c, 20.0)]) == b)
-        precondition(StackParking.windowToBringBack(focus: .none, members: [(a, 5.0)]) == a)
-        // One of them is in its zone already, or the app focuses a window of its own, or a member: nothing.
-        precondition(StackParking.windowToBringBack(focus: .none, members: [(a, 10.0), (b, nil)]) == nil)
-        precondition(StackParking.windowToBringBack(focus: .otherWindow, members: [(a, 10.0)]) == nil)
-        precondition(StackParking.windowToBringBack(focus: .member, members: [(a, 10.0)]) == nil)
-        precondition(StackParking.windowToBringBack(focus: .none, members: [(id: a, parkedAt: Double?.none)].dropLast()) == nil)
-        // A panel or a dialog in focus brings it back too, but only a panel (or nothing) gives up the focus.
-        // A full-screen or minimized window of its own counts as a window of its own; no answer decides nothing.
-        precondition(StackParking.windowToBringBack(focus: .panel, members: [(a, 1.0)]) == a)
-        precondition(StackParking.windowToBringBack(focus: .dialog, members: [(a, 1.0)]) == a)
-        precondition(StackParking.windowToBringBack(focus: .unknown, members: [(a, 1.0)]) == nil)
-        precondition(StackParking.focusesBroughtBack(.none) && StackParking.focusesBroughtBack(.panel))
-        precondition(!StackParking.focusesBroughtBack(.dialog))
-
-        // Coming back by position alone: the zone frame is what it was, and the window kept its size there,
-        // also when that size is its own (rows, a minimum). Not when the zone changed meanwhile.
-        let zone = CGRect(x: 607, y: 39, width: 1193, height: 1072)
-        let goal = StackFrames.windowFrame(zone: zone, style: .tabBar, members: 3)
-        precondition(StackParking.returnsByPosition(home: goal, size: goal.size, goal: goal, zone: zone))
-        let rows = CGRect(x: 607, y: 69, width: 1193, height: 1036)                   // a terminal's rows
-        precondition(StackParking.returnsByPosition(home: rows, size: rows.size, goal: goal, zone: zone))
-        let tall = CGRect(x: 607, y: 69, width: 1193, height: 1072)                   // a refused size
-        precondition(StackParking.returnsByPosition(home: tall, size: tall.size, goal: goal, zone: zone))
-        precondition(!StackParking.returnsByPosition(home: goal, size: CGSize(width: 900, height: 700), goal: goal, zone: zone))
-        let wider = StackFrames.windowFrame(zone: CGRect(x: 500, y: 39, width: 1300, height: 1072), style: .tabBar, members: 3)
-        precondition(!StackParking.returnsByPosition(home: goal, size: goal.size, goal: wider, zone: zone))
-    }
-
     /// Stacked windows under the Dock (Part 36), with this Mac's geometry: usable area 0,39 1800x1073 with
     /// the Dock shown, 0,39 1800x1130 with it hidden; left zone 607 wide.
     static func checkTouchPill() {
@@ -1225,12 +1189,6 @@ struct CoreChecks {
         precondition(StackFrames.stagingOrigin(observed: CGRect(x: 0, y: 69, width: 607, height: 1043),
                                                target: CGRect(x: 0, y: 69, width: 607, height: 1100), usable: hidden) == nil)
 
-        // A parked window whose home reaches under the Dock is placed, not returned by position.
-        let zone = CGRect(x: 607, y: 39, width: 1193, height: 1073)
-        let goal = StackFrames.windowFrame(zone: zone, style: .tabBar, members: 2)
-        precondition(StackParking.returnsByPosition(home: edge, size: edge.size, goal: goal, zone: zone))
-        precondition(!StackParking.returnsByPosition(home: edge, size: edge.size, goal: goal, zone: zone, usable: usable))
-        precondition(StackParking.returnsByPosition(home: goal, size: goal.size, goal: goal, zone: zone, usable: usable))
     }
 
     static func checkTabLift() {
@@ -1380,83 +1338,6 @@ struct CoreChecks {
                      == CGRect(x: 1000, y: 25, width: 600, height: 400))
         precondition(TabLiftGesture.freeFrame(size: CGSize(width: 2000, height: 1200), at: CGPoint(x: 800, y: 525), in: usable)
                      == usable)
-    }
-
-    static func checkStackParking() {
-        // The user's two displays: a wide main display, a laptop display below it, offset to the right.
-        let main = CGRect(x: 0, y: 0, width: 3008, height: 1692)
-        let laptop = CGRect(x: 602, y: 1692, width: 1800, height: 1169)
-        let size = CGSize(width: 1504, height: 1632)
-        // Bottom right of the main display reaches past the laptop's right edge: nothing shows there.
-        let mainSpots = StackParking.spots(size: size, display: main, others: [laptop])
-        precondition(mainSpots[0] == CGRect(x: 3007, y: 1691, width: 1504, height: 1632))
-        precondition(laptop.intersection(mainSpots[0]).isNull)
-        // A taller display to its right: the right-hand corners would show there, so a left one wins.
-        let right = CGRect(x: 3008, y: 0, width: 1920, height: 2400)
-        // A shorter one only reaches the top corner's height: the bottom right is still free.
-        precondition(StackParking.spots(size: size, display: main, others: [CGRect(x: 3008, y: 0, width: 1920, height: 1080)])[0]
-                        == StackParking.frame(at: .bottomRight, size: size, display: main))
-        let spots = StackParking.spots(size: size, display: main, others: [right])
-        precondition(spots[0] == StackParking.frame(at: .bottomLeft, size: size, display: main))
-        precondition(right.intersection(spots[0]).isNull && main.intersection(spots[0]).width == 1)
-        // The laptop below: its bottom right is free.
-        precondition(StackParking.spots(size: CGSize(width: 624, height: 1073), display: laptop, others: [main])[0]
-                        == CGRect(x: 2401, y: 2860, width: 624, height: 1073))
-        // Parked: no more than a thin strip on any display; macOS nudging it a little still counts.
-        precondition(StackParking.isParked(CGRect(x: 3007, y: 1660, width: 1504, height: 1632), displays: [main, laptop]))
-        precondition(StackParking.isParked(CGRect(x: 2401, y: 2772, width: 624, height: 1073), displays: [main, laptop]))
-        precondition(!StackParking.isParked(CGRect(x: 0, y: 30, width: 1504, height: 1662), displays: [main, laptop]))
-        precondition(!StackParking.isParked(CGRect(x: 2900, y: 1600, width: 800, height: 600), displays: [main]))
-        precondition(!StackParking.isParked(CGRect(x: 3007, y: 1660, width: 1504, height: 1632), displays: []))
-
-        // Plans: the selected window stays (or comes in), the others go out; ineligible ones come back.
-        let a = WindowID(), b = WindowID(), c = WindowID()
-        let all: Set<WindowID> = [a, b, c]
-        var plan = StackParking.plan(members: [a, b, c], selected: b, fallback: nil, eligible: all, parked: [])
-        precondition(plan == StackParking.Plan(select: nil, bringIn: nil, park: [a, c], release: []))
-        // Switching to a parked window: it comes in, the one shown before goes out.
-        plan = StackParking.plan(members: [a, b, c], selected: a, fallback: nil, eligible: all, parked: [a, c])
-        precondition(plan == StackParking.Plan(select: nil, bringIn: a, park: [b], release: []))
-        // The selected window left (a gap): the next in line is selected and comes in.
-        plan = StackParking.plan(members: [a, c], selected: nil, fallback: c, eligible: [a, c], parked: [a, c])
-        precondition(plan == StackParking.Plan(select: c, bringIn: c, park: [], release: []))
-        // A window that may no longer be parked (its app is left alone, or it was resized) comes back.
-        plan = StackParking.plan(members: [a, b, c], selected: b, fallback: nil, eligible: [a, b], parked: [a, c])
-        precondition(plan == StackParking.Plan(select: nil, bringIn: nil, park: [], release: [c]))
-        // Nothing can be shown (the selected window is out of rotation, no gap): everything comes back.
-        plan = StackParking.plan(members: [a, b], selected: a, fallback: nil, eligible: [b], parked: [b])
-        precondition(plan == StackParking.Plan(select: nil, bringIn: nil, park: [], release: [b]))
-        // A single window is never parked.
-        plan = StackParking.plan(members: [a], selected: a, fallback: nil, eligible: [a], parked: [])
-        precondition(plan == StackParking.Plan())
-
-        // A parked window moved by its app stays in its stack: a nudge or another off-screen place keeps it
-        // parked; moved on screen it is parked again once; moved again, or when it is the app's focused
-        // window in front, it comes in as the selection. Never dropped from the stack.
-        let spot = CGRect(x: 3007, y: 1640, width: 999, height: 861)
-        let shows = [main, laptop]
-        precondition(StackParking.externalMove(observed: spot.offsetBy(dx: 0, dy: -2), parkedAt: spot, displays: shows,
-                                               focusedInFront: false, recentMoves: 0) == .stillParked)
-        precondition(StackParking.externalMove(observed: spot.offsetBy(dx: 0, dy: -50), parkedAt: spot, displays: shows,
-                                               focusedInFront: false, recentMoves: 0) == .stillParked)
-        let onScreen = CGRect(x: 2101, y: 987, width: 900, height: 700)
-        precondition(StackParking.externalMove(observed: onScreen, parkedAt: spot, displays: shows,
-                                               focusedInFront: false, recentMoves: 0) == .repark)
-        precondition(StackParking.externalMove(observed: onScreen, parkedAt: spot, displays: shows,
-                                               focusedInFront: false, recentMoves: 1) == .bringIn)
-        precondition(StackParking.externalMove(observed: onScreen, parkedAt: spot, displays: shows,
-                                               focusedInFront: true, recentMoves: 0) == .bringIn)
-        // Stranded: at a parking place but not held as parked (the window the user lost after a crash).
-        precondition(StackParking.isStranded(spot, displays: shows, tracked: false))
-        precondition(!StackParking.isStranded(spot, displays: shows, tracked: true))
-        precondition(!StackParking.isStranded(onScreen, displays: shows, tracked: false))
-        // An app's tiny helper window far off-screen is left alone.
-        precondition(!StackParking.isStranded(CGRect(x: -10000, y: 11691, width: 1, height: 1), displays: shows, tracked: false))
-        precondition(!StackParking.isStranded(CGRect(x: -10000, y: 11691, width: 500, height: 400), displays: shows, tracked: false))
-        // It comes back centred on its display, no larger than the display.
-        precondition(StackParking.rescueFrame(size: CGSize(width: 999, height: 861), display: main)
-                        == CGRect(x: 1005, y: 416, width: 999, height: 861))
-        precondition(StackParking.rescueFrame(size: CGSize(width: 4000, height: 3000), display: laptop) == laptop)
     }
 
     static func checkAudioOwners() {

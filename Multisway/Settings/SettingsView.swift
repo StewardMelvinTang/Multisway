@@ -84,7 +84,6 @@ struct SettingsActions {
     var chooseDisplay: (String) -> Void = { _ in }
     var pillModeChanged: () -> Void = {}
     var stackStyleChanged: () -> Void = {}
-    var parkingChanged: () -> Void = {}
     var editLayouts: () -> Void = {}
     var showWelcome: () -> Void = {}
 }
@@ -395,7 +394,6 @@ private struct StacksPane: View {
     @AppStorage("showAutomaticStackBar") private var showAutomaticStackBar = true
     @AppStorage(AutoStackPreference.key) private var autoJoinStacks = true
     @AppStorage(RestoreStacksPreference.key) private var restoreStacks = true
-    @AppStorage(ParkingPreference.key) private var parkHidden = true
     @AppStorage(BadgePreference.key) private var showBadges = true
     @AppStorage(StackAppearance.sizeKey) private var pillSize = 1.0
     @AppStorage(StackAppearance.opacityKey) private var pillOpacity = StackAppearance.defaultOpacity
@@ -422,8 +420,6 @@ private struct StacksPane: View {
                     : "Tabs run along the top of the zone, above its windows.")
             }
             Section("Stacks") {
-                Toggle("Move hidden windows off-screen", isOn: $parkHidden)
-                Footnote("Stops a stack’s other windows from popping up when you switch apps.")
                 Toggle("Restore stacks on launch", isOn: $restoreStacks)
                 Toggle("Add windows that fill a zone", isOn: $autoJoinStacks)
                 Footnote("A window that opens exactly in a zone joins its stack.")
@@ -481,7 +477,6 @@ private struct StacksPane: View {
         .onChange(of: hoverSpeed) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: alwaysShow) { _, _ in actions.pillModeChanged() }
         .onChange(of: stackStyle) { _, _ in actions.stackStyleChanged() }
-        .onChange(of: parkHidden) { _, _ in actions.parkingChanged() }
     }
 }
 

@@ -292,16 +292,6 @@ enum Brand {
 }
 
 /// Rebuild stacks after Multisway relaunches from the saved stacks (`SavedStacks`). On by default.
-/// Whether a stack's hidden windows wait off-screen (`StackParking`) instead of behind the selected one.
-enum ParkingPreference {
-    static let key = "parkHiddenStackWindows"
-
-    static var enabled: Bool {
-        // `bool(forKey:)` also reads "YES"/"NO" given on the command line (the Debug runner).
-        UserDefaults.standard.object(forKey: key) == nil ? true : UserDefaults.standard.bool(forKey: key)
-    }
-}
-
 enum RestoreStacksPreference {
     static let key = "restoreStacks"
 
@@ -313,9 +303,6 @@ enum RestoreStacksPreference {
 /// Apps Multisway's snapping and stacks leave alone, by bundle identifier. Stored as JSON in UserDefaults.
 /// Moving and resizing from anywhere has its own list (`PointerExclusions`).
 enum AppExclusions {
-    /// Posted after the list is saved.
-    static let changed = Notification.Name("MultiswayAppExclusionsChanged")
-
     enum Rule: String, Codable, CaseIterable, Sendable {
         /// Never snapped, moved into zones or stacked, by any command or drag.
         case snapping
@@ -358,7 +345,6 @@ enum AppExclusions {
     static func save(_ entries: [Entry]) {
         let stored = entries.map { StoredEntry(bundleID: $0.bundleID, name: $0.name, rule: $0.rule.rawValue) }
         if let data = try? JSONEncoder().encode(stored) { UserDefaults.standard.set(data, forKey: key) }
-        NotificationCenter.default.post(name: AppExclusions.changed, object: nil)
     }
 
     /// Entries from the earlier format that belong to the move-from-anywhere list, removed from this one.

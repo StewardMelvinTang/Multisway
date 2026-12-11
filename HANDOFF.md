@@ -90,7 +90,7 @@ Full app and document restoration is separate from workspace profiles. A global 
 Deferred on November 19, 2026. Both features need the Screen Recording permission, and the product owner must approve that permission before work starts. Offer it as an opt-in: Multisway works fully without it and asks only when the user turns one of these features on in Settings.
 
 - **Tab previews:** hovering a tab or pill entry for about 0.4 s shows a small snapshot of that window below it.
-  - Many apps stop drawing while their window is parked, so take one snapshot as a window is switched away from and show it on hover.
+  - Many apps stop drawing while their window is hidden behind another, so take one snapshot as a window is switched away from and show it on hover.
   - Refresh live while the window is visible, using ScreenCaptureKit (`SCScreenshotManager`, macOS 14).
   - No work at idle, and no preview while dragging.
 - **Pin on Top:** like PowerToys Always On Top, a hotkey keeps the focused window above everything and marks it with an accent-colored outline.
@@ -113,6 +113,8 @@ Deferred on November 19, 2026. Both features need the Screen Recording permissio
 The reconnected SSD copy at `/Volumes/SHARED SSD 2/CODING/MacWindowZone` documents the earlier snap and restore workflow. The fuller prototype in the prior **Clone and validate MacWindowZone** chat records stacks, linked resizing, and the display/session edge cases above. Use those observations as product requirements. Implement Multisway in this repo from those behaviors and documented platform APIs. The prototype's AnyDrag-derived event rewriting is outside the first milestones. Track the origin and license of any third-party assets or dependencies and review them before external distribution.
 
 ## Continuing engineering
+
+Off-screen parking of hidden stack windows (the "Move hidden windows off-screen" setting, `StackParking` and `WindowController+Parking`) was removed on December 6, 2026 (`feature/settings-cleanup`). Hidden windows now always wait behind the selected one, and the cover pass raises the selection back when an app comes forward; this was already the behaviour with the setting off. `ClickRecorder`, which the focus-intent check uses, moved to `Platform/ClickRecorder.swift`.
 
 The November 12 change set (brand icons, file split of `WindowController` and `MultiswayApp`, open at login, auto-joining stacks) is described in [HANDOFF-2026-11-12.md](HANDOFF-2026-11-12.md).
 

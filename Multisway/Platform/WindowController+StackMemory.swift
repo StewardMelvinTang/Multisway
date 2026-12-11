@@ -93,11 +93,7 @@ extension WindowController {
     func restoreSavedStacks(_ saved: SavedStacks?, layout: DisplayLayouts, displays: [WindowDisplay]) {
         queue.async {
             defer { self.stackMemoryReady = true }
-            if !self.stackMemoryReady {
-                self.rescueParkedWindows(saved, displays: displays)
-                if self.settledDisplays.isEmpty { self.settledDisplays = displays }
-                self.sweepStranded(pids: nil, reason: "launch")
-            }
+            if !self.stackMemoryReady, self.settledDisplays.isEmpty { self.settledDisplays = displays }
             guard !self.stackMemoryReady, var saved, !saved.stacks.isEmpty, RestoreStacksPreference.enabled else { return }
             let usable = Dictionary(displays.map { ($0.id, $0.usableBounds) }, uniquingKeysWith: { first, _ in first })
             let (repaired, repair) = StackMemory.repair(saved, usable: usable)
@@ -230,9 +226,6 @@ extension WindowController {
             }
             guard !order.isEmpty else { continue }
             stacks.arrange(zone, order: order, selected: selected ?? order.last)
-            // The saved selection is the window in the zone: the others go out of the way now, before the
-            // visibility check can take whichever happens to be in front for the selection.
-            if parkingEnabled { arrangeParking(zones: [zone]) }
             changed = true
             log.info("Restored \(order.count, privacy: .public) window(s) into \(zone.keys.joined(separator: "+"), privacy: .public)")
         }
