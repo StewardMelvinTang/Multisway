@@ -189,7 +189,7 @@ final class TitleBarClickMonitor {
                                                 control: flags.contains(.maskControl), shift: flags.contains(.maskShift))
         let candidate = TitleBarClick.candidate(at: point, frame: frame, clickState: clickState, modifiers: modifiers,
                                                 greenButton: greenButton, doubleClick: doubleClick)
-        guard !candidate.isEmpty, !AppExclusions.excludes(pid: pid, .snapping), let down = event.copy() else { return false }
+        guard !candidate.isEmpty, !AppExceptions.excludes(pid: pid, .snapping), let down = event.copy() else { return false }
         let held = Pending(down: down, point: point, pid: pid, candidate: candidate, clickState: clickState,
                            option: modifiers.option)
         pending = held

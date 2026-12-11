@@ -129,7 +129,7 @@ extension WindowController {
         guard stacksMaximized,
               MaximizedStacks.movesToScreen(observed, zone: place.frame, usable: usable, isFullScreen: false,
                                             answered: answered, enabled: true),
-              !isFullScreen(window), !AppExclusions.excludes(pid: window.pid, .autoJoin) else { return false }
+              !isFullScreen(window), !AppExceptions.excludes(pid: window.pid, .autoJoin) else { return false }
         let screen = ZoneID.screen(place.display.id)
         zoneReturns[id] = zone
         stacks.place(id, in: screen, frame: observed)
@@ -157,7 +157,7 @@ extension WindowController {
 
     /// Whether an untracked window at `frame` on `display` joins its whole-screen stack (`MaximizedStacks.joins`).
     func screenStack(for window: Window, frame: CGRect, on display: WindowDisplay, layout: DisplayLayouts) -> ZoneID? {
-        guard stacksMaximized, !AppExclusions.excludes(pid: window.pid, .autoJoin), !debugExcludes(window.pid) else { return nil }
+        guard stacksMaximized, !AppExceptions.excludes(pid: window.pid, .autoJoin), !debugExcludes(window.pid) else { return nil }
         let zones = layout.layout(for: display.id).geometry(in: display.usableBounds).zones.map(\.frame)
         guard MaximizedStacks.joins(frame, usable: display.usableBounds, isFullScreen: isFullScreen(window),
                                     zones: zones, enabled: true) else { return nil }

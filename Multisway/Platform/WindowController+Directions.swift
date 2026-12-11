@@ -192,7 +192,7 @@ extension WindowController {
         }
         // Stack maximized windows: the window joins (or leaves) its display's whole-screen stack. Not for an app
         // left alone, which is maximized as before.
-        if stacksMaximized, let layout = layout ?? settledLayouts, !AppExclusions.excludes(pid: focused.pid, .snapping) {
+        if stacksMaximized, let layout = layout ?? settledLayouts, !AppExceptions.excludes(pid: focused.pid, .snapping) {
             toggleMaximizeStacked(focused, current: current, display: display, layout: layout)
             return
         }
@@ -252,7 +252,7 @@ extension WindowController {
 
     /// False, with a status message, for an app the user told Multisway to leave alone.
     func allowsSnapping(_ pid: pid_t) -> Bool {
-        guard AppExclusions.excludes(pid: pid, .snapping) else { return true }
+        guard AppExceptions.excludes(pid: pid, .snapping) else { return true }
         let name = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "This app"
         report("\(name) is set to be left alone. Change this in Settings → Snapping & Movement.")
         return false

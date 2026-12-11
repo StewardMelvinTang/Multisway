@@ -36,6 +36,7 @@ struct CoreChecks {
         checkTouchPill()
         checkDisplayLayouts()
         checkAudioOwners()
+        checkAppExceptionMigration()
         checkScreenLock()
         checkPointerResize()
         checkHoldKeys()
@@ -1340,6 +1341,27 @@ struct CoreChecks {
                      == CGRect(x: 1000, y: 25, width: 600, height: 400))
         precondition(TabLiftGesture.freeFrame(size: CGSize(width: 2000, height: 1200), at: CGPoint(x: 800, y: 525), in: usable)
                      == usable)
+    }
+
+    /// The two old app lists merge into one, exactly: the user's own lists as of December 2026.
+    static func checkAppExceptionMigration() {
+        let apps = Data(#"[{"bundleID":"tv.parsec.www","rule":"snapping","name":"Parsec"}]"#.utf8)
+        let pointer = Data(#"[{"name":"Parsec","bundleID":"tv.parsec.www"},{"name":"Adobe Photoshop 2026","bundleID":"com.adobe.Photoshop"},{"name":"Adobe Premiere Pro 2026","bundleID":"com.adobe.PremierePro.26"},{"name":"Audacity 4","bundleID":"org.audacityteam.audacity4"}]"#.utf8)
+        let merged = AppExceptionStore.merged(appExclusions: apps, pointerExclusions: pointer)
+        precondition(merged == [
+            AppException(bundleID: "tv.parsec.www", name: "Parsec", noSnapping: true, noAutoJoin: true, noPointer: true),
+            AppException(bundleID: "com.adobe.Photoshop", name: "Adobe Photoshop 2026", noPointer: true),
+            AppException(bundleID: "com.adobe.PremierePro.26", name: "Adobe Premiere Pro 2026", noPointer: true),
+            AppException(bundleID: "org.audacityteam.audacity4", name: "Audacity 4", noPointer: true),
+        ])
+        // The other rules: no automatic stacking only, and the oldest format's pointer rule. Nothing stored: empty.
+        let older = Data(#"[{"bundleID":"a","rule":"autoJoin","name":"A"},{"bundleID":"b","rule":"pointerGestures","name":"B"}]"#.utf8)
+        precondition(AppExceptionStore.merged(appExclusions: older, pointerExclusions: nil) == [
+            AppException(bundleID: "a", name: "A", noAutoJoin: true), AppException(bundleID: "b", name: "B", noPointer: true)])
+        precondition(AppExceptionStore.merged(appExclusions: nil, pointerExclusions: Data("garbage".utf8)).isEmpty)
+        // An app never snapped is never auto-joined either; no snapping says nothing about moving from anywhere.
+        let snapOnly = AppException(bundleID: "c", name: "C", noSnapping: true)
+        precondition(snapOnly.excludes(.autoJoin) && snapOnly.excludes(.snapping) && !snapOnly.excludes(.pointer))
     }
 
     static func checkAudioOwners() {

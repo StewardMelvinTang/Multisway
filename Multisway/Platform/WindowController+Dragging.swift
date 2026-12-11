@@ -49,7 +49,7 @@ extension WindowController {
             }
             guard frame.contains(point) else { return }
             // An app the user excluded from snapping gets no zone preview either.
-            guard !AppExclusions.excludes(pid: pid, .snapping) else { return }
+            guard !AppExceptions.excludes(pid: pid, .snapping) else { return }
             accepted = .titleBar
             self.focusGeneration += 1
             // AppKit can track a drag inside the target's event loop. Observe Quartz
@@ -129,7 +129,7 @@ extension WindowController {
             guard DispatchTime.now() < deadline, self.displaysAreReady,
                   self.displayState.withLock({ $0.revision == revision }), self.permissionAvailable(),
                   let (number, pid, frame) = self.windowServerHit(at: point, hint: windowNumber), frame.contains(point),
-                  !PointerExclusions.excludes(pid: pid),
+                  !AppExceptions.excludes(pid: pid, .pointer),
                   let (window, original) = self.windowForDrag(server: (pid, frame), deadline: deadline),
                   DispatchTime.now() < deadline else { return }
             var movable = DarwinBoolean(false)
