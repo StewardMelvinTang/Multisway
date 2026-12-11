@@ -252,7 +252,7 @@ extension WindowController {
     /// a window that drifted (a size applied late, under the Dock, a few points off) or one out of rotation
     /// somewhere else. One attempt, without waiting; what the window does then is checked as usual.
     func fitChosenWindow(_ window: Window, id: WindowID, in zone: ZoneID) {
-        guard let member = stacks.member(id), let place = zonePlace(zone),
+        guard let member = stacks.member(id), let place = zonePlace(zone), !acceptedFull.contains(id),
               case .frame(let observed) = frame(of: window, timeout: 0.1) else { return }
         let target = stackFrame(zone, zoneFrame: place.frame, for: id)
         let goal = fittedFrame(for: id, zone: target, within: place.frame, on: place.display)
@@ -578,7 +578,7 @@ extension WindowController {
                 lookAgain = ((lookAgain?.zones ?? []).union([zone]), min(lookAgain?.delay ?? 150, 150))
                 continue
             }
-            guard !member.isResized, !pendingRecovery.contains(member.id),
+            guard !member.isResized, !pendingRecovery.contains(member.id), !acceptedFull.contains(member.id),
                   let window = windows[member.id], case .frame(let observed) = frame(of: window) else { continue }
             // Something else made it clearly smaller than its zone since it was placed (another tiler, macOS
             // tiling): it leaves its stack where it is, rather than being fitted back.

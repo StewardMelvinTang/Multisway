@@ -42,7 +42,11 @@ extension WindowController {
         queue.async(execute: DispatchWorkItem {
             if notification == kAXFocusedWindowChangedNotification || notification == kAXWindowCreatedNotification {
                 // A new window may still be moving into its restored frame; look once now and once later.
-                if notification == kAXFocusedWindowChangedNotification { self.adoptWindowOnQueue(element) }
+                if notification == kAXFocusedWindowChangedNotification {
+                    self.adoptWindowOnQueue(element)
+                    // The window the user turns to: its frame now is where un-maximizing it should bring it back.
+                    self.noteFocusedFrame(element)
+                }
                 self.queue.asyncAfter(deadline: .now() + .milliseconds(350)) { self.adoptWindowOnQueue(element) }
                 if notification == kAXFocusedWindowChangedNotification {
                     // Focus moved to another window of an app Multisway watches: mark it in its stack. Only while
@@ -80,6 +84,7 @@ extension WindowController {
             }
             if notification == kAXUIElementDestroyedNotification {
                 self.trace("AX destroyed: pid \(self.windows[id]?.pid ?? 0)")
+                if let window = self.windows[id] { self.lastNormal.forget(self.key(window)) }
                 self.pendingRecovery.insert(id)
                 // While the screen is locked windows can report themselves gone; a real close is caught by the
                 // `.closed` read that follows.
@@ -121,6 +126,7 @@ extension WindowController {
         case .frame(let observed):
             guard displaysAreReady else { return nil }
             unshown.remove(id)
+            recordNormal(window, frame: observed)
             let wasResized = stacks.member(id)?.isResized == true
             if dragTarget?.window.matches(window) == true || edgeResize?.id == id
                 || pointerResize?.window.matches(window) == true
@@ -253,6 +259,7 @@ extension WindowController {
         refusals[id] = nil
         restoreFrames[id] = nil
         zoneReturns[id] = nil
+        acceptedFull.remove(id)
         verifiedFrames[id] = nil
         ownWrites[id] = nil
         unshown.remove(id)

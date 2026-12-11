@@ -190,6 +190,8 @@ extension WindowController {
             report("Focus a standard window before maximizing it.")
             return
         }
+        // Where it is now, before it is maximized: where un-maximizing it brings it back.
+        recordNormal(focused, frame: current)
         // Stack maximized windows: the window joins (or leaves) its display's whole-screen stack. Not for an app
         // left alone, which is maximized as before.
         if stacksMaximized, let layout = layout ?? settledLayouts, !AppExceptions.excludes(pid: focused.pid, .snapping) {
@@ -207,7 +209,7 @@ extension WindowController {
                 let back = maximizeReturns.remove(at: index).frame
                 _ = place(focused, from: current, at: back, rollback: false)
             } else if fromTitleBar, member == nil {
-                _ = place(focused, from: current, at: MaximizedStacks.leaveFrame(restoreSize: nil, usable: full), rollback: false)
+                _ = place(focused, from: current, at: takeReturnFrame(for: focused, id: nil, usable: full), rollback: false)
             } else {
                 report("This window already fills the screen.")
             }
