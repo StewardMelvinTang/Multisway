@@ -69,12 +69,10 @@ enum AppAppearance: String, CaseIterable {
     }
 }
 
+/// Whether to cut animations: the macOS Reduce Motion setting (Accessibility → Display). Multisway has no
+/// setting of its own for this any more.
 enum MotionPreference {
-    static let key = "reduceMotion"
-
-    static var reduce: Bool {
-        UserDefaults.standard.bool(forKey: key) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    }
+    static var reduce: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 }
 
 /// Adds a standard window to a zone's stack, without moving it, when its frame already
@@ -300,112 +298,19 @@ enum RestoreStacksPreference {
     }
 }
 
-/// Apps Multisway's snapping and stacks leave alone, by bundle identifier. Stored as JSON in UserDefaults.
-/// Moving and resizing from anywhere has its own list (`PointerExclusions`).
-enum AppExclusions {
-    enum Rule: String, Codable, CaseIterable, Sendable {
-        /// Never snapped, moved into zones or stacked, by any command or drag.
-        case snapping
-        /// Can be snapped by hand, but never added to a stack automatically.
-        case autoJoin
+/// Apps Multisway leaves alone (`AppException`), as Settings → Snapping & Movement → App Exceptions lists them.
+enum AppExceptions {
+    static func load() -> [AppException] { AppExceptionStore.load(from: .standard) }
 
-        var label: String {
-            switch self {
-            case .snapping: "Ignore completely"
-            case .autoJoin: "No automatic stacking"
-            }
-        }
-    }
+    static func save(_ entries: [AppException]) { AppExceptionStore.save(entries, to: .standard) }
 
-    struct Entry: Codable, Hashable, Identifiable, Sendable {
-        var bundleID: String
-        var name: String
-        var rule: Rule
-        var id: String { bundleID }
-    }
-
-    /// One stored entry. Before the lists were separated, this list also held
-    /// "Don’t move or resize from anywhere"; `PointerExclusions` takes those over.
-    private struct StoredEntry: Codable {
-        var bundleID: String
-        var name: String
-        var rule: String
-    }
-
-    static let key = "appExclusions"
-    static let legacyPointerRule = "pointerGestures"
-
-    static func load() -> [Entry] {
-        PointerExclusions.migrateIfNeeded()
-        return stored().compactMap { entry in
-            Rule(rawValue: entry.rule).map { Entry(bundleID: entry.bundleID, name: entry.name, rule: $0) }
-        }
-    }
-
-    static func save(_ entries: [Entry]) {
-        let stored = entries.map { StoredEntry(bundleID: $0.bundleID, name: $0.name, rule: $0.rule.rawValue) }
-        if let data = try? JSONEncoder().encode(stored) { UserDefaults.standard.set(data, forKey: key) }
-    }
-
-    /// Entries from the earlier format that belong to the move-from-anywhere list, removed from this one.
-    fileprivate static func takeLegacyPointerEntries() -> [PointerExclusions.Entry] {
-        let entries = stored()
-        let legacy = entries.filter { $0.rule == legacyPointerRule }
-        guard !legacy.isEmpty else { return [] }
-        let kept = entries.filter { $0.rule != legacyPointerRule }
-        if let data = try? JSONEncoder().encode(kept) { UserDefaults.standard.set(data, forKey: key) }
-        return legacy.map { PointerExclusions.Entry(bundleID: $0.bundleID, name: $0.name) }
-    }
-
-    private static func stored() -> [StoredEntry] {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let entries = try? JSONDecoder().decode([StoredEntry].self, from: data) else { return [] }
-        return entries
-    }
-
-    /// True when the app is excluded from `rule`. An app that is never snapped is never auto-joined either.
-    static func excludes(_ bundleID: String?, _ rule: Rule) -> Bool {
+    static func excludes(_ bundleID: String?, _ kind: AppException.Kind) -> Bool {
         guard let bundleID, let entry = load().first(where: { $0.bundleID == bundleID }) else { return false }
-        return entry.rule == rule || entry.rule == .snapping
+        return entry.excludes(kind)
     }
 
-    static func excludes(pid: pid_t, _ rule: Rule) -> Bool {
-        excludes(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier, rule)
-    }
-}
-
-/// Apps whose windows are not moved or resized from anywhere (the hold keys plus a drag inside the
-/// window), for apps that use those keys and clicks themselves. Separate from `AppExclusions`: an app
-/// can be left out of one, the other, or both.
-enum PointerExclusions {
-    struct Entry: Codable, Hashable, Identifiable, Sendable {
-        var bundleID: String
-        var name: String
-        var id: String { bundleID }
-    }
-
-    static let key = "pointerExclusions"
-
-    static func load() -> [Entry] {
-        migrateIfNeeded()
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return [] }
-        return entries
-    }
-
-    static func save(_ entries: [Entry]) {
-        if let data = try? JSONEncoder().encode(entries) { UserDefaults.standard.set(data, forKey: key) }
-    }
-
-    /// Moves "Don’t move or resize from anywhere" entries out of the older combined list, once.
-    static func migrateIfNeeded() {
-        guard UserDefaults.standard.object(forKey: key) == nil else { return }
-        save(AppExclusions.takeLegacyPointerEntries())
-    }
-
-    static func excludes(pid: pid_t) -> Bool {
-        guard let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else { return false }
-        return load().contains { $0.bundleID == bundleID }
+    static func excludes(pid: pid_t, _ kind: AppException.Kind) -> Bool {
+        excludes(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier, kind)
     }
 }
 

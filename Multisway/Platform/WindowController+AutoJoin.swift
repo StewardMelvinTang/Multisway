@@ -18,7 +18,7 @@ extension WindowController {
         let targets = (pids ?? NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular && !$0.isHidden && $0.processIdentifier != own }
             .map(\.processIdentifier))
-            .filter { !AppExclusions.excludes(pid: $0, .autoJoin) }
+            .filter { !AppExceptions.excludes(pid: $0, .autoJoin) }
         guard !targets.isEmpty else { return }
         let revision = displayState.withLock { $0.revision }
         queue.asyncAfter(deadline: .now() + .milliseconds(delay)) {
@@ -34,7 +34,7 @@ extension WindowController {
               displaysAreReady, ProcessInfo.processInfo.systemUptime >= sessionSettlingUntil,
               dragTarget == nil, nativeDrag == nil, edgeResize == nil, pointerResize == nil else { return }
         var pid: pid_t = 0
-        guard AXUIElementGetPid(element, &pid) == .success, !AppExclusions.excludes(pid: pid, .autoJoin),
+        guard AXUIElementGetPid(element, &pid) == .success, !AppExceptions.excludes(pid: pid, .autoJoin),
               !windows.values.contains(where: { CFEqual($0.element, element) }),
               permissionAvailable(),
               let window = standardWindow(element, pid: pid),
