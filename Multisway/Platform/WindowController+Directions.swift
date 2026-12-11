@@ -181,7 +181,10 @@ extension WindowController {
 
     /// Fills the display's usable area; run again to return. A snapped window returns to its zone and
     /// is left out of stack switching while maximized. A loose window returns to where it was.
-    func toggleMaximize(_ focused: Window?, displays: [WindowDisplay], layout: DisplayLayouts? = nil) {
+    /// `fromTitleBar`: a green-button click or title-bar double-click Multisway took over. A window that already fills
+    /// the screen with nothing to return to then gets a frame of its own (`MaximizedStacks.leaveFrame`), since the
+    /// click itself never reached the app.
+    func toggleMaximize(_ focused: Window?, displays: [WindowDisplay], layout: DisplayLayouts? = nil, fromTitleBar: Bool = false) {
         guard let focused, case .frame(let current) = frame(of: focused),
               let display = display(for: current, in: displays) else {
             report("Focus a standard window before maximizing it.")
@@ -203,6 +206,8 @@ extension WindowController {
             } else if let index = maximizeReturns.lastIndex(where: { $0.window.matches(focused) }) {
                 let back = maximizeReturns.remove(at: index).frame
                 _ = place(focused, from: current, at: back, rollback: false)
+            } else if fromTitleBar, member == nil {
+                _ = place(focused, from: current, at: MaximizedStacks.leaveFrame(restoreSize: nil, usable: full), rollback: false)
             } else {
                 report("This window already fills the screen.")
             }

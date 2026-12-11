@@ -37,8 +37,8 @@ struct MaximizedWindowsSection: View {
             }
         }
         .onAppear(perform: refresh)
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in refresh() }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { _ in refresh() }
+        // Menu-bar tools get no launch or quit notification: follow the list of running apps instead.
+        .onReceive(NSWorkspace.shared.publisher(for: \.runningApplications)) { _ in refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
         .onChange(of: stackMaximized) { _, _ in actions.maximizedWindowsChanged() }
         .onChange(of: greenButton) { _, _ in actions.maximizedWindowsChanged() }

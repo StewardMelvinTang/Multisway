@@ -2171,7 +2171,16 @@ struct CoreChecks {
         precondition(MaximizedStacks.toggle(inScreenStack: false, returnZone: nil, hasReturnFrame: false, zoneFillsScreen: false) == .joinScreenStack)
         precondition(MaximizedStacks.toggle(inScreenStack: true, returnZone: single, hasReturnFrame: true, zoneFillsScreen: false) == .returnToZone(single))
         precondition(MaximizedStacks.toggle(inScreenStack: true, returnZone: nil, hasReturnFrame: true, zoneFillsScreen: false) == .returnToFrame)
-        precondition(MaximizedStacks.toggle(inScreenStack: true, returnZone: nil, hasReturnFrame: false, zoneFillsScreen: false) == .alreadyFull)
+        precondition(MaximizedStacks.toggle(inScreenStack: true, returnZone: nil, hasReturnFrame: false, zoneFillsScreen: false) == .leaveStack)
+        // Leaving with nothing to return to: the remembered size, centred, or three quarters of the screen when that
+        // size is the screen's own (a window that was already maximized when it joined).
+        let remembered = MaximizedStacks.leaveFrame(restoreSize: CGSize(width: 800, height: 600), usable: usable)
+        precondition(remembered.size == CGSize(width: 800, height: 600) && usable.contains(remembered)
+                     && abs(remembered.midX - usable.midX) <= 1 && abs(remembered.midY - usable.midY) <= 1)
+        let fallback = MaximizedStacks.leaveFrame(restoreSize: usable.size, usable: usable)
+        precondition(fallback.width == (usable.width * 0.75).rounded() && usable.contains(fallback))
+        precondition(!MaximizedStacks.fillsScreen(fallback, usable: usable))
+        precondition(MaximizedStacks.leaveFrame(restoreSize: nil, usable: usable) == fallback)
         precondition(MaximizedStacks.toggle(inScreenStack: false, returnZone: nil, hasReturnFrame: false, zoneFillsScreen: true) == .alreadyFull)
 
         // The stack itself: a zone's window moves into the whole-screen stack and keeps its size to restore.

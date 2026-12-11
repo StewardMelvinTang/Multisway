@@ -84,7 +84,11 @@ enum MaximizedStacks {
         case returnToZone(ZoneID)
         /// Back to the frame it had before (a window that wasn't in a zone), leaving the whole-screen stack.
         case returnToFrame
-        /// Nothing to go back to.
+        /// A whole-screen member with nothing remembered to go back to (it was already maximized when it joined, or
+        /// Multisway relaunched since): it leaves the stack at a frame of its own (`leaveFrame`), so the command,
+        /// and the green button, never dead-end on a maximized window.
+        case leaveStack
+        /// In a zone that already is the whole screen (the Full Screen layout): nothing to do.
         case alreadyFull
     }
 
@@ -95,9 +99,23 @@ enum MaximizedStacks {
     static func toggle(inScreenStack: Bool, returnZone: ZoneID?, hasReturnFrame: Bool, zoneFillsScreen: Bool) -> Toggle {
         if inScreenStack {
             if let returnZone { return .returnToZone(returnZone) }
-            return hasReturnFrame ? .returnToFrame : .alreadyFull
+            return hasReturnFrame ? .returnToFrame : .leaveStack
         }
         return zoneFillsScreen ? .alreadyFull : .joinScreenStack
+    }
+
+    /// Where a maximized window goes when it leaves with nothing to return to: its remembered size (`restoreSize`)
+    /// centred on the usable area, when that is clearly smaller than the screen; otherwise three quarters of the
+    /// usable area, centred.
+    static func leaveFrame(restoreSize: CGSize?, usable: CGRect) -> CGRect {
+        var size = CGSize(width: (usable.width * 0.75).rounded(), height: (usable.height * 0.75).rounded())
+        if let restoreSize, restoreSize.width >= 120, restoreSize.height >= 80,
+           restoreSize.width <= usable.width, restoreSize.height <= usable.height,
+           !fillsScreen(CGRect(origin: usable.origin, size: restoreSize), usable: usable) {
+            size = restoreSize
+        }
+        return CGRect(x: (usable.midX - size.width / 2).rounded(), y: (usable.midY - size.height / 2).rounded(),
+                      width: size.width, height: size.height)
     }
 }
 

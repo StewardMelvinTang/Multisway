@@ -68,6 +68,12 @@ extension WindowController {
             } else {
                 _ = place(focused, from: current, at: back, rollback: false)
             }
+        case .leaveStack:
+            let back = MaximizedStacks.leaveFrame(restoreSize: member?.restoreSize, usable: display.usableBounds)
+            if let id {
+                leaveStack(focused, id: id, from: current, to: back, on: display,
+                           reason: "un-maximized with nothing to return to (Maximize)")
+            }
         case .alreadyFull:
             report("This window already fills the screen.")
         }
@@ -100,8 +106,9 @@ extension WindowController {
                             place: (frame: CGRect, display: WindowDisplay), answered: Bool) -> Bool {
         let usable = place.display.usableBounds
         if zone.isScreen {
-            guard MaximizedStacks.leaves(observed, usable: usable, answered: answered,
-                                         isFullScreen: isFullScreen(window)) else { return false }
+            // In native full screen (its own Space) it stays as it is until it comes back: nothing is fitted.
+            if isFullScreen(window) { return true }
+            guard MaximizedStacks.leaves(observed, usable: usable, answered: answered, isFullScreen: false) else { return false }
             let back = zoneReturns.removeValue(forKey: id)
             let restoreSize = stacks.member(id)?.restoreSize ?? observed.size
             remove(id, reason: "no longer fills the screen (un-maximized, resized or moved)")
@@ -255,10 +262,13 @@ extension WindowController {
 
     // MARK: Clicks on the title bar (Green button maximizes, Double-click title bar to maximize)
 
+    static let hitQueue = DispatchQueue(label: "com.multisway.title-bar-hit", qos: .userInteractive)
+
     /// What is under a press at `point` (Quartz coordinates) in app `pid`'s window: asked of the app's own
-    /// element (the system-wide lookup can assert off the main thread), with short timeouts. On the worker queue.
+    /// element (the system-wide lookup can assert off the main thread), with short timeouts. Touches no state.
     func titleBarHit(at point: CGPoint, pid: pid_t, completion: @escaping @MainActor @Sendable (TitleBarClick.Hit?) -> Void) {
-        queue.async {
+        // Its own queue: a placement waiting on the worker must not hold a click back past `holdLimit`. Reads only.
+        Self.hitQueue.async {
             var result: TitleBarClick.Hit?
             defer {
                 let hit = result
@@ -320,7 +330,7 @@ extension WindowController {
                 self.log.notice("Title bar: ⌥-click on the green button of pid \(pid, privacy: .public)'s window: native full screen")
             case .maximize:
                 guard let window = self.standardWindow(windowElement, pid: pid) else { return }
-                self.toggleMaximize(window, displays: displays, layout: layout)
+                self.toggleMaximize(window, displays: displays, layout: layout, fromTitleBar: true)
                 _ = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
                 _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
                 if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
