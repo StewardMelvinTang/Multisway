@@ -138,7 +138,7 @@ extension WindowController {
             app.activationPolicy == .regular && app.processIdentifier != own
                 && (pids?.contains(app.processIdentifier) ?? true)
                 && (app.bundleIdentifier.map(wanted.contains) == true || wantedPIDs.contains(app.processIdentifier))
-                && !AppExclusions.excludes(pid: app.processIdentifier, .snapping)
+                && !AppExceptions.excludes(pid: app.processIdentifier, .snapping)
         }
         guard !apps.isEmpty else { return }
 
