@@ -10,27 +10,32 @@ extension WindowController {
 
     func observe(_ window: Window) {
         let context = Unmanaged.passUnretained(self).toOpaque()
-        if observers[window.pid] == nil {
-            var observer: AXObserver?
-            let result = AXObserverCreate(window.pid, { _, element, notification, context in
-                guard let context else { return }
-                let controller = Unmanaged<WindowController>.fromOpaque(context).takeUnretainedValue()
-                controller.receive(element, notification: notification as String)
-            }, &observer)
-            guard result == .success, let observer else { return }
-            observers[window.pid] = observer
-            CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
-            let app = application(window.pid)
-            for notification in [kAXWindowMovedNotification, kAXWindowResizedNotification, kAXFocusedWindowChangedNotification,
-                                 kAXWindowCreatedNotification] {
-                _ = AXObserverAddNotification(observer, app, notification as CFString, context)
-            }
-        }
-
-        guard let observer = observers[window.pid] else { return }
+        guard let observer = appObserver(for: window.pid) else { return }
         for notification in Self.windowNotifications {
             _ = AXObserverAddNotification(observer, window.element, notification as CFString, context)
         }
+    }
+
+    /// The app's observer, created on first use with its app-level notifications: any of its windows moving,
+    /// resizing, being created or taking the focus.
+    func appObserver(for pid: pid_t) -> AXObserver? {
+        if let observer = observers[pid] { return observer }
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        var observer: AXObserver?
+        let result = AXObserverCreate(pid, { _, element, notification, context in
+            guard let context else { return }
+            let controller = Unmanaged<WindowController>.fromOpaque(context).takeUnretainedValue()
+            controller.receive(element, notification: notification as String)
+        }, &observer)
+        guard result == .success, let observer else { return nil }
+        observers[pid] = observer
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        let app = application(pid)
+        for notification in [kAXWindowMovedNotification, kAXWindowResizedNotification, kAXFocusedWindowChangedNotification,
+                             kAXWindowCreatedNotification] {
+            _ = AXObserverAddNotification(observer, app, notification as CFString, context)
+        }
+        return observer
     }
 
     func receive(_ element: AXUIElement, notification: String) {
@@ -66,7 +71,13 @@ extension WindowController {
                 }
                 return
             }
-            guard let id = self.windows.first(where: { CFEqual($0.value.element, element) })?.key else { return }
+            guard let id = self.windows.first(where: { CFEqual($0.value.element, element) })?.key else {
+                // A window that isn't in a stack moved or resized: it may have been maximized.
+                if notification == kAXWindowMovedNotification || notification == kAXWindowResizedNotification {
+                    self.considerMaximized(element)
+                }
+                return
+            }
             if notification == kAXUIElementDestroyedNotification {
                 self.trace("AX destroyed: pid \(self.windows[id]?.pid ?? 0)")
                 self.pendingRecovery.insert(id)
@@ -147,6 +158,12 @@ extension WindowController {
             let zone = stacks.zone(of: id)
             let place = zone.flatMap(zonePlace)
             let answered = answersOwnWrite(id, observed: observed, zone: place?.frame)
+            // Maximized windows: a zone's window that now fills the screen moves to the whole-screen stack, and a
+            // whole-screen window that no longer does leaves it.
+            if let zone, let place, stacks.member(id)?.frame.matchesWindowFrame(observed) == false,
+               reconcileMaximized(id, window: window, observed: observed, zone: zone, place: place, answered: answered) {
+                return stacks.member(id)?.isResized == false ? observed : nil
+            }
             let outcome = stacks.reconcile(id, observedFrame: observed, zoneFrame: place?.frame, movedByUser: byUser,
                                            answered: answered,
                                            maximum: limit(for: id)?.maximum ?? CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
@@ -235,6 +252,7 @@ extension WindowController {
         overflowRefits[id] = nil
         refusals[id] = nil
         restoreFrames[id] = nil
+        zoneReturns[id] = nil
         verifiedFrames[id] = nil
         ownWrites[id] = nil
         unshown.remove(id)
@@ -246,7 +264,7 @@ extension WindowController {
         guard let window = windows.removeValue(forKey: id) else { return }
         notifyStackChanged()
         guard let observer = observers[window.pid] else { return }
-        if windows.values.contains(where: { $0.pid == window.pid }) {
+        if windows.values.contains(where: { $0.pid == window.pid }) || window.pid == watchedApp {
             for notification in Self.windowNotifications {
                 _ = AXObserverRemoveNotification(observer, window.element, notification as CFString)
             }

@@ -25,6 +25,8 @@ extension WindowController {
 
     func snap(_ focused: Window, from original: CGRect, to region: SnapRegion,
                       display: WindowDisplay, restoreSize: CGSize, motionRevision: Int?, interactive: Bool = false) {
+        // With Stack maximized windows on, a span over every zone is the display's whole-screen stack.
+        let region = stackRegion(for: region)
         guard region.id.display == display.id, !region.frame.isEmpty else { return }
         guard allowsSnapping(focused.pid) else { return }
         let existingID = id(for: focused)
@@ -292,9 +294,11 @@ extension WindowController {
         if !pendingOnly {
             for source in stacks.occupiedZones {
                 let display = displays.first { $0.id == source.display } ?? primary
-                let fallback = layout.layout(for: display.id).destination(
+                let destination = layout.layout(for: display.id).destination(
                     for: source, on: display.id, from: settledLayouts?.layout(for: source.display)
                 )
+                let fallback = MaximizedStacks.stackZone(for: destination, layoutKeys: layout.layout(for: display.id).zones.map(\.id),
+                                                         enabled: stacksMaximized)
                 if source != fallback {
                     pendingRecovery.formUnion(stacks.members(in: source).map(\.id))
                     stacks.moveStack(from: source, to: fallback, preferIncomingSelection: source.display != display.id)

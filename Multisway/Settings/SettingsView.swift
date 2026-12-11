@@ -86,6 +86,7 @@ struct SettingsActions {
     var stackStyleChanged: () -> Void = {}
     var editLayouts: () -> Void = {}
     var showWelcome: () -> Void = {}
+    var maximizedWindowsChanged: () -> Void = {}
 }
 
 struct SettingsView: View {
@@ -440,6 +441,7 @@ private struct StacksPane: View {
                     .disabled(!showAutomaticStackBar && stackStyle != .tabBar)
                 Footnote("A speaker shows on apps playing sound.")
             }
+            MaximizedWindowsSection(actions: actions)
             Section("Pill") {
                 Picker("Position", selection: $pillPosition) {
                     ForEach(StackPillPlacement.Position.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }

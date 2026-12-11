@@ -827,6 +827,10 @@ extension WindowController {
                 return
             }
             let current = layout.layout(for: zone.display)
+            guard !zone.isScreen else {
+                refuse("Not available for a maximized window.")
+                return
+            }
             guard zone.keys.count == 1, let key = zone.keys.first else {
                 refuse("Not available for a window across several zones.")
                 return

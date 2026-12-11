@@ -1,0 +1,335 @@
+import AppKit
+@preconcurrency import ApplicationServices
+import os
+
+// Stack maximized windows (Settings → Window Stacks → Maximized Windows). A window that fills its display's
+// usable area joins that display's whole-screen stack (`ZoneID.screen`), however it got there: ⌃⌥↩, the green
+// button, a title-bar double-click, macOS Fill, or another window tool. The stack is an ordinary stack whose
+// zone is the whole usable area (`WindowLayout.region`), so tabs, switching, refits, display recovery and saved
+// stacks work as for a zone. The decisions are in `MaximizedStacks` (Core); this applies them to real windows.
+//
+// What is watched, all on events: the windows already in stacks (their own notifications), and, while the
+// setting is on, the app in front (`watchFrontmostApp`). Nothing polls.
+extension WindowController {
+    var stacksMaximized: Bool { MaximizedWindowsPreference.stacksMaximized }
+
+    // MARK: Maximize / Return to Zone
+
+    /// ⌃⌥↩ (and the green button, and a title-bar double-click) with Stack maximized windows on. A window in a zone
+    /// goes to the whole-screen stack and remembers its zone; pressed again it goes back into that zone's stack.
+    /// A loose window fills the screen and joins the stack, and goes back to where it was.
+    func toggleMaximizeStacked(_ focused: Window, current: CGRect, display: WindowDisplay, layout: DisplayLayouts) {
+        let id = id(for: focused)
+        let zone = id.flatMap { stacks.zone(of: $0) }
+        let member = id.flatMap { stacks.member($0) }
+        let returnZone = id.flatMap { zoneReturns[$0] }.flatMap { zone -> ZoneID? in
+            region(of: zone, layout: layout) != nil ? zone : nil
+        }
+        let zoneFillsScreen = zone.map { zone in
+            !zone.isScreen && (region(of: zone, layout: layout).map {
+                MaximizedStacks.fillsScreen($0.region.frame, usable: $0.display.usableBounds)
+            } ?? false)
+        } ?? false
+        let hasReturnFrame = maximizeReturns.contains { $0.window.matches(focused) }
+        switch MaximizedStacks.toggle(inScreenStack: zone?.isScreen == true, returnZone: returnZone,
+                                      hasReturnFrame: hasReturnFrame, zoneFillsScreen: zoneFillsScreen) {
+        case .joinScreenStack:
+            if zone == nil {
+                maximizeReturns.removeAll { $0.window.matches(focused) }
+                maximizeReturns.append((focused, current))
+                if maximizeReturns.count > 24 { maximizeReturns.removeFirst() }
+            }
+            let screen = ZoneID.screen(display.id)
+            let region = SnapRegion(id: screen, frame: display.usableBounds, title: "Whole Screen")
+            snap(focused, from: current, to: region, display: display,
+                 restoreSize: member?.restoreSize ?? current.size, motionRevision: nil)
+            guard let joined = self.id(for: focused), stacks.zone(of: joined) == screen else { return }
+            if let zone, zone != screen {
+                zoneReturns[joined] = zone
+                if stacks.selectedWindow(in: zone) == nil,
+                   let next = stacks.candidate(in: zone, from: nil, direction: .next, skipping: []) {
+                    stacks.select(next, in: zone)
+                }
+            }
+            log.notice("Maximized: pid \(focused.pid, privacy: .public)'s window joined the whole-screen stack of its display\(zone.map { " from \($0.keys.joined(separator: "+"))" } ?? "", privacy: .public)")
+            notifyStackChanged()
+        case .returnToZone(let back):
+            guard let id, let place = region(of: back, layout: layout) else { return }
+            zoneReturns[id] = nil
+            snap(focused, from: current, to: place.region, display: place.display,
+                 restoreSize: member?.restoreSize ?? current.size, motionRevision: nil)
+            log.notice("Maximized: pid \(focused.pid, privacy: .public)'s window went back to \(back.keys.joined(separator: "+"), privacy: .public)")
+        case .returnToFrame:
+            guard let index = maximizeReturns.lastIndex(where: { $0.window.matches(focused) }) else { return }
+            let back = maximizeReturns.remove(at: index).frame
+            if let id {
+                leaveStack(focused, id: id, from: current, to: back, on: self.display(for: back, in: settledDisplays),
+                           reason: "returned to where it was (Maximize)")
+            } else {
+                _ = place(focused, from: current, at: back, rollback: false)
+            }
+        case .alreadyFull:
+            report("This window already fills the screen.")
+        }
+    }
+
+    /// A zone (or the whole-screen stack) as it is now on its display.
+    func region(of zone: ZoneID, layout: DisplayLayouts) -> (region: SnapRegion, display: WindowDisplay)? {
+        guard let display = settledDisplays.first(where: { $0.id == zone.display }),
+              let region = layout.layout(for: display.id).region(zone, in: display.usableBounds),
+              !region.frame.isEmpty else { return nil }
+        return (region, display)
+    }
+
+    /// The stack a snap into `region` joins: with the setting on, a span over every zone of its display's layout
+    /// is the whole-screen stack (`MaximizedStacks.stackZone`).
+    func stackRegion(for region: SnapRegion) -> SnapRegion {
+        guard region.id.keys.count > 1, let layout = settledLayouts else { return region }
+        let keys = layout.layout(for: region.id.display).zones.map(\.id)
+        let id = MaximizedStacks.stackZone(for: region.id, layoutKeys: keys, enabled: stacksMaximized)
+        return id == region.id ? region : SnapRegion(id: id, frame: region.frame, title: "Whole Screen")
+    }
+
+    // MARK: Membership
+
+    /// Called by `reconcile` for a member seen away from its member frame. Returns true when this handled it:
+    /// a zone's member that something maximized moved to the whole-screen stack, or a whole-screen member that
+    /// no longer fills the screen left it (and rejoined the zone it came from, or another display's whole-screen
+    /// stack, when it now fills that).
+    func reconcileMaximized(_ id: WindowID, window: Window, observed: CGRect, zone: ZoneID,
+                            place: (frame: CGRect, display: WindowDisplay), answered: Bool) -> Bool {
+        let usable = place.display.usableBounds
+        if zone.isScreen {
+            guard MaximizedStacks.leaves(observed, usable: usable, answered: answered,
+                                         isFullScreen: isFullScreen(window)) else { return false }
+            let back = zoneReturns.removeValue(forKey: id)
+            let restoreSize = stacks.member(id)?.restoreSize ?? observed.size
+            remove(id, reason: "no longer fills the screen (un-maximized, resized or moved)")
+            if let back, let home = zonePlace(back), StackFrames.isPlaced(observed, zone: home.frame) {
+                let rejoined = WindowID()
+                windows[rejoined] = window
+                observe(window)
+                stacks.place(rejoined, in: back, frame: observed, restoreSize: restoreSize)
+                log.notice("Maximized: pid \(window.pid, privacy: .public)'s window is back on \(back.keys.joined(separator: "+"), privacy: .public) and rejoined its stack")
+            } else if let other = settledDisplays.first(where: {
+                $0.id != place.display.id && MaximizedStacks.fillsScreen(observed, usable: $0.usableBounds)
+            }) {
+                joinScreenStack(window, frame: observed, display: other, restoreSize: restoreSize)
+            }
+            notifyStackChanged()
+            return true
+        }
+        guard stacksMaximized,
+              MaximizedStacks.movesToScreen(observed, zone: place.frame, usable: usable, isFullScreen: false,
+                                            answered: answered, enabled: true),
+              !isFullScreen(window), !AppExclusions.excludes(pid: window.pid, .autoJoin) else { return false }
+        let screen = ZoneID.screen(place.display.id)
+        zoneReturns[id] = zone
+        stacks.place(id, in: screen, frame: observed)
+        if stacks.selectedWindow(in: zone) == nil,
+           let next = stacks.candidate(in: zone, from: nil, direction: .next, skipping: []) {
+            stacks.select(next, in: zone)
+        }
+        log.notice("Maximized: pid \(window.pid, privacy: .public)'s window in \(zone.keys.joined(separator: "+"), privacy: .public) fills the screen now; it moved to the whole-screen stack")
+        notifyStackChanged()
+        return true
+    }
+
+    func isFullScreen(_ window: Window) -> Bool {
+        attribute(window.element, "AXFullScreen", as: Bool.self) == true
+    }
+
+    /// Adds a window that isn't in a stack to `display`'s whole-screen stack, where it is.
+    func joinScreenStack(_ window: Window, frame: CGRect, display: WindowDisplay, restoreSize: CGSize? = nil) {
+        let id = WindowID()
+        windows[id] = window
+        observe(window)
+        stacks.place(id, in: .screen(display.id), frame: frame, restoreSize: restoreSize ?? frame.size)
+        log.notice("Maximized: pid \(window.pid, privacy: .public)'s window fills the screen; it joined the whole-screen stack")
+    }
+
+    /// Whether an untracked window at `frame` on `display` joins its whole-screen stack (`MaximizedStacks.joins`).
+    func screenStack(for window: Window, frame: CGRect, on display: WindowDisplay, layout: DisplayLayouts) -> ZoneID? {
+        guard stacksMaximized, !AppExclusions.excludes(pid: window.pid, .autoJoin), !debugExcludes(window.pid) else { return nil }
+        let zones = layout.layout(for: display.id).geometry(in: display.usableBounds).zones.map(\.frame)
+        guard MaximizedStacks.joins(frame, usable: display.usableBounds, isFullScreen: isFullScreen(window),
+                                    zones: zones, enabled: true) else { return nil }
+        return .screen(display.id)
+    }
+
+    /// Debug builds: while the command runner drives test apps, every other app's windows are left alone.
+    func debugExcludes(_ pid: pid_t) -> Bool {
+        #if DEBUG
+        let testApps = Set(["MultiswayDebugPID", "MultiswayDebugPID2", "MultiswayDebugPID3"]
+            .map { pid_t(LaunchArguments.current.integer(forKey: $0)) }.filter { $0 > 0 })
+        return !testApps.isEmpty && !testApps.contains(pid)
+        #else
+        return false
+        #endif
+    }
+
+    // MARK: Windows maximized outside Multisway
+
+    /// A window that isn't in a stack moved or resized (its app is watched): looked at once it has settled, since
+    /// macOS and other tools animate a maximize.
+    func considerMaximized(_ element: AXUIElement) {
+        guard stacksMaximized else { return }
+        if !maximizeCandidates.contains(where: { CFEqual($0, element) }) {
+            maximizeCandidates.append(element)
+            if maximizeCandidates.count > 16 { maximizeCandidates.removeFirst() }
+        }
+        guard !maximizeCheckScheduled else { return }
+        maximizeCheckScheduled = true
+        queue.asyncAfter(deadline: .now() + .milliseconds(300)) {
+            self.maximizeCheckScheduled = false
+            let candidates = self.maximizeCandidates
+            self.maximizeCandidates.removeAll()
+            var joined = false
+            for element in candidates where self.adoptMaximized(element) { joined = true }
+            if joined { self.notifyStackChanged() }
+        }
+    }
+
+    private func adoptMaximized(_ element: AXUIElement) -> Bool {
+        guard stacksMaximized, let layout = settledLayouts, !settledDisplays.isEmpty, displaysAreReady,
+              ProcessInfo.processInfo.systemUptime >= sessionSettlingUntil, !screenLocked,
+              dragTarget == nil, nativeDrag == nil, edgeResize == nil, pointerResize == nil else { return false }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(element, &pid) == .success,
+              !windows.values.contains(where: { CFEqual($0.element, element) }), permissionAvailable(),
+              let window = standardWindow(element, pid: pid), let frame = readFrame(of: window),
+              let display = display(for: frame, in: settledDisplays),
+              screenStack(for: window, frame: frame, on: display, layout: layout) != nil else { return false }
+        joinScreenStack(window, frame: frame, display: display)
+        return true
+    }
+
+    /// Watches the app in front for windows that get maximized while Stack maximized windows is on: its app-level
+    /// move and resize notifications reach `receive`. The previous app in front stops being watched unless it has
+    /// stacked windows.
+    func watchFrontmostApp(_ pid: pid_t?) {
+        queue.async {
+            let wanted = self.stacksMaximized && pid != ProcessInfo.processInfo.processIdentifier ? pid : nil
+            guard wanted != self.watchedApp else { return }
+            let previous = self.watchedApp
+            self.watchedApp = wanted
+            if let previous { self.releaseObserverIfUnused(previous) }
+            if let wanted, self.permissionAvailable() { _ = self.appObserver(for: wanted) }
+        }
+    }
+
+    /// Stops observing an app that has no stacked windows and isn't the app being watched.
+    func releaseObserverIfUnused(_ pid: pid_t) {
+        guard pid != watchedApp, !windows.values.contains(where: { $0.pid == pid }),
+              let observer = observers.removeValue(forKey: pid) else { return }
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+    }
+
+    // MARK: The setting changing
+
+    /// Stack maximized windows was turned on or off. Off: every whole-screen stack lets its windows go where they
+    /// are (nothing moves), so Multisway behaves as before. On: spans over every zone become their display's
+    /// whole-screen stack, and windows that already fill the screen join (the app then scans as at launch).
+    func maximizedStacksChanged(frontmost: pid_t?) {
+        queue.async {
+            if self.stacksMaximized {
+                guard let layout = self.settledLayouts else { return }
+                for zone in self.stacks.occupiedZones where zone.keys.count > 1 {
+                    let keys = layout.layout(for: zone.display).zones.map(\.id)
+                    let target = MaximizedStacks.stackZone(for: zone, layoutKeys: keys, enabled: true)
+                    if target != zone { self.stacks.moveStack(from: zone, to: target) }
+                }
+            } else {
+                for zone in self.stacks.occupiedZones where zone.isScreen {
+                    for member in self.stacks.members(in: zone) {
+                        self.remove(member.id, reason: "Stack maximized windows was turned off")
+                    }
+                }
+                self.zoneReturns.removeAll()
+                self.maximizeCandidates.removeAll()
+            }
+            self.notifyStackChanged()
+        }
+        watchFrontmostApp(frontmost)
+    }
+
+    // MARK: Clicks on the title bar (Green button maximizes, Double-click title bar to maximize)
+
+    /// What is under a press at `point` (Quartz coordinates) in app `pid`'s window: asked of the app's own
+    /// element (the system-wide lookup can assert off the main thread), with short timeouts. On the worker queue.
+    func titleBarHit(at point: CGPoint, pid: pid_t, completion: @escaping @MainActor @Sendable (TitleBarClick.Hit?) -> Void) {
+        queue.async {
+            var result: TitleBarClick.Hit?
+            defer {
+                let hit = result
+                DispatchQueue.main.async { completion(hit) }
+            }
+            guard self.permissionAvailable() else { return }
+            let app = AXUIElementCreateApplication(pid)
+            _ = AXUIElementSetMessagingTimeout(app, 0.06)
+            var found: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &found) == .success,
+                  let element = found else { return }
+            _ = AXUIElementSetMessagingTimeout(element, 0.06)
+            var hit = TitleBarClick.Hit()
+            hit.role = self.attribute(element, kAXRoleAttribute, as: String.self)
+            hit.subrole = self.attribute(element, kAXSubroleAttribute, as: String.self)
+            hit.enabled = self.attribute(element, kAXEnabledAttribute, as: Bool.self) ?? true
+            let window = hit.role == kAXWindowRole ? element : self.attribute(element, kAXWindowAttribute, as: AXUIElement.self)
+            if let parent = self.attribute(element, kAXParentAttribute, as: AXUIElement.self) {
+                _ = AXUIElementSetMessagingTimeout(parent, 0.06)
+                hit.parentRole = self.attribute(parent, kAXRoleAttribute, as: String.self)
+            }
+            if let window {
+                _ = AXUIElementSetMessagingTimeout(window, 0.06)
+                hit.windowSubrole = self.attribute(window, kAXSubroleAttribute, as: String.self)
+                hit.windowIsFullScreen = self.attribute(window, "AXFullScreen", as: Bool.self) == true
+            }
+            result = hit
+        }
+    }
+
+    /// The click the tap took over: maximize the window under `point` through the same command as ⌃⌥↩
+    /// (`toggleMaximize`), or take it to native full screen (⌥-click on the green button). The window comes forward
+    /// too, as a click on it would bring it.
+    func performTitleBarClick(_ verdict: TitleBarClick.Verdict, at point: CGPoint, pid: pid_t, layout: DisplayLayouts,
+                              displays: [WindowDisplay]) {
+        let revision = displayState.withLock {
+            $0.inputRevision += 1
+            return $0.revision
+        }
+        queue.async {
+            self.focusGeneration += 1
+            self.commandDisplayRevision = revision
+            self.report(nil)
+            guard self.displaysAreCurrent, self.displaysAreReady, self.permissionAvailable() else { return }
+            if self.settledLayouts == nil || self.windows.isEmpty {
+                self.settledDisplays = displays
+                self.settledLayouts = layout
+            }
+            let app = AXUIElementCreateApplication(pid)
+            _ = AXUIElementSetMessagingTimeout(app, 0.25)
+            var found: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &found) == .success,
+                  let element = found,
+                  let windowElement = self.attribute(element, kAXRoleAttribute, as: String.self) == kAXWindowRole
+                    ? element : self.attribute(element, kAXWindowAttribute, as: AXUIElement.self) else { return }
+            switch verdict {
+            case .fullScreen:
+                _ = AXUIElementSetAttributeValue(windowElement, "AXFullScreen" as CFString, kCFBooleanTrue)
+                self.log.notice("Title bar: ⌥-click on the green button of pid \(pid, privacy: .public)'s window: native full screen")
+            case .maximize:
+                guard let window = self.standardWindow(windowElement, pid: pid) else { return }
+                self.toggleMaximize(window, displays: displays, layout: layout)
+                _ = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
+                _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
+                if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
+                    _ = NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+                }
+                self.log.notice("Title bar: click on pid \(pid, privacy: .public)'s window taken over: Maximize / Return to Zone")
+            case .pass, .swallow:
+                break
+            }
+        }
+    }
+}

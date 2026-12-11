@@ -43,6 +43,8 @@ extension MultiswayApp {
             // and put stacks' selected windows back over that app's other windows that came forward too.
             windows.followFocus(pid: pid)
             windows.keepStacksCovered(activated: pid)
+            // Stack maximized windows: the app in front is watched for a window that gets maximized.
+            windows.watchFrontmostApp(pid)
             checkExposureSoon()
         }
         refreshStackBar()
@@ -296,6 +298,7 @@ extension MultiswayApp {
         let active = layoutEditor == nil && sessionActive && screensAwake
         pointerMove.refresh(active: active)
         pointerResize.refresh(active: active)
+        titleBarClicks.refresh(active: active)
     }
 
     @objc func accessibilityDisplayOptionsChanged() {

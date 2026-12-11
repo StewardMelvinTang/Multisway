@@ -112,6 +112,11 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         self?.refreshStackBar()
     })
 
+    /// Green button maximizes and Double-click title bar to maximize (Settings → Window Stacks → Maximized Windows).
+    lazy var titleBarClicks = TitleBarClickMonitor(windows: windows, layout: { [weak self] in
+        self?.displayLayouts ?? DisplayLayouts()
+    })
+
     lazy var pointerResize = PointerResizeMonitor(windows: windows, onEnd: { [weak self] in
         self?.refreshStackBar()
     })
@@ -193,6 +198,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         EventAccess.logLaunch()
         MenuWatch.shared.start()
         rememberExternalApp(NSWorkspace.shared.frontmostApplication)
+        windows.watchFrontmostApp(NSWorkspace.shared.frontmostApplication?.processIdentifier)
         LaunchAtLogin.claimForThisCopy()
         StackAppearance.seedTabBarOpacity()
         let workspace = NSWorkspace.shared.notificationCenter
@@ -343,6 +349,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         dividers.setAutomaticEnabled(false)
         dividers.hide()
         pointerResize.stop()
+        titleBarClicks.stop()
     }
 
     func menuWillOpen(_ menu: NSMenu) {
