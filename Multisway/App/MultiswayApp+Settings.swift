@@ -73,8 +73,7 @@ extension MultiswayApp {
             window.center()
             settingsWindow = window
         }
-        window.makeKeyAndOrderFront(nil)
-        NSApplication.shared.activate()
+        present(window)
         refreshStackBar()
     }
 
