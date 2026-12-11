@@ -104,6 +104,46 @@ enum MaximizedStacks {
         return zoneFillsScreen ? .alreadyFull : .joinScreenStack
     }
 
+    /// What a green-button click or a title-bar double-click that Multisway took over does: it toggles. A window in a
+    /// whole-screen stack, or one that fills the screen anyway (maximized by another tool, macOS Fill, or before
+    /// Multisway saw it), is restored; any other window is maximized. ⌥ (green button only) is native full screen.
+    enum Click: Equatable, Sendable {
+        case maximize
+        case restore
+        case fullScreen
+    }
+
+    static func click(inScreenStack: Bool, fillsScreen: Bool, option: Bool) -> Click {
+        if option { return .fullScreen }
+        return inScreenStack || fillsScreen ? .restore : .maximize
+    }
+
+    /// Where a window that is un-maximized goes, when it isn't going back into a zone: the frame it had just before
+    /// Multisway maximized it (`remembered`), else its last normal frame seen (`lastNormal`, `LastNormalFrames`), else
+    /// `leaveFrame`. A remembered frame that itself fills the screen, or lies off `usable`'s display, is no use.
+    static func returnFrame(remembered: CGRect?, lastNormal: CGRect?, restoreSize: CGSize?, usable: CGRect) -> CGRect {
+        for candidate in [remembered, lastNormal].compactMap({ $0 })
+        where !fillsScreen(candidate, usable: usable) && candidate.intersects(usable) && candidate.width >= 120 && candidate.height >= 80 {
+            return candidate
+        }
+        return leaveFrame(restoreSize: restoreSize, usable: usable)
+    }
+
+    /// The window full-size frame a whole-screen member gets from another tool (Vorssaint, Supercharge, macOS Fill)
+    /// after Multisway placed it below the tab bar strip: the tool saw a window that wasn't quite maximized and
+    /// maximized it. Multisway accepts that frame as the member's and doesn't fit it back below the strip, so the two
+    /// never take turns moving the window; the tool's next click sees a maximized window and restores it, and the
+    /// window leaves the stack by the usual rule (`leaves`). Not a frame Multisway asked for itself (`answered`).
+    static func acceptsFullFrame(_ observed: CGRect, usable: CGRect, answered: Bool) -> Bool {
+        !answered && covers(observed, usable)
+    }
+
+    /// Whether an accepted full frame still holds: the member is still at the full usable area. Once it isn't (it
+    /// moved, or Multisway placed it), refits treat it as any member again.
+    static func keepsFullFrame(_ observed: CGRect, usable: CGRect) -> Bool {
+        covers(observed, usable)
+    }
+
     /// Where a maximized window goes when it leaves with nothing to return to: its remembered size (`restoreSize`)
     /// centred on the usable area, when that is clearly smaller than the screen; otherwise three quarters of the
     /// usable area, centred.
@@ -227,10 +267,24 @@ enum TitleBarTakeovers {
 
     /// The names of the tools among `running` (bundle IDs), in `tools` order, each once.
     static func running(_ running: [String]) -> [String] {
+        runningTools(running).map(\.name)
+    }
+
+    static func runningTools(_ running: [String]) -> [Tool] {
         tools.filter { tool in
             running.contains { tool.prefix ? $0.hasPrefix(tool.bundleID) : $0 == tool.bundleID }
-        }.map(\.name)
+        }
     }
+
+    /// The running tools Multisway still stands aside for: those the user hasn't marked as having turned their
+    /// green-button and double-click handling off (`overridden`: tools' `bundleID`s). When this is empty Multisway
+    /// takes the clicks over as if none were running.
+    static func blocking(_ running: [String], overridden: Set<String>) -> [String] {
+        runningTools(running).filter { !overridden.contains($0.bundleID) }.map(\.name)
+    }
+
+    /// The preference key that records the user's override for a tool.
+    static func overrideKey(_ tool: Tool) -> String { "titleBarTakeoverOverride.\(tool.bundleID)" }
 }
 
 /// macOS's own "Double-click a window's title bar to" (Desktop & Dock), read only.
@@ -259,5 +313,42 @@ enum MacDoubleClickAction: Equatable, Sendable {
         case .doNothing: "Do Nothing"
         case .macOSDefault: "macOS default"
         }
+    }
+}
+
+/// The last normal frame seen for each window: not maximized, not in full screen, on a display. A window that is
+/// un-maximized goes back there (`MaximizedStacks.returnFrame`) when Multisway didn't maximize it itself (another
+/// tool did, or it was already maximized when it joined). In memory only, bounded (`limit`, oldest first out), and
+/// forgotten when the window closes or its app quits. `Key` is the window's identity, never its title.
+struct LastNormalFrames<Key: Hashable> {
+    static var limit: Int { 64 }
+    private(set) var entries: [Key: (frame: CGRect, at: Double)] = [:]
+
+    /// Whether a frame is worth remembering as normal: not in full screen, at least 120 × 80, mostly on one of
+    /// `displays` (usable areas), and not filling that display's usable area.
+    static func isNormal(_ frame: CGRect, displays: [CGRect], isFullScreen: Bool) -> Bool {
+        guard !isFullScreen, frame.width >= 120, frame.height >= 80 else { return false }
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        guard let usable = displays.first(where: { $0.contains(center) }) else { return false }
+        return !MaximizedStacks.fillsScreen(frame, usable: usable)
+    }
+
+    /// Remembers `frame` for `key` when it is normal. Returns whether it did.
+    @discardableResult
+    mutating func record(_ frame: CGRect, for key: Key, at time: Double, displays: [CGRect], isFullScreen: Bool) -> Bool {
+        guard Self.isNormal(frame, displays: displays, isFullScreen: isFullScreen) else { return false }
+        entries[key] = (frame, time)
+        if entries.count > Self.limit, let oldest = entries.min(by: { $0.value.at < $1.value.at })?.key {
+            entries[oldest] = nil
+        }
+        return true
+    }
+
+    func frame(for key: Key) -> CGRect? { entries[key]?.frame }
+
+    mutating func forget(_ key: Key) { entries[key] = nil }
+
+    mutating func forget(where shouldForget: (Key) -> Bool) {
+        entries = entries.filter { !shouldForget($0.key) }
     }
 }

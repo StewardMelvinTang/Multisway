@@ -370,6 +370,12 @@ enum MaximizedWindowsPreference {
 
     static var greenButton: Bool { UserDefaults.standard.bool(forKey: greenButtonKey) }
     static var doubleClick: Bool { UserDefaults.standard.bool(forKey: doubleClickKey) }
+
+    /// Tools (by `TitleBarTakeovers.Tool.bundleID`) the user says no longer take over the green button or the
+    /// double-click: "I've turned this off in …". Kept per tool under `TitleBarTakeovers.overrideKey`.
+    static var overriddenTools: Set<String> {
+        Set(TitleBarTakeovers.tools.filter { UserDefaults.standard.bool(forKey: TitleBarTakeovers.overrideKey($0)) }.map(\.bundleID))
+    }
 }
 
 /// macOS's "Double-click a window's title bar to" (System Settings → Desktop & Dock), read only.

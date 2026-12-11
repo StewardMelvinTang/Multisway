@@ -46,6 +46,7 @@ struct CoreChecks {
         checkDisplayRecovery()
         checkMaximizedStacks()
         checkTitleBarClicks()
+        checkMaximizeToggle()
         print("Multisway geometry, stack, tab bar, drag, resize, hold key, stack memory, split, combine, screen lock and display recovery, maximized window and title-bar click checks passed.")
     }
 
@@ -2287,5 +2288,76 @@ struct CoreChecks {
         precondition(MacDoubleClickAction(action: "None", legacyMinimize: nil) == .doNothing)
         precondition(MacDoubleClickAction(action: nil, legacyMinimize: true) == .minimize)
         precondition(MacDoubleClickAction(action: nil, legacyMinimize: nil) == .macOSDefault)
+    }
+
+    static func checkMaximizeToggle() {
+        let usable = CGRect(x: 0, y: 38, width: 1512, height: 891)
+        let belowBar = StackFrames.windowFrame(zone: usable, style: .tabBar, members: 2)
+        let normal = CGRect(x: 200, y: 150, width: 900, height: 600)
+
+        // Our own green-button click or double-click toggles: a whole-screen member, or a window that fills the
+        // screen anyway, is restored; anything else is maximized; ⌥ is native full screen.
+        precondition(MaximizedStacks.click(inScreenStack: true, fillsScreen: false, option: false) == .restore)
+        precondition(MaximizedStacks.click(inScreenStack: false, fillsScreen: true, option: false) == .restore)
+        precondition(MaximizedStacks.click(inScreenStack: false, fillsScreen: false, option: false) == .maximize)
+        precondition(MaximizedStacks.click(inScreenStack: true, fillsScreen: true, option: true) == .fullScreen)
+        precondition(MaximizedStacks.click(inScreenStack: false, fillsScreen: false, option: true) == .fullScreen)
+        // A member below the strip is not the full frame, but it is in the stack: restored, not maximized again.
+        precondition(MaximizedStacks.fillsScreen(belowBar, usable: usable))
+
+        // Where it goes: the frame from before Multisway maximized it, else the last normal frame, else the fallback.
+        precondition(MaximizedStacks.returnFrame(remembered: normal, lastNormal: nil, restoreSize: nil, usable: usable) == normal)
+        let earlier = CGRect(x: 40, y: 80, width: 700, height: 500)
+        precondition(MaximizedStacks.returnFrame(remembered: nil, lastNormal: earlier, restoreSize: nil, usable: usable) == earlier)
+        precondition(MaximizedStacks.returnFrame(remembered: usable, lastNormal: earlier, restoreSize: nil, usable: usable) == earlier)
+        let fallback = MaximizedStacks.leaveFrame(restoreSize: nil, usable: usable)
+        precondition(MaximizedStacks.returnFrame(remembered: nil, lastNormal: nil, restoreSize: nil, usable: usable) == fallback)
+        precondition(MaximizedStacks.returnFrame(remembered: nil, lastNormal: CGRect(x: 5000, y: 0, width: 800, height: 600),
+                                                 restoreSize: nil, usable: usable) == fallback)
+
+        // Last normal frames: only non-maximized, non-full-screen frames on a display; bounded; forgotten on close.
+        var frames = LastNormalFrames<Int>()
+        precondition(frames.record(normal, for: 1, at: 1, displays: [usable], isFullScreen: false))
+        precondition(!frames.record(usable, for: 1, at: 2, displays: [usable], isFullScreen: false))
+        precondition(!frames.record(belowBar, for: 1, at: 2, displays: [usable], isFullScreen: false))
+        precondition(!frames.record(earlier, for: 1, at: 2, displays: [usable], isFullScreen: true))
+        precondition(!frames.record(CGRect(x: 4000, y: 100, width: 800, height: 600), for: 1, at: 2, displays: [usable], isFullScreen: false))
+        precondition(!frames.record(CGRect(x: 10, y: 50, width: 60, height: 40), for: 1, at: 2, displays: [usable], isFullScreen: false))
+        // Maximizing doesn't overwrite it: the frame from before stays.
+        precondition(frames.frame(for: 1) == normal)
+        frames.record(earlier, for: 1, at: 3, displays: [usable], isFullScreen: false)
+        precondition(frames.frame(for: 1) == earlier)
+        for key in 2...(LastNormalFrames<Int>.limit + 5) {
+            frames.record(normal, for: key, at: Double(key + 10), displays: [usable], isFullScreen: false)
+        }
+        precondition(frames.entries.count == LastNormalFrames<Int>.limit)
+        precondition(frames.frame(for: 1) == nil)
+        frames.forget(5)
+        precondition(frames.frame(for: 5) == nil)
+        frames.forget { $0 > 20 }
+        precondition(frames.entries.keys.allSatisfy { $0 <= 20 })
+
+        // No bounce with another tool: a member below the strip that a tool makes fill the whole usable area is
+        // accepted there (no refit back below the strip) until it moves; Multisway's own write is not such a frame.
+        precondition(MaximizedStacks.acceptsFullFrame(usable, usable: usable, answered: false))
+        precondition(!MaximizedStacks.acceptsFullFrame(usable, usable: usable, answered: true))
+        precondition(!MaximizedStacks.acceptsFullFrame(belowBar, usable: usable, answered: false))
+        precondition(MaximizedStacks.keepsFullFrame(usable.insetBy(dx: -1, dy: -1), usable: usable))
+        precondition(!MaximizedStacks.keepsFullFrame(belowBar, usable: usable))
+        // The tool's next click restores the window: then it no longer fills the screen and leaves its stack.
+        precondition(MaximizedStacks.leaves(normal, usable: usable, answered: false, isFullScreen: false))
+        precondition(!MaximizedStacks.leaves(usable, usable: usable, answered: false, isFullScreen: false))
+
+        // Clash overrides: an overridden tool no longer holds Multisway back; with all overridden, nothing does.
+        let running = ["com.vorssaint.utils", "com.sindresorhus.Supercharge", "com.apple.Safari"]
+        precondition(TitleBarTakeovers.blocking(running, overridden: []) == ["Vorssaint", "Supercharge"])
+        precondition(TitleBarTakeovers.blocking(running, overridden: ["com.vorssaint.utils"]) == ["Supercharge"])
+        precondition(TitleBarTakeovers.blocking(running, overridden: ["com.vorssaint.utils", "com.sindresorhus.Supercharge"]).isEmpty)
+        // An override for a tool that isn't running changes nothing.
+        precondition(TitleBarTakeovers.blocking(["com.sindresorhus.Supercharge"], overridden: ["com.hegenberg.BetterTouchTool"]) == ["Supercharge"])
+        // Moom's App Store copy matches its prefix, and its override is kept under the same key.
+        let moom = TitleBarTakeovers.tools.first { $0.name == "Moom" }!
+        precondition(TitleBarTakeovers.blocking(["com.manytricks.Moom-App-Store"], overridden: [moom.bundleID]).isEmpty)
+        precondition(TitleBarTakeovers.overrideKey(moom) == "titleBarTakeoverOverride.com.manytricks.Moom")
     }
 }

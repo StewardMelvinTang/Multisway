@@ -2,15 +2,17 @@ import AppKit
 import SwiftUI
 
 /// Settings → Window Stacks → Maximized Windows: Stack maximized windows, Green button maximizes and Double-click
-/// title bar to maximize, all off by default. A tool that takes over the green button or the double-click
-/// (`TitleBarTakeovers`) is named under the toggle it affects, and Multisway leaves those clicks to it while it
-/// runs. macOS's own double-click action is shown read only, with a link to change it.
+/// title bar to maximize, all off by default. A running tool that takes over the green button or the double-click
+/// (`TitleBarTakeovers`) gets a note under the two click toggles, and Multisway leaves those clicks to it, unless the
+/// user says they turned that off in the tool (one override per tool, kept by its bundle ID). macOS's own
+/// double-click action is shown read only, with a link to change it.
 struct MaximizedWindowsSection: View {
     let actions: SettingsActions
     @AppStorage(MaximizedWindowsPreference.stackKey) private var stackMaximized = false
     @AppStorage(MaximizedWindowsPreference.greenButtonKey) private var greenButton = false
     @AppStorage(MaximizedWindowsPreference.doubleClickKey) private var doubleClick = false
-    @State private var takeovers: [String] = []
+    @State private var running: [TitleBarTakeovers.Tool] = []
+    @State private var overridden: Set<String> = []
     @State private var macAction = MacDoubleClick.read()
 
     var body: some View {
@@ -21,14 +23,15 @@ struct MaximizedWindowsSection: View {
             }
             Toggle(isOn: $greenButton) {
                 Text("Green button maximizes")
-                Text("Click to fill the screen; ⌥-click for full screen.")
+                Text("Click to maximize or restore; ⌥-click for full screen.")
             }
-            takeoverNote("the green button")
             Toggle(isOn: $doubleClick) {
                 Text("Double-click title bar to maximize")
-                Text("Standard title bars only; others follow macOS.")
+                Text("Maximize or restore. Standard title bars only; others follow macOS.")
             }
-            takeoverNote("title-bar double-clicks")
+            if greenButton || doubleClick {
+                ForEach(running, id: \.bundleID) { tool in takeoverRow(tool) }
+            }
             LabeledContent("macOS double-click action") {
                 HStack {
                     Text(macAction.label).foregroundStyle(.secondary)
@@ -45,19 +48,31 @@ struct MaximizedWindowsSection: View {
         .onChange(of: doubleClick) { _, _ in actions.maximizedWindowsChanged() }
     }
 
+    /// One running tool: Multisway leaves the clicks to it, or, once the user says they turned that off in the tool,
+    /// handles them itself. The button flips that, and the click tap follows at once.
     @ViewBuilder
-    private func takeoverNote(_ clicks: String) -> some View {
-        if !takeovers.isEmpty {
-            Label("\(ListFormatter.localizedString(byJoining: takeovers)) \(takeovers.count == 1 ? "is" : "are") running, so Multisway leaves \(clicks) to \(takeovers.count == 1 ? "it" : "them").",
+    private func takeoverRow(_ tool: TitleBarTakeovers.Tool) -> some View {
+        let isOverridden = overridden.contains(tool.bundleID)
+        VStack(alignment: .leading, spacing: 6) {
+            Label(isOverridden
+                  ? "\(tool.name) is running. You turned off its green-button and double-click handling, so Multisway handles these clicks."
+                  : "\(tool.name) is running and may handle the green button and title-bar double-clicks itself, so Multisway leaves these clicks to it.",
                   systemImage: "info.circle")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            Button(isOverridden ? "Undo" : "I’ve turned this off in \(tool.name) — let Multisway handle it") {
+                UserDefaults.standard.set(!isOverridden, forKey: TitleBarTakeovers.overrideKey(tool))
+                refresh()
+                actions.maximizedWindowsChanged()
+            }
+            .controlSize(.small)
         }
     }
 
     private func refresh() {
-        takeovers = TitleBarTakeovers.running(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        running = TitleBarTakeovers.runningTools(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        overridden = MaximizedWindowsPreference.overriddenTools
         macAction = MacDoubleClick.read()
     }
 }

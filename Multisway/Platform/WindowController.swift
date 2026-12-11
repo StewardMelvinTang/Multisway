@@ -83,6 +83,19 @@ extension WindowDisplay {
     }
 }
 
+/// A window's identity for `LastNormalFrames`: its process and Accessibility element (compared with `CFEqual`),
+/// never its title.
+struct WindowKey: Hashable, @unchecked Sendable {
+    let pid: pid_t
+    let element: AXUIElement
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.pid == rhs.pid && CFEqual(lhs.element, rhs.element) }
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(pid)
+        hasher.combine(CFHash(element))
+    }
+}
+
 struct StackChoice: Identifiable, Equatable, Sendable {
     let id: WindowID
     let title: String
@@ -251,6 +264,12 @@ final class WindowController: @unchecked Sendable {
     /// Windows not in a stack that moved or resized, to look at once they settle (an animated maximize).
     var maximizeCandidates: [AXUIElement] = []
     var maximizeCheckScheduled = false
+    /// The last normal (not maximized, not full screen) frame seen for each window Multisway observes, while any
+    /// Maximized Windows setting is on: where an un-maximized window goes when Multisway didn't maximize it itself.
+    var lastNormal = LastNormalFrames<WindowKey>()
+    /// Whole-screen members another tool made fill the whole usable area after Multisway placed them below the strip
+    /// (`MaximizedStacks.acceptsFullFrame`): left there, not fitted back, until they move.
+    var acceptedFull: Set<WindowID> = []
     /// Windows the user dragged out of a zone (most recent last), with that zone and when: a merge that takes
     /// in that zone brings one still lying inside the merged zone back into its stack (`StackFrames.rejoinsMerge`).
     var draggedOut: [(window: Window, zone: ZoneID, at: TimeInterval)] = []

@@ -51,7 +51,8 @@ final class TitleBarClickMonitor {
     private var doubleClick = false
     private var pending: Pending?
     private var owned: Owned?
-    /// Running tools that take over these clicks, by name. While any runs, Multisway doesn't intercept.
+    /// Running tools that take over these clicks and that the user hasn't marked as turned off there, by name.
+    /// While any runs, Multisway doesn't intercept.
     private(set) var takeovers: [String] = []
 
     init(windows: WindowController, layout: @escaping () -> DisplayLayouts) {
@@ -68,7 +69,8 @@ final class TitleBarClickMonitor {
     private var appsObservation: NSKeyValueObservation?
 
     private func runningAppsChanged() {
-        let running = TitleBarTakeovers.running(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        let running = TitleBarTakeovers.blocking(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier),
+                                                 overridden: MaximizedWindowsPreference.overriddenTools)
         guard running != takeovers else { return }
         refresh(active: active)
     }
@@ -79,7 +81,8 @@ final class TitleBarClickMonitor {
         self.active = active
         greenButton = MaximizedWindowsPreference.greenButton
         doubleClick = MaximizedWindowsPreference.doubleClick
-        let running = TitleBarTakeovers.running(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        let running = TitleBarTakeovers.blocking(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier),
+                                                 overridden: MaximizedWindowsPreference.overriddenTools)
         if running != takeovers {
             takeovers = running
             if !running.isEmpty, greenButton || doubleClick {
