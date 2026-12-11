@@ -59,8 +59,8 @@ extension WindowController {
 
     /// A tab dragged out of its stack and dropped on another zone: the same move as Send to Stack, for
     /// that window rather than the focused one. The window becomes the selection of the stack it joins and
-    /// is focused; if it was its old stack's selection, the next window there takes its place. A parked
-    /// window leaves parking in `snap`. `origin` is the app in front when it was dropped.
+    /// is focused; if it was its old stack's selection, the next window there takes its place. `origin` is
+    /// the app in front when it was dropped.
     func sendStackWindow(_ id: WindowID, to zone: ZoneID, layout: DisplayLayouts, displays: [WindowDisplay],
                          origin: pid_t?) {
         let (revision, motionRevision) = displayState.withLock {
@@ -134,7 +134,7 @@ extension WindowController {
     }
 
     /// Takes a stacked window out of its stack and every zone and places it at `frame` (moved, if need be,
-    /// so its title bar can be reached). Out of its stack first: a parked window comes back from parking.
+    /// so its title bar can be reached).
     func leaveStack(_ window: Window, id: WindowID, from current: CGRect, to frame: CGRect, on display: WindowDisplay?,
                     reason: String) {
         var frame = frame

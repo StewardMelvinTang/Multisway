@@ -220,13 +220,8 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
                               name: NSWorkspace.didUnhideApplicationNotification, object: nil)
         workspace.addObserver(self, selector: #selector(launched(_:)),
                               name: NSWorkspace.didLaunchApplicationNotification, object: nil)
-        // Lets a click on a window decide over an app focusing a parked window of its own meanwhile.
+        // Lets a click on one of an app's windows decide over that app focusing another of its windows.
         ClickRecorder.start()
-        let controller = windows
-        NotificationCenter.default.addObserver(forName: AppExclusions.changed, object: nil, queue: .main) { _ in
-            // A parked window of an app that is now left alone comes back.
-            controller.requestParking()
-        }
         NotificationCenter.default.addObserver(self, selector: #selector(screenParametersChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         // Started while the screen is locked (a login item after a restart, or a reinstall): no
@@ -340,7 +335,6 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
 
     func applicationWillTerminate(_ notification: Notification) {
         if layoutSavePending { persistLayouts() }
-        windows.unparkAllNow()
         windows.saveStacksNow()
         windows.stopDisplayObservation()
         shortcuts.stop()

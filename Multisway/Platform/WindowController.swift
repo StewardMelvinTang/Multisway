@@ -229,11 +229,6 @@ final class WindowController: @unchecked Sendable {
     /// A zone frame a window didn't take after `placeConfirmed`'s wait, and the frame it kept: it isn't
     /// asked again (by a refit, or before it is chosen) until one of the two changes.
     var refusals: [WindowID: (target: CGRect, kept: CGRect)] = [:]
-    /// The Mac or its displays are asleep (`setAsleep`): nothing is parked meanwhile.
-    var asleep = false
-    /// Apps seen pulling their focused window back on screen from its parking place (Electron apps do,
-    /// with an animation of their own across the screen): their windows aren't parked again while they run.
-    var appsShowingParkedWindows: Set<pid_t> = []
     /// The result of the last size write, for the log line of a refused fit.
     var lastSizeWrite: AXError = .success
     /// When a window was last fitted again because it reached past the usable area (an app that reverts
@@ -278,17 +273,6 @@ final class WindowController: @unchecked Sendable {
     /// The visibility check's latest selection change per stack, so a cover pass can undo one that only
     /// followed a window coming forward with its app.
     var exposureAdoptions: [ZoneID: StackCover.Adoption] = [:]
-    /// Parking hidden stack windows off-screen (`WindowController+Parking`): the setting, the windows
-    /// parked now, and whether a pass is queued.
-    var parkingEnabled = ParkingPreference.enabled
-    var offscreen: [WindowID: ParkedWindow] = [:]
-    var parkingScheduled = false
-    /// A parked window that got focus from outside, waiting for that focus to settle.
-    var pendingParkedFocus: (id: WindowID, token: UUID)?
-    /// Windows left in their zone because they were the focused window in front, and how often.
-    var parkRetries: [WindowID: Int] = [:]
-    /// Zones whose other windows aren't parked until then (uptime): after a pick in Mission Control.
-    var parkingHolds: [ZoneID: TimeInterval] = [:]
     /// Pill or Tab bar. In Tab bar style a zone with two or more windows keeps a strip along its top
     /// and its windows sit below it (`StackFrames`). Changed only through `setStackStyle`.
     var stackStyle = StackStylePreference.current
@@ -370,7 +354,6 @@ final class WindowController: @unchecked Sendable {
     }
 
     func notifyStackChanged() {
-        scheduleParking()
         scheduleRefitForCountChanges()
         scheduleStackSave()
         let seams = resizeSeams()
@@ -396,7 +379,6 @@ final class WindowController: @unchecked Sendable {
 
     /// Sends the selections alone, without a full refresh.
     func publishSelections() {
-        scheduleParking()
         let selections = currentSelections()
         guard let publish = selectionsChanged else { return }
         DispatchQueue.main.async { publish(selections) }
@@ -423,19 +405,10 @@ final class WindowController: @unchecked Sendable {
                 log.notice("Focus: pid \(window.pid, privacy: .public)'s window in \(zone.keys.joined(separator: "+").prefix(8), privacy: .public) has the focus for a moment while Multisway switches to another of its windows (\(source, privacy: .public)); its stack keeps its selection")
                 return false
             case .settle:
-                // A parked window has its own rule for this (`considerParkedFocus`, below).
-                if !(parkingEnabled && offscreen[id] != nil) {
-                    considerSiblingFocus(window, id: id, in: zone, source: source,
-                                         after: intent.source == .click ? "a click on another of its windows" : "a switch to another of its windows")
-                    return false
-                }
+                considerSiblingFocus(window, id: id, in: zone, source: source,
+                                     after: intent.source == .click ? "a click on another of its windows" : "a switch to another of its windows")
+                return false
             }
-        }
-        // A parked window that gets focus from outside comes in only once that focus has settled
-        // (`considerParkedFocus`): an app can focus its last window for a moment before the one clicked.
-        if parkingEnabled, offscreen[id] != nil {
-            considerParkedFocus(window, id: id, source: source)
-            return false
         }
         log.notice("Focus: pid \(window.pid, privacy: .public)'s window is now the selection in \(zone.keys.joined(separator: "+").prefix(8), privacy: .public) (\(source, privacy: .public))")
         stacks.select(id, in: zone)
@@ -518,11 +491,7 @@ final class WindowController: @unchecked Sendable {
             guard let pid, self.displaysAreReady, self.windows.values.contains(where: { $0.pid == pid }),
                   self.permissionAvailable() else { return }
             guard let focused = self.focusedWindow(pid: pid),
-                  self.selectFocusedWindow(focused, source: "app came forward") else {
-                // No stacked window of the app in focus: one parked may have to come back (`bringBackOnActivation`).
-                self.bringBackOnActivation(pid: pid)
-                return
-            }
+                  self.selectFocusedWindow(focused, source: "app came forward") else { return }
             self.publishSelections()
         }
     }

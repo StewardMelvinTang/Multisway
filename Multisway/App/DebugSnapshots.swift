@@ -19,6 +19,33 @@ enum DebugSnapshots {}
 #if DEBUG
 import SwiftUI
 
+/// The Debug runner's own options, read only from this launch's command-line arguments (the argument
+/// domain), never from the saved preferences: a stray `MultiswayDebugCommands` or `MultiswayDebugPID`
+/// written to the app's defaults can't start a scripted run. Values come in as text ("1234", "YES").
+struct LaunchArguments: Sendable {
+    static let current = LaunchArguments(UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain))
+
+    private let values: [String: String]
+
+    init(_ domain: [String: Any]) {
+        values = domain.compactMapValues { value in
+            switch value {
+            case let text as String: text
+            case let number as NSNumber: number.stringValue
+            default: nil
+            }
+        }
+    }
+
+    func string(forKey key: String) -> String? { values[key] }
+
+    func integer(forKey key: String) -> Int { values[key].flatMap { Int($0) } ?? 0 }
+
+    func double(forKey key: String) -> Double? { values[key].flatMap { Double($0) } }
+
+    func bool(forKey key: String) -> Bool { ["yes", "true", "1"].contains(values[key]?.lowercased() ?? "") }
+}
+
 /// Development aid: renders Settings, the welcome screen and the layout editor to PNG files without
 /// showing them, then quits. It also logs the memory footprint before and after, to check that
 /// closing these windows gives their memory back.
@@ -33,7 +60,7 @@ enum DebugSnapshots {
     ///
     ///     Multisway -MultiswayDebugSnapZone 1 -MultiswayDebugPID 1234 [-MultiswayDebugDelay 3]
     static func scheduleCommands(app: MultiswayApp) {
-        let defaults = UserDefaults.standard
+        let defaults = LaunchArguments.current
         // A scripted run never saves layouts or display assignments: with its own stack key (relaunch tests)
         // either, so `-MultiswayDebugLayout` can't change the layout the user's display uses.
         persistenceDisabled = defaults.bool(forKey: "MultiswayDebugNoPersist")
@@ -810,12 +837,6 @@ enum DebugSnapshots {
                         }
                         continue
                     }
-                    if step == "parking:on" || step == "parking:off" {
-                        // Turns parking on or off for this run, as the setting does (the setting itself is unchanged).
-                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
-                        app.windows.setParkingEnabled(step == "parking:on")
-                        continue
-                    }
                     if step == "dockhold:off" {
                         print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
                         WindowDisplay.debugNoHold = true
@@ -1278,35 +1299,6 @@ enum DebugSnapshots {
                         try? await Task.sleep(for: .milliseconds(400))
                         continue
                     }
-                    if step.hasPrefix("appmove:") {
-                        // "appmove:x;y": the app moves its own parked window there (as Finder or an Electron app
-                        // might), without Multisway.
-                        let n = step.dropFirst(8).split(separator: ";").compactMap { Double($0) }
-                        guard n.count == 2 else { continue }
-                        print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
-                        let bounds = WindowDisplay.connected.map(\.bounds)
-                        var value: CFTypeRef?
-                        let element = AXUIElementCreateApplication(pid)
-                        if AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
-                           let list = value as? [AXUIElement] {
-                            for window in list {
-                                var position: CFTypeRef?, size: CFTypeRef?
-                                var point = CGPoint.zero, dimensions = CGSize.zero
-                                guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &position) == .success,
-                                      AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &size) == .success,
-                                      AXValueGetValue(position as! AXValue, .cgPoint, &point),
-                                      AXValueGetValue(size as! AXValue, .cgSize, &dimensions),
-                                      StackParking.isParked(CGRect(origin: point, size: dimensions), displays: bounds) else { continue }
-                                var target = CGPoint(x: n[0], y: n[1])
-                                if let moved = AXValueCreate(.cgPoint, &target) {
-                                    _ = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, moved)
-                                }
-                                break
-                            }
-                        }
-                        try? await Task.sleep(for: .milliseconds(500))
-                        continue
-                    }
                     if step.hasPrefix("minimize:") || step.hasPrefix("unminimize:") || step.hasPrefix("closewin:") {
                         // "minimize:X-1" / "unminimize:X-1": the window with that title is minimized to the Dock or
                         // brought back, from outside Multisway (as its yellow button or the Dock would).
@@ -1606,7 +1598,7 @@ enum DebugSnapshots {
         let zone = defaults.integer(forKey: "MultiswayDebugSnapZone")
         let pid = pid_t(defaults.integer(forKey: "MultiswayDebugPID"))
         guard zone > 0, pid > 0 else { return }
-        let delay = defaults.object(forKey: "MultiswayDebugDelay") as? Double ?? 3
+        let delay = defaults.double(forKey: "MultiswayDebugDelay") ?? 3
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
             app.windows.perform(.snapSlot(zone - 1), pid: pid, menuToken: nil,
                                 layout: app.displayLayouts, displays: WindowDisplay.connected)
@@ -1800,7 +1792,7 @@ enum DebugSnapshots {
     /// each fraction in small steps through `resizeLayout`, the path a real drag takes. Prints
     /// `REQ`/`ACK` lines with timestamps.
     private static func scheduleSweep(app: MultiswayApp) {
-        let defaults = UserDefaults.standard
+        let defaults = LaunchArguments.current
         let pids = (defaults.string(forKey: "MultiswayDebugSnapPIDs") ?? "").split(separator: ",").compactMap { pid_t($0) }
         let targets = (defaults.string(forKey: "MultiswayDebugSweep") ?? "").split(separator: ",").compactMap { Double($0) }
         if let stack = defaults.string(forKey: "MultiswayDebugStackPIDs") {
