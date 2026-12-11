@@ -114,6 +114,8 @@ The reconnected SSD copy at `/Volumes/SHARED SSD 2/CODING/MacWindowZone` documen
 
 ## Continuing engineering
 
+Settings cleanup (December 11, 2026, `feature/settings-cleanup`, approved by the product owner): General has one **App** section (Open at login, Show in menu bar; Updates joins it with the release pipeline); the Welcome button lives on About only; Appearance is one group (theme and zone highlight); the **Reduce motion** toggle is gone and `MotionPreference.reduce` follows the macOS setting alone; Window Stacks is Style, Behaviour, Tabs (close buttons, one Badges row), then only the chosen style's group; Snapping & Movement is Snapping (restore size, ⇧-drag help), Move and resize from anywhere, **App Exceptions** and macOS tiling. App Exceptions (`Core/AppExceptions.swift`) replaces `appExclusions` and `pointerExclusions` with one list under `appExceptions`, merged once on first load; the old keys are kept.
+
 Off-screen parking of hidden stack windows (the "Move hidden windows off-screen" setting, `StackParking` and `WindowController+Parking`) was removed on December 6, 2026 (`feature/settings-cleanup`). Hidden windows now always wait behind the selected one, and the cover pass raises the selection back when an app comes forward; this was already the behaviour with the setting off. `ClickRecorder`, which the focus-intent check uses, moved to `Platform/ClickRecorder.swift`.
 
 The November 12 change set (brand icons, file split of `WindowController` and `MultiswayApp`, open at login, auto-joining stacks) is described in [HANDOFF-2026-11-12.md](HANDOFF-2026-11-12.md).

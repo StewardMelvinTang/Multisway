@@ -833,7 +833,7 @@ extension WindowController {
             }
             result.merge = current.mergePartner(of: key)?.direction
             let name = NSRunningApplication(processIdentifier: window.pid)?.localizedName ?? "This app"
-            if AppExclusions.excludes(pid: window.pid, .snapping) {
+            if AppExceptions.excludes(pid: window.pid, .snapping) {
                 refuse("\(name) is set to be left alone.")
                 return
             }
@@ -921,7 +921,7 @@ extension WindowController {
             if windows.contains(where: { id, window in
                 window.pid == server.pid && stacks.member(id)?.frame.matchesWindowFrame(server.frame, tolerance: 4) == true
             }) { continue }
-            guard !AppExclusions.excludes(pid: server.pid, .autoJoin),
+            guard !AppExceptions.excludes(pid: server.pid, .autoJoin),
                   let (found, frame) = windowForDrag(server: (server.pid, server.frame), deadline: deadline),
                   id(for: found) == nil, let window = standardWindow(found.element, pid: server.pid) else { continue }
             let id = WindowID()
@@ -1080,7 +1080,7 @@ extension WindowController {
             guard let frame,
                   StackFrames.rejoinsMerge(left: entry.zone.keys, merged: keys, frame: frame, mergedFrame: merged,
                                            age: now - entry.at),
-                  !AppExclusions.excludes(pid: entry.window.pid, .snapping) else { continue }
+                  !AppExceptions.excludes(pid: entry.window.pid, .snapping) else { continue }
             let id = WindowID()
             windows[id] = entry.window
             observe(entry.window)
@@ -1177,7 +1177,7 @@ extension WindowController {
             else if edgeResize != nil || pointerResize != nil { "resize" }
             else if now - lastLinkedResize <= 0.3 { "linked resize" }
             else if pid == ProcessInfo.processInfo.processIdentifier { "Multisway itself" }
-            else if AppExclusions.excludes(pid: pid, .snapping) { "app left alone" }
+            else if AppExceptions.excludes(pid: pid, .snapping) { "app left alone" }
             else if !permissionAvailable() { "no Accessibility" }
             else { nil }
         if let busy {
@@ -1215,7 +1215,7 @@ extension WindowController {
         var results: [String] = []
         var sent = 0
         for id in raise {
-            guard let window = windows[id], !AppExclusions.excludes(pid: window.pid, .snapping) else { continue }
+            guard let window = windows[id], !AppExceptions.excludes(pid: window.pid, .snapping) else { continue }
             // A busy app (Finder with many windows) can take longer than a tenth of a second to answer;
             // a timeout still delivers the raise, so it counts.
             _ = AXUIElementSetMessagingTimeout(window.element, 0.25)

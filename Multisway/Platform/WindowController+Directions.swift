@@ -240,7 +240,7 @@ extension WindowController {
 
     /// False, with a status message, for an app the user told Multisway to leave alone.
     func allowsSnapping(_ pid: pid_t) -> Bool {
-        guard AppExclusions.excludes(pid: pid, .snapping) else { return true }
+        guard AppExceptions.excludes(pid: pid, .snapping) else { return true }
         let name = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "This app"
         report("\(name) is set to be left alone. Change this in Settings → Snapping & Movement.")
         return false
