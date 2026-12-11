@@ -228,6 +228,9 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
     }
 
     func region(_ id: ZoneID, in bounds: CGRect) -> SnapRegion? {
+        // A display's whole-screen stack (`ZoneID.screen`) belongs to the display, not to its layout: it is
+        // always the whole usable area, whatever the layout's zones are.
+        if id.isScreen { return SnapRegion(id: id, frame: bounds, title: "Whole Screen") }
         let members = geometry(in: bounds).zones.filter { id.keys.contains($0.id) }
         guard let first = members.first, members.count == id.keys.count else { return nil }
         let frame = members.dropFirst().reduce(first.frame) { $0.union($1.frame) }

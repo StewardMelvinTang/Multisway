@@ -242,6 +242,15 @@ final class WindowController: @unchecked Sendable {
     var restoreFrames: [WindowID: CGRect] = [:]
     /// Unsnapped windows that were maximized, with the frame to return to (most recent last).
     var maximizeReturns: [(window: Window, frame: CGRect)] = []
+    /// Members of a whole-screen stack that were maximized out of a zone, with that zone: Maximize / Return to
+    /// Zone (⌃⌥↩) takes them back there, and un-maximizing one back onto its zone rejoins that zone's stack.
+    var zoneReturns: [WindowID: ZoneID] = [:]
+    /// The app in front, watched for windows that get maximized (Stack maximized windows), even when it has no
+    /// stacked window: its observer stays while it is in front.
+    var watchedApp: pid_t?
+    /// Windows not in a stack that moved or resized, to look at once they settle (an animated maximize).
+    var maximizeCandidates: [AXUIElement] = []
+    var maximizeCheckScheduled = false
     /// Windows the user dragged out of a zone (most recent last), with that zone and when: a merge that takes
     /// in that zone brings one still lying inside the merged zone back into its stack (`StackFrames.rejoinsMerge`).
     var draggedOut: [(window: Window, zone: ZoneID, at: TimeInterval)] = []
@@ -515,7 +524,7 @@ final class WindowController: @unchecked Sendable {
         return settledDisplays.flatMap { display -> [ZoneResizeSeam] in
             let layout = settledLayouts.layout(for: display.id)
             // Each stack that has a window in place: one zone, or the zones a window spans.
-            let groups = stacks.occupiedZones.filter { $0.display == display.id }.compactMap { zone -> [String]? in
+            let groups = stacks.occupiedZones.filter { $0.display == display.id && !$0.isScreen }.compactMap { zone -> [String]? in
                 guard let region = layout.region(zone, in: display.usableBounds) else { return nil }
                 // In its zone is enough: a window at its app's minimum width (wider than the zone) or a few
                 // points off the corner still meets its neighbour at the seam. Requiring the exact frame left
@@ -749,7 +758,7 @@ final class WindowController: @unchecked Sendable {
             case .move(let direction):
                 self.move(focused, toward: direction, layout: layout, displays: displays, motionRevision: motionRevision)
             case .maximize:
-                self.toggleMaximize(focused, displays: displays)
+                self.toggleMaximize(focused, displays: displays, layout: layout)
             case .restore:
                 self.restore(focused, displays: displays)
             case .sendTo(let zone):

@@ -55,6 +55,7 @@ extension MultiswayApp {
                 self.windows.adoptMatchingWindows(layout: self.displayLayouts, displays: WindowDisplay.connected)
             }
             actions.menuBarChanged = { [weak self] in self?.applyMenuBarVisibility() }
+            actions.maximizedWindowsChanged = { [weak self] in self?.applyMaximizedWindows() }
             actions.highlightChanged = { [weak self] in
                 self?.preview.clear()
                 self?.dividers.invalidateHover()
@@ -115,5 +116,17 @@ extension MultiswayApp {
 
     @objc func quit() {
         NSApplication.shared.terminate(nil)
+    }
+
+    /// Settings → Window Stacks → Maximized Windows changed: the whole-screen stacks are formed or let go, windows
+    /// that already fill the screen join, and the title-bar click tap is installed or removed.
+    func applyMaximizedWindows() {
+        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        windows.maximizedStacksChanged(frontmost: frontmost == ProcessInfo.processInfo.processIdentifier ? externalPID : frontmost)
+        if MaximizedWindowsPreference.stacksMaximized {
+            windows.adoptMatchingWindows(layout: displayLayouts, displays: WindowDisplay.connected)
+        }
+        refreshPointerMove()
+        refreshStackBar()
     }
 }

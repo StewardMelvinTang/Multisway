@@ -43,7 +43,9 @@ struct CoreChecks {
         checkDrag()
         checkMultiZoneDrag()
         checkDisplayRecovery()
-        print("Multisway geometry, stack, tab bar, drag, resize, hold key, stack memory, split, combine, screen lock and display recovery checks passed.")
+        checkMaximizedStacks()
+        checkTitleBarClicks()
+        print("Multisway geometry, stack, tab bar, drag, resize, hold key, stack memory, split, combine, screen lock and display recovery, maximized window and title-bar click checks passed.")
     }
 
     static func checkLayouts() {
@@ -2092,4 +2094,167 @@ struct CoreChecks {
         precondition(stacks.member(notes)?.frame == newFrame)
     }
 
+
+    static func checkMaximizedStacks() {
+        let usable = CGRect(x: 0, y: 38, width: 1512, height: 891)
+        let display = "D1"
+        // Identity: the whole-screen stack belongs to the display, not to its layout.
+        let screen = ZoneID.screen(display)
+        precondition(screen.isScreen && !ZoneID(display: display, key: "left").isScreen)
+        for layout in [WindowLayout.halves, .wideRight] {
+            let region = layout.region(screen, in: usable)!
+            precondition(region.frame == usable && region.id == screen)
+            // A layout change keeps it (reflow's destination), and display recovery moves it to the same key.
+            precondition(layout.destination(for: screen, on: display, from: .halves) == screen)
+            precondition(layout.destination(for: screen, on: "D2", from: layout) == .screen("D2"))
+        }
+
+        // Frame matching: the usable area, give or take a few points, or the space below the tab bar strip.
+        precondition(MaximizedStacks.fillsScreen(usable, usable: usable))
+        precondition(MaximizedStacks.fillsScreen(usable.insetBy(dx: -2, dy: -2), usable: usable))
+        let belowBar = StackFrames.windowFrame(zone: usable, style: .tabBar, members: 2)
+        precondition(belowBar.minY == usable.minY + StackFrames.tabBarHeight)
+        precondition(MaximizedStacks.fillsScreen(belowBar, usable: usable))
+        // A terminal rounded to its rows stops a little short of the bottom: still maximized.
+        var stepped = usable
+        stepped.size.height -= 14
+        precondition(MaximizedStacks.fillsScreen(stepped, usable: usable))
+        // Not quite full: 40 pt short, 90 % (Rectangle's Almost Maximize), a half, or moved off the corner.
+        var short = usable
+        short.size.height -= 40
+        precondition(!MaximizedStacks.fillsScreen(short, usable: usable))
+        precondition(!MaximizedStacks.fillsScreen(usable.insetBy(dx: usable.width * 0.05, dy: usable.height * 0.05), usable: usable))
+        precondition(!MaximizedStacks.fillsScreen(CGRect(x: 0, y: 38, width: 756, height: 891), usable: usable))
+        precondition(!MaximizedStacks.fillsScreen(usable.offsetBy(dx: 20, dy: 0), usable: usable))
+        // Native full screen covers the menu bar too: not the usable area.
+        let fullScreen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        precondition(!MaximizedStacks.fillsScreen(fullScreen, usable: usable))
+        // …and is excluded by Accessibility's AXFullScreen even where the two would match (menu bar hidden).
+        precondition(!MaximizedStacks.joins(usable, usable: usable, isFullScreen: true, zones: [], enabled: true))
+
+        // Membership: joins only with the setting on, and not where a layout zone is the whole screen.
+        let halves = WindowLayout.halves.geometry(in: usable).zones.map(\.frame)
+        precondition(MaximizedStacks.joins(usable, usable: usable, isFullScreen: false, zones: halves, enabled: true))
+        precondition(!MaximizedStacks.joins(usable, usable: usable, isFullScreen: false, zones: halves, enabled: false))
+        precondition(!MaximizedStacks.joins(usable, usable: usable, isFullScreen: false, zones: [usable], enabled: true))
+        precondition(!MaximizedStacks.joins(halves[0], usable: usable, isFullScreen: false, zones: halves, enabled: true))
+        // A zone's member that something maximized moves to the whole-screen stack, unless it is answering
+        // Multisway's own move, is in full screen, or its zone already is the whole screen.
+        let left = halves[0]
+        precondition(MaximizedStacks.movesToScreen(usable, zone: left, usable: usable, isFullScreen: false, answered: false, enabled: true))
+        precondition(!MaximizedStacks.movesToScreen(usable, zone: left, usable: usable, isFullScreen: false, answered: true, enabled: true))
+        precondition(!MaximizedStacks.movesToScreen(usable, zone: left, usable: usable, isFullScreen: true, answered: false, enabled: true))
+        precondition(!MaximizedStacks.movesToScreen(usable, zone: usable, usable: usable, isFullScreen: false, answered: false, enabled: true))
+        precondition(!MaximizedStacks.movesToScreen(usable, zone: left, usable: usable, isFullScreen: false, answered: false, enabled: false))
+        precondition(!MaximizedStacks.movesToScreen(short, zone: left, usable: usable, isFullScreen: false, answered: false, enabled: true))
+        // Leaving: un-maximized, resized smaller or moved away leaves; below the strip or answering stays.
+        precondition(!MaximizedStacks.leaves(usable, usable: usable, answered: false, isFullScreen: false))
+        precondition(!MaximizedStacks.leaves(belowBar, usable: usable, answered: false, isFullScreen: false))
+        precondition(MaximizedStacks.leaves(CGRect(x: 200, y: 150, width: 900, height: 600), usable: usable, answered: false, isFullScreen: false))
+        precondition(MaximizedStacks.leaves(short, usable: usable, answered: false, isFullScreen: false))
+        precondition(MaximizedStacks.leaves(usable.offsetBy(dx: 300, dy: 40), usable: usable, answered: false, isFullScreen: false))
+        precondition(!MaximizedStacks.leaves(short, usable: usable, answered: true, isFullScreen: false))
+        precondition(!MaximizedStacks.leaves(fullScreen, usable: usable, answered: false, isFullScreen: true))
+
+        // The span over every zone is the whole-screen stack with the setting on; otherwise unchanged.
+        let keys = WindowLayout.halves.zones.map(\.id)
+        let span = ZoneID(display: display, keys: keys)
+        precondition(MaximizedStacks.stackZone(for: span, layoutKeys: keys, enabled: true) == screen)
+        precondition(MaximizedStacks.stackZone(for: span, layoutKeys: keys, enabled: false) == span)
+        let three = WindowLayout.presets.first { $0.zones.count == 3 }!
+        let partial = ZoneID(display: display, keys: Array(three.zones.map(\.id).prefix(2)))
+        precondition(MaximizedStacks.stackZone(for: partial, layoutKeys: three.zones.map(\.id), enabled: true) == partial)
+        let single = ZoneID(display: display, key: keys[0])
+        precondition(MaximizedStacks.stackZone(for: single, layoutKeys: [keys[0]], enabled: true) == single)
+
+        // ⌃⌥↩ with the setting on.
+        precondition(MaximizedStacks.toggle(inScreenStack: false, returnZone: nil, hasReturnFrame: false, zoneFillsScreen: false) == .joinScreenStack)
+        precondition(MaximizedStacks.toggle(inScreenStack: true, returnZone: single, hasReturnFrame: true, zoneFillsScreen: false) == .returnToZone(single))
+        precondition(MaximizedStacks.toggle(inScreenStack: true, returnZone: nil, hasReturnFrame: true, zoneFillsScreen: false) == .returnToFrame)
+        precondition(MaximizedStacks.toggle(inScreenStack: true, returnZone: nil, hasReturnFrame: false, zoneFillsScreen: false) == .alreadyFull)
+        precondition(MaximizedStacks.toggle(inScreenStack: false, returnZone: nil, hasReturnFrame: false, zoneFillsScreen: true) == .alreadyFull)
+
+        // The stack itself: a zone's window moves into the whole-screen stack and keeps its size to restore.
+        var stacks = WindowStacks()
+        let a = WindowID(), b = WindowID()
+        stacks.place(a, in: single, frame: left, restoreSize: CGSize(width: 800, height: 600))
+        stacks.place(b, in: single, frame: left)
+        stacks.place(a, in: screen, frame: usable)
+        precondition(stacks.zone(of: a) == screen && stacks.members(in: single).map(\.id) == [b])
+        precondition(stacks.member(a)?.restoreSize == CGSize(width: 800, height: 600))
+        // Two maximized windows: the strip shows and both sit below it, as in a zone.
+        stacks.place(b, in: screen, frame: usable)
+        precondition(StackFrames.windowFrame(zone: usable, style: .tabBar, members: stacks.members(in: screen).count) == belowBar)
+        precondition(StackFrames.windowFrame(zone: usable, style: .pill, members: 2) == usable)
+
+        // Saved stacks keep the key, so a relaunch restores the whole-screen stack on the same display.
+        let saved = SavedStack(display: display, keys: screen.keys, windows: [], selected: nil)
+        precondition(saved.zone == screen)
+    }
+
+    static func checkTitleBarClicks() {
+        let frame = CGRect(x: 100, y: 100, width: 800, height: 600)
+        let plain = TitleBarClick.Modifiers()
+        var option = TitleBarClick.Modifiers()
+        option.option = true
+        var command = TitleBarClick.Modifiers()
+        command.command = true
+        let green = CGPoint(x: 152, y: 110)
+        // Only presses near the top of a window are held back at all; elsewhere nothing is looked up.
+        precondition(TitleBarClick.candidate(at: green, frame: frame, clickState: 1, modifiers: plain, greenButton: true, doubleClick: true).greenButton)
+        precondition(TitleBarClick.candidate(at: CGPoint(x: 500, y: 400), frame: frame, clickState: 2, modifiers: plain, greenButton: true, doubleClick: true).isEmpty)
+        precondition(TitleBarClick.candidate(at: CGPoint(x: 500, y: 110), frame: frame, clickState: 1, modifiers: plain, greenButton: true, doubleClick: true).isEmpty)
+        precondition(TitleBarClick.candidate(at: green, frame: frame, clickState: 1, modifiers: plain, greenButton: false, doubleClick: true).isEmpty)
+        precondition(TitleBarClick.candidate(at: green, frame: frame, clickState: 1, modifiers: option, greenButton: true, doubleClick: false).greenButton)
+        precondition(TitleBarClick.candidate(at: green, frame: frame, clickState: 1, modifiers: command, greenButton: true, doubleClick: false).isEmpty)
+        let double = TitleBarClick.candidate(at: CGPoint(x: 500, y: 110), frame: frame, clickState: 2, modifiers: plain, greenButton: true, doubleClick: true)
+        precondition(double.doubleClick && !double.greenButton)
+        precondition(TitleBarClick.candidate(at: CGPoint(x: 500, y: 110), frame: frame, clickState: 2, modifiers: plain, greenButton: true, doubleClick: false).isEmpty)
+        precondition(TitleBarClick.candidate(at: CGPoint(x: 500, y: 110), frame: frame, clickState: 2, modifiers: command, greenButton: false, doubleClick: true).isEmpty)
+
+        // What Accessibility found decides.
+        func hit(_ role: String, _ subrole: String? = nil, parent: String? = nil, window: String = "AXStandardWindow",
+                 fullScreen: Bool = false, enabled: Bool = true) -> TitleBarClick.Hit {
+            TitleBarClick.Hit(role: role, subrole: subrole, parentRole: parent, windowSubrole: window,
+                              windowIsFullScreen: fullScreen, enabled: enabled)
+        }
+        let greenOnly = TitleBarClick.Candidate(greenButton: true, doubleClick: false)
+        let button = hit("AXButton", "AXFullScreenButton", parent: "AXWindow")
+        precondition(TitleBarClick.verdict(greenOnly, hit: button, clickState: 1, option: false) == .maximize)
+        precondition(TitleBarClick.verdict(greenOnly, hit: hit("AXButton", "AXZoomButton"), clickState: 1, option: false) == .maximize)
+        precondition(TitleBarClick.verdict(greenOnly, hit: button, clickState: 1, option: true) == .fullScreen)
+        precondition(TitleBarClick.verdict(greenOnly, hit: button, clickState: 2, option: false) == .swallow)
+        // In full screen the green button leaves it, as macOS does; a disabled one does nothing; close and
+        // minimize are never ours; nor are panels and dialogs.
+        precondition(TitleBarClick.verdict(greenOnly, hit: hit("AXButton", "AXFullScreenButton", fullScreen: true), clickState: 1, option: false) == .pass)
+        precondition(TitleBarClick.verdict(greenOnly, hit: hit("AXButton", "AXFullScreenButton", enabled: false), clickState: 1, option: false) == .pass)
+        precondition(TitleBarClick.verdict(greenOnly, hit: hit("AXButton", "AXCloseButton"), clickState: 1, option: false) == .pass)
+        precondition(TitleBarClick.verdict(greenOnly, hit: hit("AXButton", "AXMinimizeButton"), clickState: 1, option: false) == .pass)
+        precondition(TitleBarClick.verdict(greenOnly, hit: hit("AXButton", "AXFullScreenButton", window: "AXDialog"), clickState: 1, option: false) == .pass)
+        let doubleOnly = TitleBarClick.Candidate(greenButton: false, doubleClick: true)
+        precondition(TitleBarClick.verdict(doubleOnly, hit: button, clickState: 2, option: false) == .pass)
+        // Standard title bars: the window itself, its title, an empty toolbar.
+        precondition(TitleBarClick.verdict(doubleOnly, hit: hit("AXWindow"), clickState: 2, option: false) == .maximize)
+        precondition(TitleBarClick.verdict(doubleOnly, hit: hit("AXStaticText", parent: "AXWindow"), clickState: 2, option: false) == .maximize)
+        precondition(TitleBarClick.verdict(doubleOnly, hit: hit("AXToolbar", parent: "AXWindow"), clickState: 2, option: false) == .maximize)
+        // Custom title bars and controls: a web app's title bar, Chrome's tab strip, a toolbar button or field.
+        for other in [hit("AXGroup", parent: "AXWindow"), hit("AXWebArea"), hit("AXTabGroup"), hit("AXRadioButton", "AXTabButton"),
+                      hit("AXButton", parent: "AXToolbar"), hit("AXTextField", parent: "AXToolbar"),
+                      hit("AXStaticText", parent: "AXGroup"), hit("AXWindow", fullScreen: true), hit("AXWindow", window: "AXFloatingWindow")] {
+            precondition(TitleBarClick.verdict(doubleOnly, hit: other, clickState: 2, option: false) == .pass)
+        }
+
+        // Tools that take over the green button or the double-click.
+        precondition(TitleBarTakeovers.running(["com.apple.finder", "com.vorssaint.utils", "com.sindresorhus.Supercharge"]) == ["Vorssaint", "Supercharge"])
+        precondition(TitleBarTakeovers.running(["com.manytricks.Moom-App-Store"]) == ["Moom"])
+        precondition(TitleBarTakeovers.running(["com.hegenberg.BetterTouchTool", "com.hegenberg.BetterTouchTool"]) == ["BetterTouchTool"])
+        precondition(TitleBarTakeovers.running(["com.apple.Safari", "com.vorssaint"]).isEmpty)
+
+        // macOS's own double-click setting, read only.
+        precondition(MacDoubleClickAction(action: "Fill", legacyMinimize: nil) == .fill)
+        precondition(MacDoubleClickAction(action: "Maximize", legacyMinimize: nil) == .zoom)
+        precondition(MacDoubleClickAction(action: "None", legacyMinimize: nil) == .doNothing)
+        precondition(MacDoubleClickAction(action: nil, legacyMinimize: true) == .minimize)
+        precondition(MacDoubleClickAction(action: nil, legacyMinimize: nil) == .macOSDefault)
+    }
 }

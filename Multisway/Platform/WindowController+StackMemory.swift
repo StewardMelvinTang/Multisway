@@ -101,7 +101,8 @@ extension WindowController {
                 self.log.notice("Restoring stacks: \(repair.ambiguousNumbers, privacy: .public) saved window(s) shared a window number (cleared), \(repair.clampedFrames, privacy: .public) frame(s) reached past the usable area (clamped)")
             }
             saved = repaired
-            self.pendingSaved = saved.stacks
+            // A whole-screen stack comes back only while Stack maximized windows is on.
+            self.pendingSaved = saved.stacks.filter { $0.zone?.isScreen != true || self.stacksMaximized }
             self.pendingSavedUntil = ProcessInfo.processInfo.systemUptime + Self.pendingLifetime
             if self.settledLayouts == nil {
                 self.settledLayouts = layout

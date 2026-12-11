@@ -441,3 +441,37 @@ enum MacTiling {
         }
     }
 }
+
+/// Settings → Window Stacks → Maximized Windows. All three are off by default.
+enum MaximizedWindowsPreference {
+    /// Windows that fill the screen form a whole-screen stack per display (`ZoneID.screen`).
+    static let stackKey = "stackMaximizedWindows"
+    /// A plain click on the green button maximizes (as ⌃⌥↩); ⌥-click takes the window to native full screen.
+    static let greenButtonKey = "greenButtonMaximizes"
+    /// A double-click on a standard title bar maximizes (as ⌃⌥↩).
+    static let doubleClickKey = "doubleClickTitleBarMaximizes"
+
+    static var stacksMaximized: Bool {
+        #if DEBUG
+        // The Debug command runner turns it on only with `-MultiswayDebugMaximizedStacks YES`, and then only
+        // for its test apps (`WindowController.debugExcludes`).
+        if UserDefaults.standard.bool(forKey: "MultiswayDebugNoPersist")
+            || UserDefaults.standard.string(forKey: "MultiswayDebugStackKey") != nil {
+            return UserDefaults.standard.bool(forKey: "MultiswayDebugMaximizedStacks")
+        }
+        #endif
+        return UserDefaults.standard.bool(forKey: stackKey)
+    }
+
+    static var greenButton: Bool { UserDefaults.standard.bool(forKey: greenButtonKey) }
+    static var doubleClick: Bool { UserDefaults.standard.bool(forKey: doubleClickKey) }
+}
+
+/// macOS's "Double-click a window's title bar to" (System Settings → Desktop & Dock), read only.
+enum MacDoubleClick {
+    static func read() -> MacDoubleClickAction {
+        let action = CFPreferencesCopyAppValue("AppleActionOnDoubleClick" as CFString, kCFPreferencesAnyApplication) as? String
+        let legacy = (CFPreferencesCopyAppValue("AppleMiniaturizeOnDoubleClick" as CFString, kCFPreferencesAnyApplication) as? NSNumber)?.boolValue
+        return MacDoubleClickAction(action: action, legacyMinimize: legacy)
+    }
+}

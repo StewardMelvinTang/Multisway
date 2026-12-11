@@ -15,8 +15,9 @@ extension WindowController {
         }
         guard allowsSnapping(focused.pid) else { return }
         let existing = id(for: focused)
+        // A window in a whole-screen stack moves like a loose one: to the farthest zone that way.
         let currentZone = existing.flatMap { stacks.zone(of: $0) }.flatMap { zone -> ZoneID? in
-            displays.contains { $0.id == zone.display } ? zone : nil
+            displays.contains { $0.id == zone.display } && !zone.isScreen ? zone : nil
         }
         let target: (zone: ZoneID, display: WindowDisplay)?
         if let currentZone, let here = displays.first(where: { $0.id == currentZone.display }) {
@@ -180,10 +181,16 @@ extension WindowController {
 
     /// Fills the display's usable area; run again to return. A snapped window returns to its zone and
     /// is left out of stack switching while maximized. A loose window returns to where it was.
-    func toggleMaximize(_ focused: Window?, displays: [WindowDisplay]) {
+    func toggleMaximize(_ focused: Window?, displays: [WindowDisplay], layout: DisplayLayouts? = nil) {
         guard let focused, case .frame(let current) = frame(of: focused),
               let display = display(for: current, in: displays) else {
             report("Focus a standard window before maximizing it.")
+            return
+        }
+        // Stack maximized windows: the window joins (or leaves) its display's whole-screen stack. Not for an app
+        // left alone, which is maximized as before.
+        if stacksMaximized, let layout = layout ?? settledLayouts, !AppExclusions.excludes(pid: focused.pid, .snapping) {
+            toggleMaximizeStacked(focused, current: current, display: display, layout: layout)
             return
         }
         let full = display.usableBounds
