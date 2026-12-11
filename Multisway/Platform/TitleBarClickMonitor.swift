@@ -57,17 +57,20 @@ final class TitleBarClickMonitor {
     init(windows: WindowController, layout: @escaping () -> DisplayLayouts) {
         self.windows = windows
         self.layout = layout
-        // A tool starting or quitting changes whether the tap may run: noticed on launch and quit, not by polling.
-        let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
-            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                let bundleID = (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
-                MainActor.assumeIsolated {
-                    guard let self, let bundleID, !TitleBarTakeovers.running([bundleID]).isEmpty else { return }
-                    self.refresh(active: self.active)
-                }
-            }
+        // A tool starting or quitting changes whether the tap may run: noticed as the list of running apps changes
+        // (key-value observing, not polling). Those tools are menu-bar apps, for which NSWorkspace posts no launch
+        // or quit notification.
+        appsObservation = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _, _ in
+            Task { @MainActor in self?.runningAppsChanged() }
         }
+    }
+
+    private var appsObservation: NSKeyValueObservation?
+
+    private func runningAppsChanged() {
+        let running = TitleBarTakeovers.running(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        guard running != takeovers else { return }
+        refresh(active: active)
     }
 
     /// Reads the settings, the permission and the running tools again, and installs or removes the tap.
