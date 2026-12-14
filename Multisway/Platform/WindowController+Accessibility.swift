@@ -169,6 +169,11 @@ extension WindowController {
               (original.size == target.size || canResize.boolValue) else { return nil }
 
         var current = original
+        // Animate maximize and restore: this window's first move in the green button's action.
+        if let animation, animation.window.matches(window), canMove.boolValue, canResize.boolValue {
+            self.animation = nil
+            current = animateFrame(window, from: original, to: target, revision: animation.revision)
+        }
         if let motionRevision, canMove.boolValue {
             current = slide(window, from: original, toward: target.origin, revision: motionRevision,
                             timeout: interactive ? 0.065 : 0.25, interactive: interactive)
