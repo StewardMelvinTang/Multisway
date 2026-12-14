@@ -218,6 +218,8 @@ Another zone manager running at the same time (MacWindowZone, for one) draws its
 
 **Settings…** opens a window with a sidebar: **General** (open at login, show in menu bar, welcome screen), **Appearance** (theme, zone highlight colour and strength, reduce motion), **Layouts** (pick a layout from thumbnails), **Window Stacks** (including **Maximized Windows**), **Snapping & Movement**, **Shortcuts**, **Permissions** and **About**.
 
+While Settings or the welcome screen is open, Multisway also shows in the Dock and has a menu bar: **Multisway** (About Multisway, Settings… ⌘,, Hide, Hide Others, Show All, Quit), **Edit** (so copy and paste work in text fields) and **Window**. Clicking the Dock icon brings Settings forward. When both windows are closed the Dock icon and the menu bar go, and the app you were using before gets the focus back. The Settings window is 837 × 594 pt (it was 761 × 540).
+
 If you turn off **General → Show in menu bar**, shortcuts, snapping and stacks keep working. Open Multisway again from Finder, Spotlight or Launchpad to get Settings back.
 
 The welcome screen appears the first time Multisway runs. Its animated tour shows snapping, stacking and switching, resizing neighbouring windows together by dragging a divider, and the tab bar (with the pill's switch button and **Settings → Window Stacks**). It then asks for Accessibility access and lets you pick a starting layout. With Reduce Motion on, the tour shows a still frame. Open it again from **Settings → About → Show Welcome Screen…**.
