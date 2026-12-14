@@ -83,10 +83,10 @@ extension WindowController {
 
     func key(_ window: Window) -> WindowKey { WindowKey(pid: window.pid, element: window.element) }
 
-    /// Any of the three Maximized Windows settings is on: then the last normal frames are kept and the app in front
+    /// Either Maximized Windows setting is on: then the last normal frames are kept and the app in front
     /// is watched.
     var maximizedFeaturesOn: Bool {
-        stacksMaximized || MaximizedWindowsPreference.greenButton || MaximizedWindowsPreference.doubleClick
+        stacksMaximized || MaximizedWindowsPreference.greenButton
     }
 
     /// Remembers `frame` as the window's last normal frame when it is one (`LastNormalFrames.isNormal`). A frame equal
@@ -163,18 +163,16 @@ extension WindowController {
         if zone.isScreen {
             // In native full screen (its own Space) it stays as it is until it comes back: nothing is fitted.
             if isFullScreen(window) { return true }
-            // Another tool maximized it again after Multisway placed it below the strip: accepted there, and not
-            // fitted back (`MaximizedStacks.acceptsFullFrame`), so the two never take turns moving it.
-            if acceptedFull.contains(id) ? MaximizedStacks.keepsFullFrame(observed, usable: usable)
-                : MaximizedStacks.acceptsFullFrame(observed, usable: usable, answered: answered) {
-                if acceptedFull.insert(id).inserted {
-                    log.notice("Maximized: pid \(window.pid, privacy: .public)'s window was made to fill the whole screen by another tool; left there, not fitted below the tab bar")
-                }
-                stacks.updateFrame(of: id, in: zone, to: observed)
+            // Another toggle maximized it again after Multisway placed it below the strip (macOS Zoom or Fill from a
+            // title-bar double-click, Vorssaint, Supercharge): its click meant "restore" (`restoresOnFullFrame`).
+            if let placed = stacks.member(id)?.frame,
+               MaximizedStacks.restoresOnFullFrame(observed, placed: placed, usable: usable, answered: answered),
+               let layout = settledLayouts {
+                log.notice("Maximized: pid \(window.pid, privacy: .public)'s window below the tab bar was made to fill the whole screen by another toggle; taken as restore")
+                toggleMaximizeStacked(window, current: observed, display: place.display, layout: layout)
                 notifyStackChanged()
                 return true
             }
-            acceptedFull.remove(id)
             guard MaximizedStacks.leaves(observed, usable: usable, answered: answered, isFullScreen: false) else { return false }
             let back = zoneReturns.removeValue(forKey: id)
             let restoreSize = stacks.member(id)?.restoreSize ?? observed.size
@@ -364,10 +362,6 @@ extension WindowController {
             hit.subrole = self.attribute(element, kAXSubroleAttribute, as: String.self)
             hit.enabled = self.attribute(element, kAXEnabledAttribute, as: Bool.self) ?? true
             let window = hit.role == kAXWindowRole ? element : self.attribute(element, kAXWindowAttribute, as: AXUIElement.self)
-            if let parent = self.attribute(element, kAXParentAttribute, as: AXUIElement.self) {
-                _ = AXUIElementSetMessagingTimeout(parent, 0.06)
-                hit.parentRole = self.attribute(parent, kAXRoleAttribute, as: String.self)
-            }
             if let window {
                 _ = AXUIElementSetMessagingTimeout(window, 0.06)
                 hit.windowSubrole = self.attribute(window, kAXSubroleAttribute, as: String.self)

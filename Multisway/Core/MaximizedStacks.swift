@@ -1,7 +1,7 @@
 import CoreGraphics
 
 // Maximized windows: the whole-screen stack (Settings → Window Stacks → Maximized Windows → Stack maximized
-// windows), the green button and the title-bar double-click. Everything here is a plain value or a pure
+// windows) and the green button. Everything here is a plain value or a pure
 // decision, so it can be checked without real windows (Tests/CoreChecks.swift).
 
 extension ZoneID {
@@ -52,7 +52,7 @@ enum MaximizedStacks {
 
     /// Whether a member of a zone's stack (`zone`: that zone's whole frame), now seen at `observed`, moves to the
     /// whole-screen stack: something maximized it (the green button, macOS Fill, another window tool, a
-    /// title-bar double-click). Not while it answers Multisway's own move (`answered`), not in native full screen,
+    /// a title-bar double-click through macOS). Not while it answers Multisway's own move (`answered`), not in native full screen,
     /// and not when its zone already is the whole screen.
     static func movesToScreen(_ observed: CGRect, zone: CGRect, usable: CGRect, isFullScreen: Bool,
                               answered: Bool, enabled: Bool) -> Bool {
@@ -76,7 +76,7 @@ enum MaximizedStacks {
         return .screen(region.display)
     }
 
-    /// What ⌃⌥↩ (Maximize / Return to Zone, the green button, a title-bar double-click) does with the setting on.
+    /// What ⌃⌥↩ (Maximize / Return to Zone, and the green button) does with the setting on.
     enum Toggle: Equatable, Sendable {
         /// Fill the screen and join the whole-screen stack.
         case joinScreenStack
@@ -104,9 +104,9 @@ enum MaximizedStacks {
         return zoneFillsScreen ? .alreadyFull : .joinScreenStack
     }
 
-    /// What a green-button click or a title-bar double-click that Multisway took over does: it toggles. A window in a
-    /// whole-screen stack, or one that fills the screen anyway (maximized by another tool, macOS Fill, or before
-    /// Multisway saw it), is restored; any other window is maximized. ⌥ (green button only) is native full screen.
+    /// What a green-button click that Multisway took over does: it toggles. A window in a whole-screen stack, or one
+    /// that fills the screen anyway (maximized by another tool, macOS Zoom or Fill, or before Multisway saw it), is
+    /// restored; any other window is maximized. ⌥-click is native full screen.
     enum Click: Equatable, Sendable {
         case maximize
         case restore
@@ -129,19 +129,16 @@ enum MaximizedStacks {
         return leaveFrame(restoreSize: restoreSize, usable: usable)
     }
 
-    /// The window full-size frame a whole-screen member gets from another tool (Vorssaint, Supercharge, macOS Fill)
-    /// after Multisway placed it below the tab bar strip: the tool saw a window that wasn't quite maximized and
-    /// maximized it. Multisway accepts that frame as the member's and doesn't fit it back below the strip, so the two
-    /// never take turns moving the window; the tool's next click sees a maximized window and restores it, and the
-    /// window leaves the stack by the usual rule (`leaves`). Not a frame Multisway asked for itself (`answered`).
-    static func acceptsFullFrame(_ observed: CGRect, usable: CGRect, answered: Bool) -> Bool {
-        !answered && covers(observed, usable)
-    }
-
-    /// Whether an accepted full frame still holds: the member is still at the full usable area. Once it isn't (it
-    /// moved, or Multisway placed it), refits treat it as any member again.
-    static func keepsFullFrame(_ observed: CGRect, usable: CGRect) -> Bool {
-        covers(observed, usable)
+    /// A whole-screen member that Multisway placed below the tab bar strip (`placed`, a little shorter than the
+    /// screen) and that something else now makes fill the whole usable area: that is another toggle's maximize
+    /// (macOS Zoom or Fill from a title-bar double-click, Vorssaint, Supercharge). Those judge "maximized" by the
+    /// window filling the visible frame, so a window below the strip looks un-maximized to them, and their click
+    /// meant "restore" for a window the user sees maximized. Multisway takes it as that: the window is restored
+    /// (back to its zone or previous frame) and leaves the stack. Fitting it back below the strip would loop with
+    /// the tool, and leaving it at the full size would put the tab bar over its title bar and green button.
+    /// Not a frame Multisway asked for itself (`answered`), and not a member that was already at the full size.
+    static func restoresOnFullFrame(_ observed: CGRect, placed: CGRect, usable: CGRect, answered: Bool) -> Bool {
+        !answered && covers(observed, usable) && !covers(placed, usable)
     }
 
     /// Where a maximized window goes when it leaves with nothing to return to: its remembered size (`restoreSize`)
@@ -159,20 +156,14 @@ enum MaximizedStacks {
     }
 }
 
-/// A click on a window's title bar that Multisway may take over: the green button (Green button maximizes) or a
-/// double-click (Double-click title bar to maximize). The event tap only holds a press back when `candidate`
-/// says it could be one; Accessibility then says what is under the pointer (`Hit`) and `verdict` decides.
+/// A click on a window's green button that Multisway may take over (Green button maximizes). The event tap only
+/// holds a press back when `isCandidate` says it could be one; Accessibility then says what is under the pointer
+/// (`Hit`) and `verdict` decides.
 enum TitleBarClick {
     /// The top part of a window where its title bar and toolbar are. Unified toolbars are about 52 pt tall.
     static let band: CGFloat = 64
     /// The traffic-light buttons sit within this of the window's left edge.
     static let buttonReach: CGFloat = 100
-
-    struct Candidate: Equatable, Sendable {
-        var greenButton = false
-        var doubleClick = false
-        var isEmpty: Bool { !greenButton && !doubleClick }
-    }
 
     struct Modifiers: Equatable, Sendable {
         var option = false
@@ -182,26 +173,19 @@ enum TitleBarClick {
         var none: Bool { !option && !command && !control && !shift }
     }
 
-    /// What a left press at `point` on a window at `frame` (the window server's frame, top-left origin) could be.
-    /// Cheap: no Accessibility. `clickState`: 1 for a single click, 2 for the second press of a double-click.
-    static func candidate(at point: CGPoint, frame: CGRect, clickState: Int64, modifiers: Modifiers,
-                          greenButton: Bool, doubleClick: Bool) -> Candidate {
-        var result = Candidate()
-        guard frame.contains(point) else { return result }
+    /// Whether a left press at `point` on a window at `frame` (the window server's frame, top-left origin) could be on
+    /// its green button: near the top left, with no modifier or ⌥ alone. Cheap: no Accessibility.
+    static func isCandidate(at point: CGPoint, frame: CGRect, modifiers: Modifiers) -> Bool {
+        guard frame.contains(point) else { return false }
         let down = point.y - frame.minY, across = point.x - frame.minX
-        guard down >= 0, down < band else { return result }
-        // Plain click, or ⌥-click for native full screen.
-        let greenModifiers = modifiers.none || (modifiers.option && !modifiers.command && !modifiers.control && !modifiers.shift)
-        result.greenButton = greenButton && across < buttonReach && greenModifiers
-        result.doubleClick = doubleClick && clickState == 2 && modifiers.none
-        return result
+        guard down >= 0, down < band, across < buttonReach else { return false }
+        return modifiers.none || (modifiers.option && !modifiers.command && !modifiers.control && !modifiers.shift)
     }
 
-    /// What Accessibility found at the press: the element hit, its parent, and its window.
+    /// What Accessibility found at the press: the element hit and its window.
     struct Hit: Equatable, Sendable {
         var role: String?
         var subrole: String?
-        var parentRole: String?
         var windowSubrole: String?
         var windowIsFullScreen = false
         /// The element's AXEnabled (a disabled green button: a window that can't be resized).
@@ -211,45 +195,28 @@ enum TitleBarClick {
     enum Verdict: Equatable, Sendable {
         /// Not ours: the press goes to the app as it was.
         case pass
-        /// Maximize the window (the same command as ⌃⌥↩), and keep the click from the app.
+        /// Maximize or restore the window, and keep the click from the app.
         case maximize
         /// ⌥-click on the green button: native full screen.
         case fullScreen
-        /// The green button pressed again in a double-click: kept from the app, nothing done (the first click
-        /// already maximized; passing it on would take the window to full screen).
+        /// The green button pressed again in a double-click: kept from the app, nothing done (passing it on would take
+        /// the window to full screen).
         case swallow
     }
 
     static let greenButtonSubroles: Set<String> = ["AXFullScreenButton", "AXZoomButton"]
 
-    /// Whether the element under a double-click is the window's own title bar: the window itself (the bare title
-    /// bar), its title text, or the empty part of a standard toolbar. Anything else — a button, a text field, a
-    /// tab, a group or web area (custom title bars: Chrome's tab strip, Electron and web apps) — isn't, and the
-    /// double-click goes to the app.
-    static func isTitleBar(_ hit: Hit) -> Bool {
-        switch hit.role {
-        case "AXWindow": return true
-        case "AXToolbar": return true
-        case "AXStaticText": return hit.parentRole == "AXWindow"
-        default: return false
-        }
-    }
-
-    static func verdict(_ candidate: Candidate, hit: Hit, clickState: Int64, option: Bool) -> Verdict {
-        guard hit.windowSubrole == "AXStandardWindow" else { return .pass }
-        if let subrole = hit.subrole, greenButtonSubroles.contains(subrole) {
-            // In full screen the green button takes the window out of it: that stays macOS's.
-            guard candidate.greenButton, hit.enabled, !hit.windowIsFullScreen else { return .pass }
-            if clickState > 1 { return .swallow }
-            return option ? .fullScreen : .maximize
-        }
-        if candidate.doubleClick, !hit.windowIsFullScreen, isTitleBar(hit) { return .maximize }
-        return .pass
+    static func verdict(hit: Hit, clickState: Int64, option: Bool) -> Verdict {
+        guard hit.windowSubrole == "AXStandardWindow", let subrole = hit.subrole, greenButtonSubroles.contains(subrole),
+              // In full screen the green button takes the window out of it: that stays macOS's.
+              hit.enabled, !hit.windowIsFullScreen else { return .pass }
+        if clickState > 1 { return .swallow }
+        return option ? .fullScreen : .maximize
     }
 }
 
-/// Other apps that take over the green button or the title-bar double-click. While one runs, Multisway doesn't
-/// intercept either and says why in Settings. Found by bundle ID among running apps; their settings are never read.
+/// Other apps that take over the green button. While one runs, Multisway doesn't intercept it and says why in
+/// Settings. Found by bundle ID among running apps; their settings are never read.
 enum TitleBarTakeovers {
     struct Tool: Equatable, Sendable {
         let name: String
@@ -277,7 +244,7 @@ enum TitleBarTakeovers {
     }
 
     /// The running tools Multisway still stands aside for: those the user hasn't marked as having turned their
-    /// green-button and double-click handling off (`overridden`: tools' `bundleID`s). When this is empty Multisway
+    /// green-button handling off (`overridden`: tools' `bundleID`s). When this is empty Multisway
     /// takes the clicks over as if none were running.
     static func blocking(_ running: [String], overridden: Set<String>) -> [String] {
         runningTools(running).filter { !overridden.contains($0.bundleID) }.map(\.name)
@@ -285,35 +252,6 @@ enum TitleBarTakeovers {
 
     /// The preference key that records the user's override for a tool.
     static func overrideKey(_ tool: Tool) -> String { "titleBarTakeoverOverride.\(tool.bundleID)" }
-}
-
-/// macOS's own "Double-click a window's title bar to" (Desktop & Dock), read only.
-enum MacDoubleClickAction: Equatable, Sendable {
-    case fill, zoom, minimize, doNothing
-    /// Never changed: macOS uses its default.
-    case macOSDefault
-
-    /// From `AppleActionOnDoubleClick` (global domain: "Fill", "Maximize", "Minimize", "None") and the older
-    /// `AppleMiniaturizeOnDoubleClick`.
-    init(action: String?, legacyMinimize: Bool?) {
-        switch action {
-        case "Fill": self = .fill
-        case "Maximize": self = .zoom
-        case "Minimize": self = .minimize
-        case "None": self = .doNothing
-        default: self = legacyMinimize == true ? .minimize : .macOSDefault
-        }
-    }
-
-    var label: String {
-        switch self {
-        case .fill: "Fill"
-        case .zoom: "Zoom"
-        case .minimize: "Minimize"
-        case .doNothing: "Do Nothing"
-        case .macOSDefault: "macOS default"
-        }
-    }
 }
 
 /// The last normal frame seen for each window: not maximized, not in full screen, on a display. A window that is

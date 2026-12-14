@@ -259,7 +259,6 @@ extension WindowController {
         refusals[id] = nil
         restoreFrames[id] = nil
         zoneReturns[id] = nil
-        acceptedFull.remove(id)
         verifiedFrames[id] = nil
         ownWrites[id] = nil
         unshown.remove(id)

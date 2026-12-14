@@ -2232,62 +2232,38 @@ struct CoreChecks {
         var command = TitleBarClick.Modifiers()
         command.command = true
         let green = CGPoint(x: 152, y: 110)
-        // Only presses near the top of a window are held back at all; elsewhere nothing is looked up.
-        precondition(TitleBarClick.candidate(at: green, frame: frame, clickState: 1, modifiers: plain, greenButton: true, doubleClick: true).greenButton)
-        precondition(TitleBarClick.candidate(at: CGPoint(x: 500, y: 400), frame: frame, clickState: 2, modifiers: plain, greenButton: true, doubleClick: true).isEmpty)
-        precondition(TitleBarClick.candidate(at: CGPoint(x: 500, y: 110), frame: frame, clickState: 1, modifiers: plain, greenButton: true, doubleClick: true).isEmpty)
-        precondition(TitleBarClick.candidate(at: green, frame: frame, clickState: 1, modifiers: plain, greenButton: false, doubleClick: true).isEmpty)
-        precondition(TitleBarClick.candidate(at: green, frame: frame, clickState: 1, modifiers: option, greenButton: true, doubleClick: false).greenButton)
-        precondition(TitleBarClick.candidate(at: green, frame: frame, clickState: 1, modifiers: command, greenButton: true, doubleClick: false).isEmpty)
-        let double = TitleBarClick.candidate(at: CGPoint(x: 500, y: 110), frame: frame, clickState: 2, modifiers: plain, greenButton: true, doubleClick: true)
-        precondition(double.doubleClick && !double.greenButton)
-        precondition(TitleBarClick.candidate(at: CGPoint(x: 500, y: 110), frame: frame, clickState: 2, modifiers: plain, greenButton: true, doubleClick: false).isEmpty)
-        precondition(TitleBarClick.candidate(at: CGPoint(x: 500, y: 110), frame: frame, clickState: 2, modifiers: command, greenButton: false, doubleClick: true).isEmpty)
+        // Only presses by the traffic lights are held back at all; elsewhere nothing is looked up.
+        precondition(TitleBarClick.isCandidate(at: green, frame: frame, modifiers: plain))
+        precondition(TitleBarClick.isCandidate(at: green, frame: frame, modifiers: option))
+        precondition(!TitleBarClick.isCandidate(at: green, frame: frame, modifiers: command))
+        precondition(!TitleBarClick.isCandidate(at: CGPoint(x: 500, y: 110), frame: frame, modifiers: plain))
+        precondition(!TitleBarClick.isCandidate(at: CGPoint(x: 152, y: 400), frame: frame, modifiers: plain))
+        precondition(!TitleBarClick.isCandidate(at: CGPoint(x: 50, y: 110), frame: frame, modifiers: plain))
 
         // What Accessibility found decides.
-        func hit(_ role: String, _ subrole: String? = nil, parent: String? = nil, window: String = "AXStandardWindow",
+        func hit(_ role: String, _ subrole: String? = nil, window: String = "AXStandardWindow",
                  fullScreen: Bool = false, enabled: Bool = true) -> TitleBarClick.Hit {
-            TitleBarClick.Hit(role: role, subrole: subrole, parentRole: parent, windowSubrole: window,
-                              windowIsFullScreen: fullScreen, enabled: enabled)
+            TitleBarClick.Hit(role: role, subrole: subrole, windowSubrole: window, windowIsFullScreen: fullScreen, enabled: enabled)
         }
-        let greenOnly = TitleBarClick.Candidate(greenButton: true, doubleClick: false)
-        let button = hit("AXButton", "AXFullScreenButton", parent: "AXWindow")
-        precondition(TitleBarClick.verdict(greenOnly, hit: button, clickState: 1, option: false) == .maximize)
-        precondition(TitleBarClick.verdict(greenOnly, hit: hit("AXButton", "AXZoomButton"), clickState: 1, option: false) == .maximize)
-        precondition(TitleBarClick.verdict(greenOnly, hit: button, clickState: 1, option: true) == .fullScreen)
-        precondition(TitleBarClick.verdict(greenOnly, hit: button, clickState: 2, option: false) == .swallow)
-        // In full screen the green button leaves it, as macOS does; a disabled one does nothing; close and
-        // minimize are never ours; nor are panels and dialogs.
-        precondition(TitleBarClick.verdict(greenOnly, hit: hit("AXButton", "AXFullScreenButton", fullScreen: true), clickState: 1, option: false) == .pass)
-        precondition(TitleBarClick.verdict(greenOnly, hit: hit("AXButton", "AXFullScreenButton", enabled: false), clickState: 1, option: false) == .pass)
-        precondition(TitleBarClick.verdict(greenOnly, hit: hit("AXButton", "AXCloseButton"), clickState: 1, option: false) == .pass)
-        precondition(TitleBarClick.verdict(greenOnly, hit: hit("AXButton", "AXMinimizeButton"), clickState: 1, option: false) == .pass)
-        precondition(TitleBarClick.verdict(greenOnly, hit: hit("AXButton", "AXFullScreenButton", window: "AXDialog"), clickState: 1, option: false) == .pass)
-        let doubleOnly = TitleBarClick.Candidate(greenButton: false, doubleClick: true)
-        precondition(TitleBarClick.verdict(doubleOnly, hit: button, clickState: 2, option: false) == .pass)
-        // Standard title bars: the window itself, its title, an empty toolbar.
-        precondition(TitleBarClick.verdict(doubleOnly, hit: hit("AXWindow"), clickState: 2, option: false) == .maximize)
-        precondition(TitleBarClick.verdict(doubleOnly, hit: hit("AXStaticText", parent: "AXWindow"), clickState: 2, option: false) == .maximize)
-        precondition(TitleBarClick.verdict(doubleOnly, hit: hit("AXToolbar", parent: "AXWindow"), clickState: 2, option: false) == .maximize)
-        // Custom title bars and controls: a web app's title bar, Chrome's tab strip, a toolbar button or field.
-        for other in [hit("AXGroup", parent: "AXWindow"), hit("AXWebArea"), hit("AXTabGroup"), hit("AXRadioButton", "AXTabButton"),
-                      hit("AXButton", parent: "AXToolbar"), hit("AXTextField", parent: "AXToolbar"),
-                      hit("AXStaticText", parent: "AXGroup"), hit("AXWindow", fullScreen: true), hit("AXWindow", window: "AXFloatingWindow")] {
-            precondition(TitleBarClick.verdict(doubleOnly, hit: other, clickState: 2, option: false) == .pass)
+        let button = hit("AXButton", "AXFullScreenButton")
+        precondition(TitleBarClick.verdict(hit: button, clickState: 1, option: false) == .maximize)
+        precondition(TitleBarClick.verdict(hit: hit("AXButton", "AXZoomButton"), clickState: 1, option: false) == .maximize)
+        precondition(TitleBarClick.verdict(hit: button, clickState: 1, option: true) == .fullScreen)
+        precondition(TitleBarClick.verdict(hit: button, clickState: 2, option: false) == .swallow)
+        // In full screen the green button leaves it, as macOS does; a disabled one does nothing; close and minimize,
+        // the title bar itself (a double-click stays macOS's), panels and dialogs are never ours.
+        for other in [hit("AXButton", "AXFullScreenButton", fullScreen: true), hit("AXButton", "AXFullScreenButton", enabled: false),
+                      hit("AXButton", "AXCloseButton"), hit("AXButton", "AXMinimizeButton"), hit("AXWindow"), hit("AXToolbar"),
+                      hit("AXButton", "AXFullScreenButton", window: "AXDialog")] {
+            precondition(TitleBarClick.verdict(hit: other, clickState: 1, option: false) == .pass)
+            precondition(TitleBarClick.verdict(hit: other, clickState: 2, option: false) == .pass)
         }
 
-        // Tools that take over the green button or the double-click.
+        // Tools that take over the green button.
         precondition(TitleBarTakeovers.running(["com.apple.finder", "com.vorssaint.utils", "com.sindresorhus.Supercharge"]) == ["Vorssaint", "Supercharge"])
         precondition(TitleBarTakeovers.running(["com.manytricks.Moom-App-Store"]) == ["Moom"])
         precondition(TitleBarTakeovers.running(["com.hegenberg.BetterTouchTool", "com.hegenberg.BetterTouchTool"]) == ["BetterTouchTool"])
         precondition(TitleBarTakeovers.running(["com.apple.Safari", "com.vorssaint"]).isEmpty)
-
-        // macOS's own double-click setting, read only.
-        precondition(MacDoubleClickAction(action: "Fill", legacyMinimize: nil) == .fill)
-        precondition(MacDoubleClickAction(action: "Maximize", legacyMinimize: nil) == .zoom)
-        precondition(MacDoubleClickAction(action: "None", legacyMinimize: nil) == .doNothing)
-        precondition(MacDoubleClickAction(action: nil, legacyMinimize: true) == .minimize)
-        precondition(MacDoubleClickAction(action: nil, legacyMinimize: nil) == .macOSDefault)
     }
 
     static func checkMaximizeToggle() {
@@ -2337,16 +2313,25 @@ struct CoreChecks {
         frames.forget { $0 > 20 }
         precondition(frames.entries.keys.allSatisfy { $0 <= 20 })
 
-        // No bounce with another tool: a member below the strip that a tool makes fill the whole usable area is
-        // accepted there (no refit back below the strip) until it moves; Multisway's own write is not such a frame.
-        precondition(MaximizedStacks.acceptsFullFrame(usable, usable: usable, answered: false))
-        precondition(!MaximizedStacks.acceptsFullFrame(usable, usable: usable, answered: true))
-        precondition(!MaximizedStacks.acceptsFullFrame(belowBar, usable: usable, answered: false))
-        precondition(MaximizedStacks.keepsFullFrame(usable.insetBy(dx: -1, dy: -1), usable: usable))
-        precondition(!MaximizedStacks.keepsFullFrame(belowBar, usable: usable))
-        // The tool's next click restores the window: then it no longer fills the screen and leaves its stack.
+        // No bounce with another toggle (macOS Zoom or Fill from a title-bar double-click, Vorssaint, Supercharge).
+        // 1. A window macOS fills joins the whole-screen stack (it fills the screen), as any maximized window.
+        let full = usable
+        precondition(MaximizedStacks.joins(full, usable: usable, isFullScreen: false, zones: [], enabled: true))
+        // 2. With a second member, Multisway places it below the strip; to macOS it is no longer zoomed, so the next
+        //    double-click zooms it to the full frame again. That frame is taken as "restore": the window goes back
+        //    and leaves, instead of being fitted below the strip again (the loop) or left with the tab bar over it.
+        precondition(MaximizedStacks.restoresOnFullFrame(full, placed: belowBar, usable: usable, answered: false))
+        // Multisway's own write to the full frame (the stack down to one window) is no such request.
+        precondition(!MaximizedStacks.restoresOnFullFrame(full, placed: belowBar, usable: usable, answered: true))
+        // A member that was already at the full frame (alone in its stack, or in Pill style) isn't either: macOS's
+        //    next double-click there restores it itself, and it leaves by the usual rule (it no longer fills).
+        precondition(!MaximizedStacks.restoresOnFullFrame(full, placed: full, usable: usable, answered: false))
         precondition(MaximizedStacks.leaves(normal, usable: usable, answered: false, isFullScreen: false))
-        precondition(!MaximizedStacks.leaves(usable, usable: usable, answered: false, isFullScreen: false))
+        // Still below the strip, or a frame of its own: nothing to restore by this rule.
+        precondition(!MaximizedStacks.restoresOnFullFrame(belowBar, placed: belowBar, usable: usable, answered: false))
+        precondition(!MaximizedStacks.restoresOnFullFrame(normal, placed: belowBar, usable: usable, answered: false))
+        // 3. Our own green button on a member below the strip restores it (it is in the stack).
+        precondition(MaximizedStacks.click(inScreenStack: true, fillsScreen: true, option: false) == .restore)
 
         // Clash overrides: an overridden tool no longer holds Multisway back; with all overridden, nothing does.
         let running = ["com.vorssaint.utils", "com.sindresorhus.Supercharge", "com.apple.Safari"]

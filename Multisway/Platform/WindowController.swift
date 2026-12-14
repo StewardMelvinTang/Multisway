@@ -267,9 +267,6 @@ final class WindowController: @unchecked Sendable {
     /// The last normal (not maximized, not full screen) frame seen for each window Multisway observes, while any
     /// Maximized Windows setting is on: where an un-maximized window goes when Multisway didn't maximize it itself.
     var lastNormal = LastNormalFrames<WindowKey>()
-    /// Whole-screen members another tool made fill the whole usable area after Multisway placed them below the strip
-    /// (`MaximizedStacks.acceptsFullFrame`): left there, not fitted back, until they move.
-    var acceptedFull: Set<WindowID> = []
     /// Windows the user dragged out of a zone (most recent last), with that zone and when: a merge that takes
     /// in that zone brings one still lying inside the merged zone back into its stack (`StackFrames.rejoinsMerge`).
     var draggedOut: [(window: Window, zone: ZoneID, at: TimeInterval)] = []
