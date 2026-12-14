@@ -185,7 +185,7 @@ struct LayoutEditor: View {
         } label: {
             HStack(spacing: 7) {
                 LayoutThumbnailView(layout: draft, gap: 2, corner: 2).frame(width: 24, height: 15)
-                Text(draft.name + (isModified(draft) ? " — Edited" : ""))
+                Text(draft.name + (isModified(draft) ? " (Edited)" : ""))
                     .lineLimit(1)
             }
         }
@@ -198,7 +198,7 @@ struct LayoutEditor: View {
     private func layoutItem(_ layout: WindowLayout) -> some View {
         Toggle(isOn: Binding(get: { layout.id == currentID }, set: { if $0 { select(layout.id) } })) {
             Label {
-                Text(layout.name + (isModified(layout) ? " — Edited" : ""))
+                Text(layout.name + (isModified(layout) ? " (Edited)" : ""))
             } icon: {
                 Image(nsImage: LayoutThumbnail.image(for: layout))
             }

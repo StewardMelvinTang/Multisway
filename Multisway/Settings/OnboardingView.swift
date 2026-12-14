@@ -948,7 +948,7 @@ private struct ReadyPage: View {
             HStack(alignment: .top, spacing: 14) {
                 card(keys: ["⇧ + drag"], title: "Snap", text: "Hold Shift while dragging a window, then drop it on a zone.")
                 card(keys: zoneKeys, title: "Snap with keys", text: "Send the focused window straight to a numbered zone.")
-                card(keys: [shortcuts.previous?.displayString ?? "—", shortcuts.next?.displayString ?? "—"],
+                card(keys: [shortcuts.previous?.displayString ?? "Not set", shortcuts.next?.displayString ?? "Not set"],
                      title: "Switch", text: "Previous and next window in the stack you’re working in.")
             }
             .frame(width: 690)

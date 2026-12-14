@@ -22,14 +22,14 @@ struct MaximizedWindowsSection: View {
             }
             Toggle(isOn: $greenButton) {
                 Text("Green button maximizes")
-                Text("Click to maximize or restore; ⌥-click for full screen.")
+                Text("Click to maximize or restore. ⌥-click for full screen.")
             }
             if greenButton {
                 // Options of the green button: shown only while it is on, set in from it.
                 Group {
                     Toggle(isOn: $animates) {
                         Text("Animate maximize and restore")
-                        Text("Windows grow and shrink smoothly. Not when Reduce Motion is on.")
+                        Text("Windows grow and shrink smoothly. Reduce Motion turns this off.")
                     }
                     Toggle(isOn: $restoresOnDrag) {
                         Text("Restore size when dragged")
@@ -55,13 +55,13 @@ struct MaximizedWindowsSection: View {
         let isOverridden = overridden.contains(tool.bundleID)
         VStack(alignment: .leading, spacing: 6) {
             Label(isOverridden
-                  ? "\(tool.name) is running. You turned off its green-button handling, so Multisway handles the green button."
-                  : "\(tool.name) is running and may handle the green button itself, so Multisway leaves the green button to it.",
+                  ? "Multisway handles the green button because you turned it off in \(tool.name)."
+                  : "\(tool.name) may also use the green button, so Multisway leaves it alone. If you turned that off in \(tool.name), Multisway can take over.",
                   systemImage: "info.circle")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Button(isOverridden ? "Undo" : "I’ve turned this off in \(tool.name) — let Multisway handle it") {
+            Button(isOverridden ? "Undo" : "Let Multisway Handle the Green Button") {
                 UserDefaults.standard.set(!isOverridden, forKey: TitleBarTakeovers.overrideKey(tool))
                 refresh()
                 actions.maximizedWindowsChanged()
