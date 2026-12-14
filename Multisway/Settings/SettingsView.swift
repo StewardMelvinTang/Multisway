@@ -90,7 +90,9 @@ struct SettingsActions {
 }
 
 struct SettingsView: View {
-    static let windowSize = CGSize(width: 761, height: 540)
+    /// 837 × 594: the earlier 761 × 540, ×1.1 each way (rounded to whole points). The window isn't resizable, so this
+    /// is its minimum size too.
+    static let windowSize = CGSize(width: 837, height: 594)
 
     @Bindable var model: SettingsModel
     let shortcuts: ShortcutSettings
@@ -104,8 +106,8 @@ struct SettingsView: View {
                 Text(model.pane.title)
                     .font(.title2.bold())
                     .padding(.horizontal, 28)
-                    .padding(.top, 18)
-                    .padding(.bottom, 2)
+                    .padding(.top, 20)
+                    .padding(.bottom, 6)
                 Group {
                     switch model.pane {
                     case .general: GeneralPane(actions: actions)
@@ -132,7 +134,7 @@ struct SettingsView: View {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             ForEach(SettingsPane.allCases) { pane in
                 let selected = model.pane == pane
                 Button {
@@ -150,7 +152,7 @@ struct SettingsView: View {
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
+                    .padding(.vertical, 6)
                     .background(selected ? Color.primary.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 7))
                     .contentShape(RoundedRectangle(cornerRadius: 7))
                 }
@@ -168,11 +170,11 @@ struct SettingsView: View {
                 }
             }
             .padding(.horizontal, 8)
-            .padding(.bottom, 12)
+            .padding(.bottom, 16)
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 46)
-        .frame(width: 224)
+        .padding(.horizontal, 12)
+        .padding(.top, 48)
+        .frame(width: 236)
         .frame(maxHeight: .infinity)
         // Only the sidebar paints a colour. The content column paints nothing, so its title strip and
         // the form below it both show the window's own background and can never differ from each other.

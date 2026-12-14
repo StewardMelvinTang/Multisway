@@ -24,6 +24,8 @@ extension MultiswayApp {
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
+        // Not resizable: the size is also the smallest it can be.
+        window.contentMinSize = size
         return window
     }
 
@@ -37,6 +39,10 @@ extension MultiswayApp {
     /// put in front regardless of activation, and activation is asked for again once the menu has closed,
     /// at most twice, until the window is key.
     func present(_ window: NSWindow) {
+        // A Dock icon and a menu bar while Settings or the welcome window is open. The policy changes before the
+        // activation below, so the activation (and its retries) is asked for by a regular app: switching after
+        // activating would drop the activation the first-click fix depends on.
+        updateDockPresence(showing: true)
         window.collectionBehavior.insert([.moveToActiveSpace, .fullScreenAuxiliary])
         if window.isMiniaturized { window.deminiaturize(nil) }
         func show() {
