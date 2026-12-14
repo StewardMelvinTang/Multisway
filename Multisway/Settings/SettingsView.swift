@@ -314,6 +314,7 @@ private struct LayoutsPane: View {
     let model: SettingsModel
     let actions: SettingsActions
     private let columns = Array(repeating: GridItem(.fixed(108), spacing: 10), count: 4)
+    @AppStorage(ZoneShapePreference.snapKey) private var snapShapes = true
 
     var body: some View {
         Form {
@@ -368,6 +369,12 @@ private struct LayoutsPane: View {
                 }
             } footer: {
                 Footnote("Click a layout to use it on this display.")
+            }
+            Section("Layout Editor") {
+                Toggle(isOn: $snapShapes) {
+                    Text("Snap zones to common shapes")
+                    Text("Snap zones to common shapes like 16:9 while you resize them.")
+                }
             }
         }
         .formStyle(.grouped)
