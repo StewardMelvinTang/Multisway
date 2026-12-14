@@ -432,7 +432,7 @@ private struct StacksPane: View {
                     Toggle("Show tabs", isOn: $showAutomaticStackBar)
                     Toggle("Show tabs on every stack", isOn: $alwaysShow)
                         .disabled(!showAutomaticStackBar)
-                    Footnote("Off: only the stack you’re using shows tabs.")
+                    Footnote("When this is off, only the stack you’re using shows tabs.")
                     Picker("Position", selection: $pillPosition) {
                         ForEach(StackPillPlacement.Position.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
                     }
@@ -500,7 +500,7 @@ private struct MovementPane: View {
         Form {
             Section("Snapping") {
                 Toggle("Restore size when dragged out", isOn: $restoreSize)
-                Footnote("Hold ⇧ while dragging a window to snap it into a zone; add ⌘ to span several zones. Esc cancels.")
+                Footnote("Hold ⇧ while you drag a window to snap it into a zone. Add ⌘ to cover several zones. Press Esc to cancel.")
             }
             Section("Move and Resize from Anywhere") {
                 Toggle("Move by dragging anywhere", isOn: $pointerMoveEnabled)
