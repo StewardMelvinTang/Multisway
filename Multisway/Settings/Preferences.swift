@@ -383,3 +383,10 @@ enum MaximizedWindowsPreference {
         Set(TitleBarTakeovers.tools.filter { UserDefaults.standard.bool(forKey: TitleBarTakeovers.overrideKey($0)) }.map(\.bundleID))
     }
 }
+
+/// Settings → Layouts → Snap zones to common shapes, on by default: in the layout editor, a divider drag snaps so a
+/// zone beside it takes a common shape (`ZoneShapes.snap`).
+enum ZoneShapePreference {
+    static let snapKey = "snapZonesToCommonShapes"
+    static var snaps: Bool { UserDefaults.standard.object(forKey: snapKey) as? Bool ?? true }
+}

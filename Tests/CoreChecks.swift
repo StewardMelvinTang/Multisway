@@ -49,6 +49,7 @@ struct CoreChecks {
         checkMaximizeToggle()
         checkFrameAnimation()
         checkUnassignedDisplays()
+        checkZoneShapes()
         print("Multisway geometry, stack, tab bar, drag, resize, hold key, stack memory, split, combine, screen lock and display recovery, maximized window and title-bar click checks passed.")
     }
 
@@ -2415,5 +2416,72 @@ struct CoreChecks {
                                                      fraction: 0.4) {
             precondition(resized.layout(for: "never-seen") == changed && changed.id == WindowLayout.halves.id)
         } else { preconditionFailure("the fallback layout could not be resized") }
+    }
+
+    static func checkZoneShapes() {
+        // Labels: whole points, the nearest common shape when close, else a short value.
+        precondition(ZoneShapes.sizeLabel(CGSize(width: 1511.6, height: 945.2)) == "1512 × 945")
+        precondition(ZoneShapes.ratioLabel(for: CGSize(width: 1920, height: 1080)) == "16:9")
+        precondition(ZoneShapes.ratioLabel(for: CGSize(width: 1512, height: 945)) == "16:10")
+        precondition(ZoneShapes.ratioLabel(for: CGSize(width: 1080, height: 1920)) == "9:16")
+        precondition(ZoneShapes.ratioLabel(for: CGSize(width: 800, height: 800)) == "1:1")
+        precondition(ZoneShapes.ratioLabel(for: CGSize(width: 3440, height: 1440)) == "21:9")
+        precondition(ZoneShapes.ratioLabel(for: CGSize(width: 5120, height: 1440)) == "32:9")
+        precondition(ZoneShapes.ratioLabel(for: CGSize(width: 1900, height: 1000)) == "1.9:1")
+        precondition(ZoneShapes.ratioLabel(for: CGSize(width: 1000, height: 1900)) == "1:1.9")
+        precondition(ZoneShapes.ratioLabel(for: CGSize(width: 2000, height: 1000)) == "2:1")
+        precondition(ZoneShapes.commonRatio(for: CGSize(width: 1000, height: 600)) == nil)  // 1.67, between 16:10 and 16:9
+
+        // Snapping on Equal Halves in a 1512 × 945 usable area: the left half becomes 4:3 when its width is 1260.
+        let usable = CGRect(x: 0, y: 0, width: 1512, height: 945)
+        let layout = WindowLayout.halves
+        let divider = layout.geometry(in: usable).dividers[0]
+        let neighbours = layout.neighbours(of: divider, in: usable)
+        precondition(neighbours.count == 2)
+        precondition(neighbours.first { $0.id == "left" }!.slope > 0 && neighbours.first { $0.id == "right" }!.slope < 0)
+        let fourThree = 945.0 * 4 / 3 / 1512   // 0.8333: the left half 1260 wide
+        let near = ZoneShapes.snap(proposed: fourThree + 5 / 1512, current: divider.fraction, length: 1512, columns: true,
+                                   neighbours: neighbours)!
+        precondition(near.zone == "left" && near.ratio.label == "4:3" && abs(near.fraction - fourThree) * 1512 <= 1)
+        // The snapped zone takes that shape, to the point (zone edges are whole points).
+        var snapped = layout
+        snapped.root = layout.root.resizing(divider.id, to: near.fraction)
+        let left = snapped.geometry(in: usable).zones.first { $0.id == "left" }!.frame
+        precondition(abs(left.width - left.height * 4 / 3) <= 1 && ZoneShapes.ratioLabel(for: left.size) == "4:3")
+        // Beyond the distance it lets go: no snap 12 pt away from any shape.
+        let free = ZoneShapes.snap(proposed: 0.5, current: divider.fraction, length: 1512, columns: true, neighbours: neighbours)
+        precondition(free == nil || abs(free!.fraction - 0.5) * 1512 <= ZoneShapes.snapDistance)
+        // Deterministic: the same pointer gives the same answer whatever was snapped before (no jitter between two).
+        let a = ZoneShapes.snap(proposed: fourThree + 3 / 1512, current: 0.5, length: 1512, columns: true, neighbours: neighbours)
+        let b = ZoneShapes.snap(proposed: fourThree + 3 / 1512, current: 0.5, length: 1512, columns: true, neighbours: neighbours)
+        precondition(a == b)
+        // The nearest target wins when two are within reach.
+        for proposed in stride(from: 0.2, through: 0.8, by: 0.01) {
+            guard let hit = ZoneShapes.snap(proposed: proposed, current: 0.5, length: 1512, columns: true, neighbours: neighbours) else { continue }
+            let off = abs(hit.fraction - proposed) * 1512
+            precondition(off <= ZoneShapes.snapDistance)
+            for zone in neighbours {
+                for ratio in ZoneShapes.common {
+                    let along = zone.size.width, target = CGFloat(ratio.value) * zone.size.height
+                    let fraction = 0.5 + Double((target - along) / zone.slope)
+                    guard (0.15...0.85).contains(fraction), target >= 45 else { continue }
+                    precondition(abs(fraction - proposed) * 1512 >= off - 1e-6)
+                }
+            }
+        }
+        // Never outside the editor's limits.
+        precondition(ZoneShapes.snap(proposed: 0.95, current: 0.5, length: 1512, columns: true, neighbours: neighbours) == nil)
+        // Nested: in Wide Left / Two Right the two right zones each take part of a horizontal divider's move.
+        let nested = WindowLayout.presets.first { $0.zones.count == 3 && $0.geometry(in: usable).dividers.contains { $0.axis == .rows } }!
+        let rows = nested.geometry(in: usable).dividers.first { $0.axis == .rows }!
+        let stacked = nested.neighbours(of: rows, in: usable)
+        precondition(stacked.count == 2 && stacked.contains { $0.slope > 0 } && stacked.contains { $0.slope < 0 })
+        if let hit = ZoneShapes.snap(proposed: rows.fraction, current: rows.fraction, length: rows.bounds.height, columns: false,
+                                     neighbours: stacked) {
+            var moved = nested
+            moved.root = nested.root.resizing(rows.id, to: hit.fraction)
+            let zone = moved.geometry(in: usable).zones.first { $0.id == hit.zone }!.frame
+            precondition(abs(zone.height - zone.width / CGFloat(hit.ratio.value)) <= 1)
+        }
     }
 }
