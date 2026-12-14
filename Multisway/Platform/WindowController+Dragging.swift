@@ -49,7 +49,7 @@ extension WindowController {
             }
             guard frame.contains(point) else { return }
             // An app the user excluded from snapping gets no zone preview either.
-            guard !AppExclusions.excludes(pid: pid, .snapping) else { return }
+            guard !AppExceptions.excludes(pid: pid, .snapping) else { return }
             accepted = .titleBar
             self.focusGeneration += 1
             // AppKit can track a drag inside the target's event loop. Observe Quartz
@@ -129,7 +129,7 @@ extension WindowController {
             guard DispatchTime.now() < deadline, self.displaysAreReady,
                   self.displayState.withLock({ $0.revision == revision }), self.permissionAvailable(),
                   let (number, pid, frame) = self.windowServerHit(at: point, hint: windowNumber), frame.contains(point),
-                  !PointerExclusions.excludes(pid: pid),
+                  !AppExceptions.excludes(pid: pid, .pointer),
                   let (window, original) = self.windowForDrag(server: (pid, frame), deadline: deadline),
                   DispatchTime.now() < deadline else { return }
             var movable = DarwinBoolean(false)
@@ -274,8 +274,11 @@ extension WindowController {
             snap(drag.window, from: frame, to: region, display: display,
                  restoreSize: drag.gesture.frame.size, motionRevision: drag.motionRevision, interactive: true)
         } else if let member = drag.member, display.bounds.contains(point) {
-            let restored = drag.gesture.restoredFrame(size: member.restoreSize, at: point, in: display.usableBounds)
-            _ = place(drag.window, from: frame, at: restored)
+            // Already at its earlier size since the drag began (Restore size when dragged): left where it was dropped.
+            if !restoredDrags.contains(drag.token) {
+                let restored = drag.gesture.restoredFrame(size: member.restoreSize, at: point, in: display.usableBounds)
+                _ = place(drag.window, from: frame, at: restored)
+            }
             if let zone = stacks.zone(of: member.id) { rememberDraggedOut(drag.window, from: zone) }
             remove(member.id, reason: "dragged out of its zone by the user")
         }
@@ -354,6 +357,7 @@ extension WindowController {
     }
 
     func clearDrag(_ token: UUID) {
+        restoredDrags.remove(token)
         // The user dragged these windows: a window dragged out of its zone leaves its stack.
         if let native = nativeDrag, native.token == token {
             nativeDrag = nil

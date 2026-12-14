@@ -10,34 +10,43 @@ extension WindowController {
 
     func observe(_ window: Window) {
         let context = Unmanaged.passUnretained(self).toOpaque()
-        if observers[window.pid] == nil {
-            var observer: AXObserver?
-            let result = AXObserverCreate(window.pid, { _, element, notification, context in
-                guard let context else { return }
-                let controller = Unmanaged<WindowController>.fromOpaque(context).takeUnretainedValue()
-                controller.receive(element, notification: notification as String)
-            }, &observer)
-            guard result == .success, let observer else { return }
-            observers[window.pid] = observer
-            CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
-            let app = application(window.pid)
-            for notification in [kAXWindowMovedNotification, kAXWindowResizedNotification, kAXFocusedWindowChangedNotification,
-                                 kAXWindowCreatedNotification] {
-                _ = AXObserverAddNotification(observer, app, notification as CFString, context)
-            }
-        }
-
-        guard let observer = observers[window.pid] else { return }
+        guard let observer = appObserver(for: window.pid) else { return }
         for notification in Self.windowNotifications {
             _ = AXObserverAddNotification(observer, window.element, notification as CFString, context)
         }
+    }
+
+    /// The app's observer, created on first use with its app-level notifications: any of its windows moving,
+    /// resizing, being created or taking the focus.
+    func appObserver(for pid: pid_t) -> AXObserver? {
+        if let observer = observers[pid] { return observer }
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        var observer: AXObserver?
+        let result = AXObserverCreate(pid, { _, element, notification, context in
+            guard let context else { return }
+            let controller = Unmanaged<WindowController>.fromOpaque(context).takeUnretainedValue()
+            controller.receive(element, notification: notification as String)
+        }, &observer)
+        guard result == .success, let observer else { return nil }
+        observers[pid] = observer
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        let app = application(pid)
+        for notification in [kAXWindowMovedNotification, kAXWindowResizedNotification, kAXFocusedWindowChangedNotification,
+                             kAXWindowCreatedNotification] {
+            _ = AXObserverAddNotification(observer, app, notification as CFString, context)
+        }
+        return observer
     }
 
     func receive(_ element: AXUIElement, notification: String) {
         queue.async(execute: DispatchWorkItem {
             if notification == kAXFocusedWindowChangedNotification || notification == kAXWindowCreatedNotification {
                 // A new window may still be moving into its restored frame; look once now and once later.
-                if notification == kAXFocusedWindowChangedNotification { self.adoptWindowOnQueue(element) }
+                if notification == kAXFocusedWindowChangedNotification {
+                    self.adoptWindowOnQueue(element)
+                    // The window the user turns to: its frame now is where un-maximizing it should bring it back.
+                    self.noteFocusedFrame(element)
+                }
                 self.queue.asyncAfter(deadline: .now() + .milliseconds(350)) { self.adoptWindowOnQueue(element) }
                 if notification == kAXFocusedWindowChangedNotification {
                     // Focus moved to another window of an app Multisway watches: mark it in its stack. Only while
@@ -66,9 +75,16 @@ extension WindowController {
                 }
                 return
             }
-            guard let id = self.windows.first(where: { CFEqual($0.value.element, element) })?.key else { return }
+            guard let id = self.windows.first(where: { CFEqual($0.value.element, element) })?.key else {
+                // A window that isn't in a stack moved or resized: it may have been maximized.
+                if notification == kAXWindowMovedNotification || notification == kAXWindowResizedNotification {
+                    self.considerMaximized(element)
+                }
+                return
+            }
             if notification == kAXUIElementDestroyedNotification {
                 self.trace("AX destroyed: pid \(self.windows[id]?.pid ?? 0)")
+                if let window = self.windows[id] { self.lastNormal.forget(self.key(window)) }
                 self.pendingRecovery.insert(id)
                 // While the screen is locked windows can report themselves gone; a real close is caught by the
                 // `.closed` read that follows.
@@ -110,12 +126,7 @@ extension WindowController {
         case .frame(let observed):
             guard displaysAreReady else { return nil }
             unshown.remove(id)
-            // A parked window belongs where its stack puts it, wherever its app moved it: it is never dropped
-            // from its stack for a move it didn't make itself.
-            if let parked = offscreen[id] {
-                if isStillParked(id, at: observed) { return stacks.member(id)?.frame }
-                return parkedWindowMoved(id, window: window, observed: observed, parked: parked)
-            }
+            recordNormal(window, frame: observed)
             let wasResized = stacks.member(id)?.isResized == true
             if dragTarget?.window.matches(window) == true || edgeResize?.id == id
                 || pointerResize?.window.matches(window) == true
@@ -153,6 +164,12 @@ extension WindowController {
             let zone = stacks.zone(of: id)
             let place = zone.flatMap(zonePlace)
             let answered = answersOwnWrite(id, observed: observed, zone: place?.frame)
+            // Maximized windows: a zone's window that now fills the screen moves to the whole-screen stack, and a
+            // whole-screen window that no longer does leaves it.
+            if let zone, let place, stacks.member(id)?.frame.matchesWindowFrame(observed) == false,
+               reconcileMaximized(id, window: window, observed: observed, zone: zone, place: place, answered: answered) {
+                return stacks.member(id)?.isResized == false ? observed : nil
+            }
             let outcome = stacks.reconcile(id, observedFrame: observed, zoneFrame: place?.frame, movedByUser: byUser,
                                            answered: answered,
                                            maximum: limit(for: id)?.maximum ?? CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
@@ -233,22 +250,6 @@ extension WindowController {
     }
 
     func remove(_ id: WindowID) {
-        // A parked window leaving its stack comes back to where it was before it was parked.
-        if offscreen[id] != nil {
-            commandDisplayRevision = displayState.withLock { $0.revision }
-            stacks.remove(id)
-            unpark(id, to: nil)
-        } else if let window = windows[id], let member = stacks.member(id),
-                  let frame = readFrame(of: window, timeout: 0.1),
-                  StackParking.isParked(frame, displays: settledDisplays.map(\.bounds)) {
-            // Not held as parked but at a parking place all the same: never leave it there.
-            commandDisplayRevision = displayState.withLock { $0.revision }
-            if place(window, from: frame, at: member.frame, knownMovable: true, rollback: false) == nil {
-                _ = setPosition(member.frame.origin, of: window)
-            }
-            log.notice("Parking: brought back pid \(window.pid, privacy: .public)'s window from a parking place as it left its stack")
-        }
-        parkRetries[id] = nil
         stacks.remove(id)
         dirtyWindows.remove(id)
         pendingRecovery.remove(id)
@@ -257,6 +258,7 @@ extension WindowController {
         overflowRefits[id] = nil
         refusals[id] = nil
         restoreFrames[id] = nil
+        zoneReturns[id] = nil
         verifiedFrames[id] = nil
         ownWrites[id] = nil
         unshown.remove(id)
@@ -268,7 +270,7 @@ extension WindowController {
         guard let window = windows.removeValue(forKey: id) else { return }
         notifyStackChanged()
         guard let observer = observers[window.pid] else { return }
-        if windows.values.contains(where: { $0.pid == window.pid }) {
+        if windows.values.contains(where: { $0.pid == window.pid }) || window.pid == watchedApp {
             for notification in Self.windowNotifications {
                 _ = AXObserverRemoveNotification(observer, window.element, notification as CFString)
             }

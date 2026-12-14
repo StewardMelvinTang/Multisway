@@ -112,6 +112,11 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         self?.refreshStackBar()
     })
 
+    /// Green button maximizes and Double-click title bar to maximize (Settings → Window Stacks → Maximized Windows).
+    lazy var titleBarClicks = TitleBarClickMonitor(windows: windows, layout: { [weak self] in
+        self?.displayLayouts ?? DisplayLayouts()
+    })
+
     lazy var pointerResize = PointerResizeMonitor(windows: windows, onEnd: { [weak self] in
         self?.refreshStackBar()
     })
@@ -191,8 +196,10 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         }
         #endif
         EventAccess.logLaunch()
+        pinUnassignedDisplaysOnce()
         MenuWatch.shared.start()
         rememberExternalApp(NSWorkspace.shared.frontmostApplication)
+        windows.watchFrontmostApp(NSWorkspace.shared.frontmostApplication?.processIdentifier)
         LaunchAtLogin.claimForThisCopy()
         StackAppearance.seedTabBarOpacity()
         let workspace = NSWorkspace.shared.notificationCenter
@@ -220,13 +227,8 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
                               name: NSWorkspace.didUnhideApplicationNotification, object: nil)
         workspace.addObserver(self, selector: #selector(launched(_:)),
                               name: NSWorkspace.didLaunchApplicationNotification, object: nil)
-        // Lets a click on a window decide over an app focusing a parked window of its own meanwhile.
+        // Lets a click on one of an app's windows decide over that app focusing another of its windows.
         ClickRecorder.start()
-        let controller = windows
-        NotificationCenter.default.addObserver(forName: AppExclusions.changed, object: nil, queue: .main) { _ in
-            // A parked window of an app that is now left alone comes back.
-            controller.requestParking()
-        }
         NotificationCenter.default.addObserver(self, selector: #selector(screenParametersChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         // Started while the screen is locked (a login item after a restart, or a reinstall): no
@@ -340,7 +342,6 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
 
     func applicationWillTerminate(_ notification: Notification) {
         if layoutSavePending { persistLayouts() }
-        windows.unparkAllNow()
         windows.saveStacksNow()
         windows.stopDisplayObservation()
         shortcuts.stop()
@@ -349,6 +350,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         dividers.setAutomaticEnabled(false)
         dividers.hide()
         pointerResize.stop()
+        titleBarClicks.stop()
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -398,7 +400,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     }
 
     var selectedLayout: WindowLayout {
-        layoutDisplay.map { displayLayouts.layout(for: $0) } ?? layouts.selected
+        layoutDisplay.map { displayLayouts.layout(for: $0) } ?? layouts.unassigned
     }
 
     /// One entry point for hotkeys and menu items. The stack picker is UI; everything else is a window command.

@@ -43,8 +43,8 @@ extension MultiswayApp {
             // and put stacks' selected windows back over that app's other windows that came forward too.
             windows.followFocus(pid: pid)
             windows.keepStacksCovered(activated: pid)
-            // A window of this app left at a parking place comes back on screen.
-            windows.requestStrandedSweep(pids: [pid], reason: "app came forward")
+            // Stack maximized windows: the app in front is watched for a window that gets maximized.
+            windows.watchFrontmostApp(pid)
             checkExposureSoon()
         }
         refreshStackBar()
@@ -127,7 +127,6 @@ extension MultiswayApp {
     @objc func screensSlept() {
         DebugSnapshots.event("screensSlept")
         screensAwake = false
-        windows.setAsleep(true)
         suspendSessionPresentation()
     }
 
@@ -135,7 +134,6 @@ extension MultiswayApp {
         DebugSnapshots.event("screensWoke")
         confirmScreenLock()
         screensAwake = true
-        windows.setAsleep(false)
         sessionNeedsRecovery = true
         if sessionActive { drag.refreshPermission() }
         displayChanged()
@@ -300,6 +298,7 @@ extension MultiswayApp {
         let active = layoutEditor == nil && sessionActive && screensAwake
         pointerMove.refresh(active: active)
         pointerResize.refresh(active: active)
+        titleBarClicks.refresh(active: active)
     }
 
     @objc func accessibilityDisplayOptionsChanged() {

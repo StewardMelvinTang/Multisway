@@ -15,8 +15,9 @@ extension WindowController {
         }
         guard allowsSnapping(focused.pid) else { return }
         let existing = id(for: focused)
+        // A window in a whole-screen stack moves like a loose one: to the farthest zone that way.
         let currentZone = existing.flatMap { stacks.zone(of: $0) }.flatMap { zone -> ZoneID? in
-            displays.contains { $0.id == zone.display } ? zone : nil
+            displays.contains { $0.id == zone.display } && !zone.isScreen ? zone : nil
         }
         let target: (zone: ZoneID, display: WindowDisplay)?
         if let currentZone, let here = displays.first(where: { $0.id == currentZone.display }) {
@@ -59,8 +60,8 @@ extension WindowController {
 
     /// A tab dragged out of its stack and dropped on another zone: the same move as Send to Stack, for
     /// that window rather than the focused one. The window becomes the selection of the stack it joins and
-    /// is focused; if it was its old stack's selection, the next window there takes its place. A parked
-    /// window leaves parking in `snap`. `origin` is the app in front when it was dropped.
+    /// is focused; if it was its old stack's selection, the next window there takes its place. `origin` is
+    /// the app in front when it was dropped.
     func sendStackWindow(_ id: WindowID, to zone: ZoneID, layout: DisplayLayouts, displays: [WindowDisplay],
                          origin: pid_t?) {
         let (revision, motionRevision) = displayState.withLock {
@@ -134,7 +135,7 @@ extension WindowController {
     }
 
     /// Takes a stacked window out of its stack and every zone and places it at `frame` (moved, if need be,
-    /// so its title bar can be reached). Out of its stack first: a parked window comes back from parking.
+    /// so its title bar can be reached).
     func leaveStack(_ window: Window, id: WindowID, from current: CGRect, to frame: CGRect, on display: WindowDisplay?,
                     reason: String) {
         var frame = frame
@@ -180,10 +181,21 @@ extension WindowController {
 
     /// Fills the display's usable area; run again to return. A snapped window returns to its zone and
     /// is left out of stack switching while maximized. A loose window returns to where it was.
-    func toggleMaximize(_ focused: Window?, displays: [WindowDisplay]) {
+    /// `fromTitleBar`: a green-button click or title-bar double-click Multisway took over. A window that already fills
+    /// the screen with nothing to return to then gets a frame of its own (`MaximizedStacks.leaveFrame`), since the
+    /// click itself never reached the app.
+    func toggleMaximize(_ focused: Window?, displays: [WindowDisplay], layout: DisplayLayouts? = nil, fromTitleBar: Bool = false) {
         guard let focused, case .frame(let current) = frame(of: focused),
               let display = display(for: current, in: displays) else {
             report("Focus a standard window before maximizing it.")
+            return
+        }
+        // Where it is now, before it is maximized: where un-maximizing it brings it back.
+        recordNormal(focused, frame: current)
+        // Stack maximized windows: the window joins (or leaves) its display's whole-screen stack. Not for an app
+        // left alone, which is maximized as before.
+        if stacksMaximized, let layout = layout ?? settledLayouts, !AppExceptions.excludes(pid: focused.pid, .snapping) {
+            toggleMaximizeStacked(focused, current: current, display: display, layout: layout)
             return
         }
         let full = display.usableBounds
@@ -196,6 +208,8 @@ extension WindowController {
             } else if let index = maximizeReturns.lastIndex(where: { $0.window.matches(focused) }) {
                 let back = maximizeReturns.remove(at: index).frame
                 _ = place(focused, from: current, at: back, rollback: false)
+            } else if fromTitleBar, member == nil {
+                _ = place(focused, from: current, at: takeReturnFrame(for: focused, id: nil, usable: full), rollback: false)
             } else {
                 report("This window already fills the screen.")
             }
@@ -240,7 +254,7 @@ extension WindowController {
 
     /// False, with a status message, for an app the user told Multisway to leave alone.
     func allowsSnapping(_ pid: pid_t) -> Bool {
-        guard AppExclusions.excludes(pid: pid, .snapping) else { return true }
+        guard AppExceptions.excludes(pid: pid, .snapping) else { return true }
         let name = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "This app"
         report("\(name) is set to be left alone. Change this in Settings → Snapping & Movement.")
         return false

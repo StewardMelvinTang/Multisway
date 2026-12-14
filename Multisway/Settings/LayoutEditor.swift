@@ -34,6 +34,8 @@ struct LayoutEditor: View {
     @State private var zoneShortcuts: [Int: KeyCombo]
     @State private var selectedZone: String
     @State private var activeDivider: String?
+    /// The zone a divider drag has snapped to a common shape, and that shape: its label is highlighted.
+    @State private var snappedZone: String?
     @State private var grabOffset: CGFloat = 0
     @State private var mergeStart: String?
     @State private var mergeEnd: String?
@@ -185,7 +187,7 @@ struct LayoutEditor: View {
         } label: {
             HStack(spacing: 7) {
                 LayoutThumbnailView(layout: draft, gap: 2, corner: 2).frame(width: 24, height: 15)
-                Text(draft.name + (isModified(draft) ? " — Edited" : ""))
+                Text(draft.name + (isModified(draft) ? " (Edited)" : ""))
                     .lineLimit(1)
             }
         }
@@ -198,7 +200,7 @@ struct LayoutEditor: View {
     private func layoutItem(_ layout: WindowLayout) -> some View {
         Toggle(isOn: Binding(get: { layout.id == currentID }, set: { if $0 { select(layout.id) } })) {
             Label {
-                Text(layout.name + (isModified(layout) ? " — Edited" : ""))
+                Text(layout.name + (isModified(layout) ? " (Edited)" : ""))
             } icon: {
                 Image(nsImage: LayoutThumbnail.image(for: layout))
             }
@@ -311,6 +313,7 @@ struct LayoutEditor: View {
                         .font(.title2.bold().monospacedDigit())
                         .frame(minWidth: 32, minHeight: 32)
                         .background(.regularMaterial, in: Circle())
+                    zoneSize(zone)
                     zoneShortcut(number)
                 }
             }
@@ -327,6 +330,26 @@ struct LayoutEditor: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Zone \(number), \(zone.title)")
             .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// The size a window gets in this zone, in points (as System Settings → Displays lists a display's resolution),
+    /// and its shape. The editor's canvas is the display's usable area at its real size, so a zone's frame here is the
+    /// window's frame there. Highlighted while a divider drag holds the zone at a common shape.
+    private func zoneSize(_ zone: WindowLayout.Zone) -> some View {
+        let snapped = snappedZone == zone.id
+        return HStack(spacing: 6) {
+            Text(ZoneShapes.sizeLabel(zone.frame.size))
+            Text(ZoneShapes.ratioLabel(for: zone.frame.size))
+                .fontWeight(snapped ? .semibold : .regular)
+                .foregroundStyle(snapped ? Color.accentColor : .secondary)
+        }
+        .font(.callout.monospacedDigit())
+        .padding(.horizontal, 9).padding(.vertical, 3)
+        .background(.thinMaterial, in: Capsule())
+        .overlay { Capsule().strokeBorder(snapped ? Color.accentColor : Color.clear, lineWidth: 1.5) }
+        .animation(MotionPreference.reduce ? nil : .easeOut(duration: 0.12), value: snapped)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(Int(zone.frame.width.rounded())) by \(Int(zone.frame.height.rounded())) points, \(ZoneShapes.ratioLabel(for: zone.frame.size))")
     }
 
     @ViewBuilder
@@ -419,10 +442,22 @@ struct LayoutEditor: View {
                     }
                     var point = value.location
                     if vertical { point.x -= grabOffset } else { point.y -= grabOffset }
-                    let fraction = divider.axis.fraction(at: point, in: divider.bounds)
+                    var fraction = divider.axis.fraction(at: point, in: divider.bounds)
+                    // Snap zones to common shapes: the nearest shape within a few points wins, from the pointer alone.
+                    snappedZone = nil
+                    if ZoneShapePreference.snaps,
+                       let snap = ZoneShapes.snap(proposed: fraction, current: divider.fraction,
+                                                  length: vertical ? divider.bounds.width : divider.bounds.height, columns: vertical,
+                                                  neighbours: draft.neighbours(of: divider, in: canvas)) {
+                        fraction = snap.fraction
+                        snappedZone = snap.zone
+                    }
                     edit { $0.root = $0.root.resizing(divider.id, to: fraction) }
                 }
-                .onEnded { _ in activeDivider = nil })
+                .onEnded { _ in
+                    activeDivider = nil
+                    snappedZone = nil
+                })
             .position(x: vertical ? divider.coordinate : divider.bounds.midX,
                       y: vertical ? divider.bounds.midY : divider.coordinate)
             .accessibilityLabel(vertical ? "Vertical Divider" : "Horizontal Divider")

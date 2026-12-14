@@ -26,10 +26,8 @@ struct CoreChecks {
         checkPressTarget()
         checkSplitBlocks()
         checkFocusIntent()
-        checkStackParking()
         checkTabLift()
         checkStackReliability()
-        checkParkingArrival()
         checkDockOverlap()
         checkDockReveal()
         checkShrinkLeaves()
@@ -38,6 +36,7 @@ struct CoreChecks {
         checkTouchPill()
         checkDisplayLayouts()
         checkAudioOwners()
+        checkAppExceptionMigration()
         checkScreenLock()
         checkPointerResize()
         checkHoldKeys()
@@ -45,7 +44,13 @@ struct CoreChecks {
         checkDrag()
         checkMultiZoneDrag()
         checkDisplayRecovery()
-        print("Multisway geometry, stack, tab bar, drag, resize, hold key, stack memory, split, combine, screen lock and display recovery checks passed.")
+        checkMaximizedStacks()
+        checkTitleBarClicks()
+        checkMaximizeToggle()
+        checkFrameAnimation()
+        checkUnassignedDisplays()
+        checkZoneShapes()
+        print("Multisway geometry, stack, tab bar, drag, resize, hold key, stack memory, split, combine, screen lock and display recovery, maximized window and title-bar click checks passed.")
     }
 
     static func checkLayouts() {
@@ -483,14 +488,14 @@ struct CoreChecks {
     static func checkDisplayLayouts() {
         // The user's two displays: each keeps its own layout by UUID. With the external display unplugged,
         // the laptop still resolves to its own layout; the external display's assignment stays stored and
-        // comes back with it. A display Multisway hasn't seen uses the selected layout.
+        // comes back with it. A display Multisway hasn't seen uses Equal Halves (no longer the selected layout).
         let laptop = "37D8832A-2D66-02CA-B9F7-8F30A301B230", external = "738AE299-1D5F-4E6D-A189-EC3BA1529632"
         let library = LayoutLibrary(selectedID: "wide-right")
         let workspaces = WorkspaceLibrary(assignments: [external: "wide-right", laptop: "wide-left"])
         let layouts = workspaces.layouts(in: library)
         precondition(layouts.layout(for: laptop).id == "wide-left")
         precondition(layouts.layout(for: external).id == "wide-right")
-        precondition(layouts.layout(for: "unknown").id == "wide-right")
+        precondition(layouts.layout(for: "unknown").id == WindowLayout.halves.id)
         // Only the laptop connected: its zones are its own layout's, and nothing of the other's.
         let usable = CGRect(x: 0, y: 39, width: 1800, height: 1073)
         let laptopLayout = layouts.layout(for: laptop)
@@ -650,40 +655,6 @@ struct CoreChecks {
         precondition(StackMemory.uniqueNumbers([[11838], [11838], [10295], [], [1, 2]]) == [nil, nil, 10295, nil, nil])
         precondition(StackMemory.clamp(CGRect(x: -20, y: 10, width: 400, height: 2000), to: usable)
                      == CGRect(x: 0, y: 39, width: 400, height: 1073))
-    }
-
-    /// Parking: an app that comes forward with no stacked window in focus (a panel, Finder's desktop).
-    static func checkParkingArrival() {
-        let a = WindowID(), b = WindowID(), c = WindowID()
-        // All its stacked windows parked, nothing of its own in focus: the one parked last comes back. Before,
-        // nothing did: the app came forward showing only its panel, its window still off-screen.
-        precondition(StackParking.windowToBringBack(focus: .none, members: [(a, 10.0), (b, 30.0), (c, 20.0)]) == b)
-        precondition(StackParking.windowToBringBack(focus: .none, members: [(a, 5.0)]) == a)
-        // One of them is in its zone already, or the app focuses a window of its own, or a member: nothing.
-        precondition(StackParking.windowToBringBack(focus: .none, members: [(a, 10.0), (b, nil)]) == nil)
-        precondition(StackParking.windowToBringBack(focus: .otherWindow, members: [(a, 10.0)]) == nil)
-        precondition(StackParking.windowToBringBack(focus: .member, members: [(a, 10.0)]) == nil)
-        precondition(StackParking.windowToBringBack(focus: .none, members: [(id: a, parkedAt: Double?.none)].dropLast()) == nil)
-        // A panel or a dialog in focus brings it back too, but only a panel (or nothing) gives up the focus.
-        // A full-screen or minimized window of its own counts as a window of its own; no answer decides nothing.
-        precondition(StackParking.windowToBringBack(focus: .panel, members: [(a, 1.0)]) == a)
-        precondition(StackParking.windowToBringBack(focus: .dialog, members: [(a, 1.0)]) == a)
-        precondition(StackParking.windowToBringBack(focus: .unknown, members: [(a, 1.0)]) == nil)
-        precondition(StackParking.focusesBroughtBack(.none) && StackParking.focusesBroughtBack(.panel))
-        precondition(!StackParking.focusesBroughtBack(.dialog))
-
-        // Coming back by position alone: the zone frame is what it was, and the window kept its size there,
-        // also when that size is its own (rows, a minimum). Not when the zone changed meanwhile.
-        let zone = CGRect(x: 607, y: 39, width: 1193, height: 1072)
-        let goal = StackFrames.windowFrame(zone: zone, style: .tabBar, members: 3)
-        precondition(StackParking.returnsByPosition(home: goal, size: goal.size, goal: goal, zone: zone))
-        let rows = CGRect(x: 607, y: 69, width: 1193, height: 1036)                   // a terminal's rows
-        precondition(StackParking.returnsByPosition(home: rows, size: rows.size, goal: goal, zone: zone))
-        let tall = CGRect(x: 607, y: 69, width: 1193, height: 1072)                   // a refused size
-        precondition(StackParking.returnsByPosition(home: tall, size: tall.size, goal: goal, zone: zone))
-        precondition(!StackParking.returnsByPosition(home: goal, size: CGSize(width: 900, height: 700), goal: goal, zone: zone))
-        let wider = StackFrames.windowFrame(zone: CGRect(x: 500, y: 39, width: 1300, height: 1072), style: .tabBar, members: 3)
-        precondition(!StackParking.returnsByPosition(home: goal, size: goal.size, goal: wider, zone: zone))
     }
 
     /// Stacked windows under the Dock (Part 36), with this Mac's geometry: usable area 0,39 1800x1073 with
@@ -1225,12 +1196,6 @@ struct CoreChecks {
         precondition(StackFrames.stagingOrigin(observed: CGRect(x: 0, y: 69, width: 607, height: 1043),
                                                target: CGRect(x: 0, y: 69, width: 607, height: 1100), usable: hidden) == nil)
 
-        // A parked window whose home reaches under the Dock is placed, not returned by position.
-        let zone = CGRect(x: 607, y: 39, width: 1193, height: 1073)
-        let goal = StackFrames.windowFrame(zone: zone, style: .tabBar, members: 2)
-        precondition(StackParking.returnsByPosition(home: edge, size: edge.size, goal: goal, zone: zone))
-        precondition(!StackParking.returnsByPosition(home: edge, size: edge.size, goal: goal, zone: zone, usable: usable))
-        precondition(StackParking.returnsByPosition(home: goal, size: goal.size, goal: goal, zone: zone, usable: usable))
     }
 
     static func checkTabLift() {
@@ -1382,81 +1347,25 @@ struct CoreChecks {
                      == usable)
     }
 
-    static func checkStackParking() {
-        // The user's two displays: a wide main display, a laptop display below it, offset to the right.
-        let main = CGRect(x: 0, y: 0, width: 3008, height: 1692)
-        let laptop = CGRect(x: 602, y: 1692, width: 1800, height: 1169)
-        let size = CGSize(width: 1504, height: 1632)
-        // Bottom right of the main display reaches past the laptop's right edge: nothing shows there.
-        let mainSpots = StackParking.spots(size: size, display: main, others: [laptop])
-        precondition(mainSpots[0] == CGRect(x: 3007, y: 1691, width: 1504, height: 1632))
-        precondition(laptop.intersection(mainSpots[0]).isNull)
-        // A taller display to its right: the right-hand corners would show there, so a left one wins.
-        let right = CGRect(x: 3008, y: 0, width: 1920, height: 2400)
-        // A shorter one only reaches the top corner's height: the bottom right is still free.
-        precondition(StackParking.spots(size: size, display: main, others: [CGRect(x: 3008, y: 0, width: 1920, height: 1080)])[0]
-                        == StackParking.frame(at: .bottomRight, size: size, display: main))
-        let spots = StackParking.spots(size: size, display: main, others: [right])
-        precondition(spots[0] == StackParking.frame(at: .bottomLeft, size: size, display: main))
-        precondition(right.intersection(spots[0]).isNull && main.intersection(spots[0]).width == 1)
-        // The laptop below: its bottom right is free.
-        precondition(StackParking.spots(size: CGSize(width: 624, height: 1073), display: laptop, others: [main])[0]
-                        == CGRect(x: 2401, y: 2860, width: 624, height: 1073))
-        // Parked: no more than a thin strip on any display; macOS nudging it a little still counts.
-        precondition(StackParking.isParked(CGRect(x: 3007, y: 1660, width: 1504, height: 1632), displays: [main, laptop]))
-        precondition(StackParking.isParked(CGRect(x: 2401, y: 2772, width: 624, height: 1073), displays: [main, laptop]))
-        precondition(!StackParking.isParked(CGRect(x: 0, y: 30, width: 1504, height: 1662), displays: [main, laptop]))
-        precondition(!StackParking.isParked(CGRect(x: 2900, y: 1600, width: 800, height: 600), displays: [main]))
-        precondition(!StackParking.isParked(CGRect(x: 3007, y: 1660, width: 1504, height: 1632), displays: []))
-
-        // Plans: the selected window stays (or comes in), the others go out; ineligible ones come back.
-        let a = WindowID(), b = WindowID(), c = WindowID()
-        let all: Set<WindowID> = [a, b, c]
-        var plan = StackParking.plan(members: [a, b, c], selected: b, fallback: nil, eligible: all, parked: [])
-        precondition(plan == StackParking.Plan(select: nil, bringIn: nil, park: [a, c], release: []))
-        // Switching to a parked window: it comes in, the one shown before goes out.
-        plan = StackParking.plan(members: [a, b, c], selected: a, fallback: nil, eligible: all, parked: [a, c])
-        precondition(plan == StackParking.Plan(select: nil, bringIn: a, park: [b], release: []))
-        // The selected window left (a gap): the next in line is selected and comes in.
-        plan = StackParking.plan(members: [a, c], selected: nil, fallback: c, eligible: [a, c], parked: [a, c])
-        precondition(plan == StackParking.Plan(select: c, bringIn: c, park: [], release: []))
-        // A window that may no longer be parked (its app is left alone, or it was resized) comes back.
-        plan = StackParking.plan(members: [a, b, c], selected: b, fallback: nil, eligible: [a, b], parked: [a, c])
-        precondition(plan == StackParking.Plan(select: nil, bringIn: nil, park: [], release: [c]))
-        // Nothing can be shown (the selected window is out of rotation, no gap): everything comes back.
-        plan = StackParking.plan(members: [a, b], selected: a, fallback: nil, eligible: [b], parked: [b])
-        precondition(plan == StackParking.Plan(select: nil, bringIn: nil, park: [], release: [b]))
-        // A single window is never parked.
-        plan = StackParking.plan(members: [a], selected: a, fallback: nil, eligible: [a], parked: [])
-        precondition(plan == StackParking.Plan())
-
-        // A parked window moved by its app stays in its stack: a nudge or another off-screen place keeps it
-        // parked; moved on screen it is parked again once; moved again, or when it is the app's focused
-        // window in front, it comes in as the selection. Never dropped from the stack.
-        let spot = CGRect(x: 3007, y: 1640, width: 999, height: 861)
-        let shows = [main, laptop]
-        precondition(StackParking.externalMove(observed: spot.offsetBy(dx: 0, dy: -2), parkedAt: spot, displays: shows,
-                                               focusedInFront: false, recentMoves: 0) == .stillParked)
-        precondition(StackParking.externalMove(observed: spot.offsetBy(dx: 0, dy: -50), parkedAt: spot, displays: shows,
-                                               focusedInFront: false, recentMoves: 0) == .stillParked)
-        let onScreen = CGRect(x: 2101, y: 987, width: 900, height: 700)
-        precondition(StackParking.externalMove(observed: onScreen, parkedAt: spot, displays: shows,
-                                               focusedInFront: false, recentMoves: 0) == .repark)
-        precondition(StackParking.externalMove(observed: onScreen, parkedAt: spot, displays: shows,
-                                               focusedInFront: false, recentMoves: 1) == .bringIn)
-        precondition(StackParking.externalMove(observed: onScreen, parkedAt: spot, displays: shows,
-                                               focusedInFront: true, recentMoves: 0) == .bringIn)
-        // Stranded: at a parking place but not held as parked (the window the user lost after a crash).
-        precondition(StackParking.isStranded(spot, displays: shows, tracked: false))
-        precondition(!StackParking.isStranded(spot, displays: shows, tracked: true))
-        precondition(!StackParking.isStranded(onScreen, displays: shows, tracked: false))
-        // An app's tiny helper window far off-screen is left alone.
-        precondition(!StackParking.isStranded(CGRect(x: -10000, y: 11691, width: 1, height: 1), displays: shows, tracked: false))
-        precondition(!StackParking.isStranded(CGRect(x: -10000, y: 11691, width: 500, height: 400), displays: shows, tracked: false))
-        // It comes back centred on its display, no larger than the display.
-        precondition(StackParking.rescueFrame(size: CGSize(width: 999, height: 861), display: main)
-                        == CGRect(x: 1005, y: 416, width: 999, height: 861))
-        precondition(StackParking.rescueFrame(size: CGSize(width: 4000, height: 3000), display: laptop) == laptop)
+    /// The two old app lists merge into one, exactly: the user's own lists as of December 2026.
+    static func checkAppExceptionMigration() {
+        let apps = Data(#"[{"bundleID":"tv.parsec.www","rule":"snapping","name":"Parsec"}]"#.utf8)
+        let pointer = Data(#"[{"name":"Parsec","bundleID":"tv.parsec.www"},{"name":"Adobe Photoshop 2026","bundleID":"com.adobe.Photoshop"},{"name":"Adobe Premiere Pro 2026","bundleID":"com.adobe.PremierePro.26"},{"name":"Audacity 4","bundleID":"org.audacityteam.audacity4"}]"#.utf8)
+        let merged = AppExceptionStore.merged(appExclusions: apps, pointerExclusions: pointer)
+        precondition(merged == [
+            AppException(bundleID: "tv.parsec.www", name: "Parsec", noSnapping: true, noAutoJoin: true, noPointer: true),
+            AppException(bundleID: "com.adobe.Photoshop", name: "Adobe Photoshop 2026", noPointer: true),
+            AppException(bundleID: "com.adobe.PremierePro.26", name: "Adobe Premiere Pro 2026", noPointer: true),
+            AppException(bundleID: "org.audacityteam.audacity4", name: "Audacity 4", noPointer: true),
+        ])
+        // The other rules: no automatic stacking only, and the oldest format's pointer rule. Nothing stored: empty.
+        let older = Data(#"[{"bundleID":"a","rule":"autoJoin","name":"A"},{"bundleID":"b","rule":"pointerGestures","name":"B"}]"#.utf8)
+        precondition(AppExceptionStore.merged(appExclusions: older, pointerExclusions: nil) == [
+            AppException(bundleID: "a", name: "A", noAutoJoin: true), AppException(bundleID: "b", name: "B", noPointer: true)])
+        precondition(AppExceptionStore.merged(appExclusions: nil, pointerExclusions: Data("garbage".utf8)).isEmpty)
+        // An app never snapped is never auto-joined either; no snapping says nothing about moving from anywhere.
+        let snapOnly = AppException(bundleID: "c", name: "C", noSnapping: true)
+        precondition(snapOnly.excludes(.autoJoin) && snapOnly.excludes(.snapping) && !snapOnly.excludes(.pointer))
     }
 
     static func checkAudioOwners() {
@@ -2211,4 +2120,395 @@ struct CoreChecks {
         precondition(stacks.member(notes)?.frame == newFrame)
     }
 
+
+    static func checkMaximizedStacks() {
+        let usable = CGRect(x: 0, y: 38, width: 1512, height: 891)
+        let display = "D1"
+        // Identity: the whole-screen stack belongs to the display, not to its layout.
+        let screen = ZoneID.screen(display)
+        precondition(screen.isScreen && !ZoneID(display: display, key: "left").isScreen)
+        for layout in [WindowLayout.halves, .wideRight] {
+            let region = layout.region(screen, in: usable)!
+            precondition(region.frame == usable && region.id == screen)
+            // A layout change keeps it (reflow's destination), and display recovery moves it to the same key.
+            precondition(layout.destination(for: screen, on: display, from: .halves) == screen)
+            precondition(layout.destination(for: screen, on: "D2", from: layout) == .screen("D2"))
+        }
+
+        // Frame matching: the usable area, give or take a few points, or the space below the tab bar strip.
+        precondition(MaximizedStacks.fillsScreen(usable, usable: usable))
+        precondition(MaximizedStacks.fillsScreen(usable.insetBy(dx: -2, dy: -2), usable: usable))
+        let belowBar = StackFrames.windowFrame(zone: usable, style: .tabBar, members: 2)
+        precondition(belowBar.minY == usable.minY + StackFrames.tabBarHeight)
+        precondition(MaximizedStacks.fillsScreen(belowBar, usable: usable))
+        // A terminal rounded to its rows stops a little short of the bottom: still maximized.
+        var stepped = usable
+        stepped.size.height -= 14
+        precondition(MaximizedStacks.fillsScreen(stepped, usable: usable))
+        // Not quite full: 40 pt short, 90 % (Rectangle's Almost Maximize), a half, or moved off the corner.
+        var short = usable
+        short.size.height -= 40
+        precondition(!MaximizedStacks.fillsScreen(short, usable: usable))
+        precondition(!MaximizedStacks.fillsScreen(usable.insetBy(dx: usable.width * 0.05, dy: usable.height * 0.05), usable: usable))
+        precondition(!MaximizedStacks.fillsScreen(CGRect(x: 0, y: 38, width: 756, height: 891), usable: usable))
+        precondition(!MaximizedStacks.fillsScreen(usable.offsetBy(dx: 20, dy: 0), usable: usable))
+        // Native full screen covers the menu bar too: not the usable area.
+        let fullScreen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        precondition(!MaximizedStacks.fillsScreen(fullScreen, usable: usable))
+        // …and is excluded by Accessibility's AXFullScreen even where the two would match (menu bar hidden).
+        precondition(!MaximizedStacks.joins(usable, usable: usable, isFullScreen: true, zones: [], enabled: true))
+
+        // Membership: joins only with the setting on, and not where a layout zone is the whole screen.
+        let halves = WindowLayout.halves.geometry(in: usable).zones.map(\.frame)
+        precondition(MaximizedStacks.joins(usable, usable: usable, isFullScreen: false, zones: halves, enabled: true))
+        precondition(!MaximizedStacks.joins(usable, usable: usable, isFullScreen: false, zones: halves, enabled: false))
+        precondition(!MaximizedStacks.joins(usable, usable: usable, isFullScreen: false, zones: [usable], enabled: true))
+        precondition(!MaximizedStacks.joins(halves[0], usable: usable, isFullScreen: false, zones: halves, enabled: true))
+        // A zone's member that something maximized moves to the whole-screen stack, unless it is answering
+        // Multisway's own move, is in full screen, or its zone already is the whole screen.
+        let left = halves[0]
+        precondition(MaximizedStacks.movesToScreen(usable, zone: left, usable: usable, isFullScreen: false, answered: false, enabled: true))
+        precondition(!MaximizedStacks.movesToScreen(usable, zone: left, usable: usable, isFullScreen: false, answered: true, enabled: true))
+        precondition(!MaximizedStacks.movesToScreen(usable, zone: left, usable: usable, isFullScreen: true, answered: false, enabled: true))
+        precondition(!MaximizedStacks.movesToScreen(usable, zone: usable, usable: usable, isFullScreen: false, answered: false, enabled: true))
+        precondition(!MaximizedStacks.movesToScreen(usable, zone: left, usable: usable, isFullScreen: false, answered: false, enabled: false))
+        precondition(!MaximizedStacks.movesToScreen(short, zone: left, usable: usable, isFullScreen: false, answered: false, enabled: true))
+        // Leaving: un-maximized, resized smaller or moved away leaves; below the strip or answering stays.
+        precondition(!MaximizedStacks.leaves(usable, usable: usable, answered: false, isFullScreen: false))
+        precondition(!MaximizedStacks.leaves(belowBar, usable: usable, answered: false, isFullScreen: false))
+        precondition(MaximizedStacks.leaves(CGRect(x: 200, y: 150, width: 900, height: 600), usable: usable, answered: false, isFullScreen: false))
+        precondition(MaximizedStacks.leaves(short, usable: usable, answered: false, isFullScreen: false))
+        precondition(MaximizedStacks.leaves(usable.offsetBy(dx: 300, dy: 40), usable: usable, answered: false, isFullScreen: false))
+        precondition(!MaximizedStacks.leaves(short, usable: usable, answered: true, isFullScreen: false))
+        precondition(!MaximizedStacks.leaves(fullScreen, usable: usable, answered: false, isFullScreen: true))
+
+        // The span over every zone is the whole-screen stack with the setting on; otherwise unchanged.
+        let keys = WindowLayout.halves.zones.map(\.id)
+        let span = ZoneID(display: display, keys: keys)
+        precondition(MaximizedStacks.stackZone(for: span, layoutKeys: keys, enabled: true) == screen)
+        precondition(MaximizedStacks.stackZone(for: span, layoutKeys: keys, enabled: false) == span)
+        let three = WindowLayout.presets.first { $0.zones.count == 3 }!
+        let partial = ZoneID(display: display, keys: Array(three.zones.map(\.id).prefix(2)))
+        precondition(MaximizedStacks.stackZone(for: partial, layoutKeys: three.zones.map(\.id), enabled: true) == partial)
+        let single = ZoneID(display: display, key: keys[0])
+        precondition(MaximizedStacks.stackZone(for: single, layoutKeys: [keys[0]], enabled: true) == single)
+
+        // ⌃⌥↩ with the setting on.
+        precondition(MaximizedStacks.toggle(inScreenStack: false, returnZone: nil, hasReturnFrame: false, zoneFillsScreen: false) == .joinScreenStack)
+        precondition(MaximizedStacks.toggle(inScreenStack: true, returnZone: single, hasReturnFrame: true, zoneFillsScreen: false) == .returnToZone(single))
+        precondition(MaximizedStacks.toggle(inScreenStack: true, returnZone: nil, hasReturnFrame: true, zoneFillsScreen: false) == .returnToFrame)
+        precondition(MaximizedStacks.toggle(inScreenStack: true, returnZone: nil, hasReturnFrame: false, zoneFillsScreen: false) == .leaveStack)
+        // Leaving with nothing to return to: the remembered size, centred, or three quarters of the screen when that
+        // size is the screen's own (a window that was already maximized when it joined).
+        let remembered = MaximizedStacks.leaveFrame(restoreSize: CGSize(width: 800, height: 600), usable: usable)
+        precondition(remembered.size == CGSize(width: 800, height: 600) && usable.contains(remembered)
+                     && abs(remembered.midX - usable.midX) <= 1 && abs(remembered.midY - usable.midY) <= 1)
+        let fallback = MaximizedStacks.leaveFrame(restoreSize: usable.size, usable: usable)
+        precondition(fallback.width == (usable.width * 0.75).rounded() && usable.contains(fallback))
+        precondition(!MaximizedStacks.fillsScreen(fallback, usable: usable))
+        precondition(MaximizedStacks.leaveFrame(restoreSize: nil, usable: usable) == fallback)
+        precondition(MaximizedStacks.toggle(inScreenStack: false, returnZone: nil, hasReturnFrame: false, zoneFillsScreen: true) == .alreadyFull)
+
+        // The stack itself: a zone's window moves into the whole-screen stack and keeps its size to restore.
+        var stacks = WindowStacks()
+        let a = WindowID(), b = WindowID()
+        stacks.place(a, in: single, frame: left, restoreSize: CGSize(width: 800, height: 600))
+        stacks.place(b, in: single, frame: left)
+        stacks.place(a, in: screen, frame: usable)
+        precondition(stacks.zone(of: a) == screen && stacks.members(in: single).map(\.id) == [b])
+        precondition(stacks.member(a)?.restoreSize == CGSize(width: 800, height: 600))
+        // Two maximized windows: the strip shows and both sit below it, as in a zone.
+        stacks.place(b, in: screen, frame: usable)
+        precondition(StackFrames.windowFrame(zone: usable, style: .tabBar, members: stacks.members(in: screen).count) == belowBar)
+        precondition(StackFrames.windowFrame(zone: usable, style: .pill, members: 2) == usable)
+
+        // Saved stacks keep the key, so a relaunch restores the whole-screen stack on the same display.
+        let saved = SavedStack(display: display, keys: screen.keys, windows: [], selected: nil)
+        precondition(saved.zone == screen)
+    }
+
+    static func checkTitleBarClicks() {
+        let frame = CGRect(x: 100, y: 100, width: 800, height: 600)
+        let plain = TitleBarClick.Modifiers()
+        var option = TitleBarClick.Modifiers()
+        option.option = true
+        var command = TitleBarClick.Modifiers()
+        command.command = true
+        let green = CGPoint(x: 152, y: 110)
+        // Only presses by the traffic lights are held back at all; elsewhere nothing is looked up.
+        precondition(TitleBarClick.isCandidate(at: green, frame: frame, modifiers: plain))
+        precondition(TitleBarClick.isCandidate(at: green, frame: frame, modifiers: option))
+        precondition(!TitleBarClick.isCandidate(at: green, frame: frame, modifiers: command))
+        precondition(!TitleBarClick.isCandidate(at: CGPoint(x: 500, y: 110), frame: frame, modifiers: plain))
+        precondition(!TitleBarClick.isCandidate(at: CGPoint(x: 152, y: 400), frame: frame, modifiers: plain))
+        precondition(!TitleBarClick.isCandidate(at: CGPoint(x: 50, y: 110), frame: frame, modifiers: plain))
+
+        // What Accessibility found decides.
+        func hit(_ role: String, _ subrole: String? = nil, window: String = "AXStandardWindow",
+                 fullScreen: Bool = false, enabled: Bool = true) -> TitleBarClick.Hit {
+            TitleBarClick.Hit(role: role, subrole: subrole, windowSubrole: window, windowIsFullScreen: fullScreen, enabled: enabled)
+        }
+        let button = hit("AXButton", "AXFullScreenButton")
+        precondition(TitleBarClick.verdict(hit: button, clickState: 1, option: false) == .maximize)
+        precondition(TitleBarClick.verdict(hit: hit("AXButton", "AXZoomButton"), clickState: 1, option: false) == .maximize)
+        precondition(TitleBarClick.verdict(hit: button, clickState: 1, option: true) == .fullScreen)
+        precondition(TitleBarClick.verdict(hit: button, clickState: 2, option: false) == .swallow)
+        // In full screen the green button leaves it, as macOS does; a disabled one does nothing; close and minimize,
+        // the title bar itself (a double-click stays macOS's), panels and dialogs are never ours.
+        for other in [hit("AXButton", "AXFullScreenButton", fullScreen: true), hit("AXButton", "AXFullScreenButton", enabled: false),
+                      hit("AXButton", "AXCloseButton"), hit("AXButton", "AXMinimizeButton"), hit("AXWindow"), hit("AXToolbar"),
+                      hit("AXButton", "AXFullScreenButton", window: "AXDialog")] {
+            precondition(TitleBarClick.verdict(hit: other, clickState: 1, option: false) == .pass)
+            precondition(TitleBarClick.verdict(hit: other, clickState: 2, option: false) == .pass)
+        }
+
+        // Tools that take over the green button.
+        precondition(TitleBarTakeovers.running(["com.apple.finder", "com.vorssaint.utils", "com.sindresorhus.Supercharge"]) == ["Vorssaint", "Supercharge"])
+        precondition(TitleBarTakeovers.running(["com.manytricks.Moom-App-Store"]) == ["Moom"])
+        precondition(TitleBarTakeovers.running(["com.hegenberg.BetterTouchTool", "com.hegenberg.BetterTouchTool"]) == ["BetterTouchTool"])
+        precondition(TitleBarTakeovers.running(["com.apple.Safari", "com.vorssaint"]).isEmpty)
+    }
+
+    static func checkMaximizeToggle() {
+        let usable = CGRect(x: 0, y: 38, width: 1512, height: 891)
+        let belowBar = StackFrames.windowFrame(zone: usable, style: .tabBar, members: 2)
+        let normal = CGRect(x: 200, y: 150, width: 900, height: 600)
+
+        // Our own green-button click or double-click toggles: a whole-screen member, or a window that fills the
+        // screen anyway, is restored; anything else is maximized; ⌥ is native full screen.
+        precondition(MaximizedStacks.click(inScreenStack: true, fillsScreen: false, option: false) == .restore)
+        precondition(MaximizedStacks.click(inScreenStack: false, fillsScreen: true, option: false) == .restore)
+        precondition(MaximizedStacks.click(inScreenStack: false, fillsScreen: false, option: false) == .maximize)
+        precondition(MaximizedStacks.click(inScreenStack: true, fillsScreen: true, option: true) == .fullScreen)
+        precondition(MaximizedStacks.click(inScreenStack: false, fillsScreen: false, option: true) == .fullScreen)
+        // A member below the strip is not the full frame, but it is in the stack: restored, not maximized again.
+        precondition(MaximizedStacks.fillsScreen(belowBar, usable: usable))
+
+        // Where it goes: the frame from before Multisway maximized it, else the last normal frame, else the fallback.
+        precondition(MaximizedStacks.returnFrame(remembered: normal, lastNormal: nil, restoreSize: nil, usable: usable) == normal)
+        let earlier = CGRect(x: 40, y: 80, width: 700, height: 500)
+        precondition(MaximizedStacks.returnFrame(remembered: nil, lastNormal: earlier, restoreSize: nil, usable: usable) == earlier)
+        precondition(MaximizedStacks.returnFrame(remembered: usable, lastNormal: earlier, restoreSize: nil, usable: usable) == earlier)
+        let fallback = MaximizedStacks.leaveFrame(restoreSize: nil, usable: usable)
+        precondition(MaximizedStacks.returnFrame(remembered: nil, lastNormal: nil, restoreSize: nil, usable: usable) == fallback)
+        precondition(MaximizedStacks.returnFrame(remembered: nil, lastNormal: CGRect(x: 5000, y: 0, width: 800, height: 600),
+                                                 restoreSize: nil, usable: usable) == fallback)
+
+        // Last normal frames: only non-maximized, non-full-screen frames on a display; bounded; forgotten on close.
+        var frames = LastNormalFrames<Int>()
+        precondition(frames.record(normal, for: 1, at: 1, displays: [usable], isFullScreen: false))
+        precondition(!frames.record(usable, for: 1, at: 2, displays: [usable], isFullScreen: false))
+        precondition(!frames.record(belowBar, for: 1, at: 2, displays: [usable], isFullScreen: false))
+        precondition(!frames.record(earlier, for: 1, at: 2, displays: [usable], isFullScreen: true))
+        precondition(!frames.record(CGRect(x: 4000, y: 100, width: 800, height: 600), for: 1, at: 2, displays: [usable], isFullScreen: false))
+        precondition(!frames.record(CGRect(x: 10, y: 50, width: 60, height: 40), for: 1, at: 2, displays: [usable], isFullScreen: false))
+        // Maximizing doesn't overwrite it: the frame from before stays.
+        precondition(frames.frame(for: 1) == normal)
+        frames.record(earlier, for: 1, at: 3, displays: [usable], isFullScreen: false)
+        precondition(frames.frame(for: 1) == earlier)
+        for key in 2...(LastNormalFrames<Int>.limit + 5) {
+            frames.record(normal, for: key, at: Double(key + 10), displays: [usable], isFullScreen: false)
+        }
+        precondition(frames.entries.count == LastNormalFrames<Int>.limit)
+        precondition(frames.frame(for: 1) == nil)
+        frames.forget(5)
+        precondition(frames.frame(for: 5) == nil)
+        frames.forget { $0 > 20 }
+        precondition(frames.entries.keys.allSatisfy { $0 <= 20 })
+
+        // No bounce with another toggle (macOS Zoom or Fill from a title-bar double-click, Vorssaint, Supercharge).
+        // 1. A window macOS fills joins the whole-screen stack (it fills the screen), as any maximized window.
+        let full = usable
+        precondition(MaximizedStacks.joins(full, usable: usable, isFullScreen: false, zones: [], enabled: true))
+        // 2. With a second member, Multisway places it below the strip; to macOS it is no longer zoomed, so the next
+        //    double-click zooms it to the full frame again. That frame is taken as "restore": the window goes back
+        //    and leaves, instead of being fitted below the strip again (the loop) or left with the tab bar over it.
+        precondition(MaximizedStacks.restoresOnFullFrame(full, placed: belowBar, usable: usable, answered: false))
+        // Multisway's own write to the full frame (the stack down to one window) is no such request.
+        precondition(!MaximizedStacks.restoresOnFullFrame(full, placed: belowBar, usable: usable, answered: true))
+        // A member that was already at the full frame (alone in its stack, or in Pill style) isn't either: macOS's
+        //    next double-click there restores it itself, and it leaves by the usual rule (it no longer fills).
+        precondition(!MaximizedStacks.restoresOnFullFrame(full, placed: full, usable: usable, answered: false))
+        precondition(MaximizedStacks.leaves(normal, usable: usable, answered: false, isFullScreen: false))
+        // Still below the strip, or a frame of its own: nothing to restore by this rule.
+        precondition(!MaximizedStacks.restoresOnFullFrame(belowBar, placed: belowBar, usable: usable, answered: false))
+        precondition(!MaximizedStacks.restoresOnFullFrame(normal, placed: belowBar, usable: usable, answered: false))
+        // 3. Our own green button on a member below the strip restores it (it is in the stack).
+        precondition(MaximizedStacks.click(inScreenStack: true, fillsScreen: true, option: false) == .restore)
+
+        // Clash overrides: an overridden tool no longer holds Multisway back; with all overridden, nothing does.
+        let running = ["com.vorssaint.utils", "com.sindresorhus.Supercharge", "com.apple.Safari"]
+        precondition(TitleBarTakeovers.blocking(running, overridden: []) == ["Vorssaint", "Supercharge"])
+        precondition(TitleBarTakeovers.blocking(running, overridden: ["com.vorssaint.utils"]) == ["Supercharge"])
+        precondition(TitleBarTakeovers.blocking(running, overridden: ["com.vorssaint.utils", "com.sindresorhus.Supercharge"]).isEmpty)
+        // An override for a tool that isn't running changes nothing.
+        precondition(TitleBarTakeovers.blocking(["com.sindresorhus.Supercharge"], overridden: ["com.hegenberg.BetterTouchTool"]) == ["Supercharge"])
+        // Moom's App Store copy matches its prefix, and its override is kept under the same key.
+        let moom = TitleBarTakeovers.tools.first { $0.name == "Moom" }!
+        precondition(TitleBarTakeovers.blocking(["com.manytricks.Moom-App-Store"], overridden: [moom.bundleID]).isEmpty)
+        precondition(TitleBarTakeovers.overrideKey(moom) == "titleBarTakeoverOverride.com.manytricks.Moom")
+    }
+
+    static func checkFrameAnimation() {
+        let usable = CGRect(x: 0, y: 38, width: 1512, height: 891)
+        let small = CGRect(x: 306, y: 183, width: 900, height: 600)
+        // The curve: starts and ends where it should, eased (slow at both ends), whole points, inside the line.
+        precondition(FrameAnimation.frame(from: small, to: usable, at: 0) == small)
+        precondition(FrameAnimation.frame(from: small, to: usable, at: FrameAnimation.duration) == usable)
+        precondition(FrameAnimation.frame(from: small, to: usable, at: 5) == usable)
+        precondition(FrameAnimation.progress(0.011) < 0.011 / FrameAnimation.duration)
+        precondition(FrameAnimation.progress(FrameAnimation.duration / 2) == 0.5)
+        var previous = small
+        for ms in stride(from: 8.0, through: 220.0, by: 8.0) {
+            let frame = FrameAnimation.frame(from: small, to: usable, at: ms / 1000)
+            precondition(frame.width >= previous.width && frame.minX <= previous.minX && frame.width == frame.width.rounded())
+            precondition(usable.insetBy(dx: -1, dy: -1).contains(frame))
+            previous = frame
+        }
+        // Growing moves first; shrinking resizes first, so no step reaches past the screen's edge.
+        let early = FrameAnimation.frame(from: small, to: usable, at: 0.05)
+        precondition(FrameAnimation.order(from: small, to: early) == .positionFirst)
+        precondition(FrameAnimation.order(from: usable, to: FrameAnimation.frame(from: usable, to: small, at: 0.05)) == .sizeFirst)
+        precondition(!FrameAnimation.worthAnimating(from: usable, to: usable.insetBy(dx: 0, dy: 10)))
+        precondition(FrameAnimation.worthAnimating(from: small, to: usable))
+
+        // Pacing: one write per refresh at most; a slow write is followed at once by the next, never queued.
+        let tick = FrameAnimation.interval(fps: 120)
+        precondition(abs(tick - 1.0 / 120) < 1e-12 && FrameAnimation.interval(fps: 0) == 1.0 / 30)
+        precondition(FrameAnimation.nextWrite(lastStart: nil, now: 1, interval: tick) == 1)
+        precondition(FrameAnimation.nextWrite(lastStart: 1, now: 1.002, interval: tick) == 1 + tick)
+        precondition(FrameAnimation.nextWrite(lastStart: 1, now: 1.065, interval: tick) == 1.065)
+        // Simulated with a write cost per step (a light app, then the user's Notion, OpenBot and T3 Code): writes as
+        // often as the display allows or the app answers, always ends by the duration plus one write, and every
+        // app animates (no ban).
+        for (cost, least) in [(0.003, 20), (0.031, 6), (0.049, 4), (0.065, 3)] {
+            var now = 0.0, last: Double?, writes = 0, current = small
+            while true {
+                now = FrameAnimation.nextWrite(lastStart: last, now: now, interval: tick)
+                guard FrameAnimation.startsWrite(elapsed: now, expectedWrite: writes > 0 ? cost : 0) else { break }
+                let next = FrameAnimation.frame(from: small, to: usable, at: now)
+                last = now
+                guard next != current else { continue }
+                writes += 1
+                current = next
+                now += cost
+            }
+            // Never past the duration, except a first write that is slower than expected.
+            precondition(writes >= least && now <= FrameAnimation.duration + tick)
+            precondition(writes <= Int(FrameAnimation.duration / max(cost, tick)) + 1)
+        }
+
+        // Restore size when dragged: the frame from before Multisway maximized, else the last normal one; never a
+        // guess, never a size as large as the screen.
+        let normal = CGRect(x: 200, y: 150, width: 900, height: 600)
+        let earlier = CGRect(x: 40, y: 80, width: 700, height: 500)
+        precondition(MaximizedStacks.dragRestoreSize(remembered: normal, lastNormal: earlier, usable: usable) == normal.size)
+        precondition(MaximizedStacks.dragRestoreSize(remembered: nil, lastNormal: earlier, usable: usable) == earlier.size)
+        precondition(MaximizedStacks.dragRestoreSize(remembered: usable, lastNormal: nil, usable: usable) == nil)
+        precondition(MaximizedStacks.dragRestoreSize(remembered: nil, lastNormal: nil, usable: usable) == nil)
+        // The window keeps the spot it was grabbed at: same share across, same distance from its top.
+        let drag = TitleBarDrag(start: CGPoint(x: 756, y: 50), frame: usable)
+        let restored = drag.restoredFrame(size: normal.size, at: CGPoint(x: 800, y: 300), in: usable)
+        precondition(restored.size == normal.size && abs((800 - restored.minX) / restored.width - 0.5) < 0.001
+                     && restored.minY == 300 - 12)
+        precondition(drag.hasMoved(window: restored, pointer: CGPoint(x: 800, y: 300)))
+    }
+
+    static func checkUnassignedDisplays() {
+        // A library whose own selection is Wide Right (an old install's), with Equal Halves edited by the user.
+        var halves = WindowLayout.halves
+        halves.root = halves.root.resizing("main", to: 0.6)
+        var library = LayoutLibrary(selectedID: WindowLayout.wideRight.id)
+        library.update(halves, select: false)
+        precondition(library.selected.id == WindowLayout.wideRight.id)
+        precondition(library.unassigned == halves)
+        // A display with no assignment uses Equal Halves (the user's edit included), not the library's selection.
+        var workspaces = WorkspaceLibrary(assignments: ["A": WindowLayout.wideRight.id])
+        let layouts = workspaces.layouts(in: library)
+        precondition(layouts.layout(for: "never-seen") == halves && layouts.fallback == halves)
+        precondition(layouts.layout(for: "A").id == WindowLayout.wideRight.id)
+        // Capturing a workspace records Equal Halves for such a display, consistent with what it shows.
+        let displays = [WindowDisplay(id: "B", bounds: .zero, usableBounds: .zero)]
+        precondition(workspaces.capturedAssignments(for: displays, fallback: WorkspaceLibrary.unassignedID)["B"] == WindowLayout.halves.id)
+        // Once: connected displays that relied on the old fallback keep the layout they showed; assigned ones are
+        // untouched; nothing is pinned when the old fallback was Equal Halves already.
+        precondition(workspaces.pinUnassigned(["A", "B"], shown: library.selected.id))
+        precondition(workspaces.assignments == ["A": WindowLayout.wideRight.id, "B": WindowLayout.wideRight.id])
+        precondition(!workspaces.pinUnassigned(["A", "B"], shown: library.selected.id))
+        var fresh = WorkspaceLibrary()
+        precondition(!fresh.pinUnassigned(["A"], shown: WindowLayout.halves.id) && fresh.assignments.isEmpty)
+        // A divider dragged on a display that uses the fallback changes the layout it shows.
+        if let (resized, changed) = layouts.resizing(display: "never-seen",
+                                                     divider: "main",
+                                                     fraction: 0.4) {
+            precondition(resized.layout(for: "never-seen") == changed && changed.id == WindowLayout.halves.id)
+        } else { preconditionFailure("the fallback layout could not be resized") }
+    }
+
+    static func checkZoneShapes() {
+        // Labels: whole points, the nearest common shape when close, else a short value.
+        precondition(ZoneShapes.sizeLabel(CGSize(width: 1511.6, height: 945.2)) == "1512 × 945")
+        precondition(ZoneShapes.ratioLabel(for: CGSize(width: 1920, height: 1080)) == "16:9")
+        precondition(ZoneShapes.ratioLabel(for: CGSize(width: 1512, height: 945)) == "16:10")
+        precondition(ZoneShapes.ratioLabel(for: CGSize(width: 1080, height: 1920)) == "9:16")
+        precondition(ZoneShapes.ratioLabel(for: CGSize(width: 800, height: 800)) == "1:1")
+        precondition(ZoneShapes.ratioLabel(for: CGSize(width: 3440, height: 1440)) == "21:9")
+        precondition(ZoneShapes.ratioLabel(for: CGSize(width: 5120, height: 1440)) == "32:9")
+        precondition(ZoneShapes.ratioLabel(for: CGSize(width: 1900, height: 1000)) == "1.9:1")
+        precondition(ZoneShapes.ratioLabel(for: CGSize(width: 1000, height: 1900)) == "1:1.9")
+        precondition(ZoneShapes.ratioLabel(for: CGSize(width: 2000, height: 1000)) == "2:1")
+        precondition(ZoneShapes.commonRatio(for: CGSize(width: 1000, height: 600)) == nil)  // 1.67, between 16:10 and 16:9
+
+        // Snapping on Equal Halves in a 1512 × 945 usable area: the left half becomes 4:3 when its width is 1260.
+        let usable = CGRect(x: 0, y: 0, width: 1512, height: 945)
+        let layout = WindowLayout.halves
+        let divider = layout.geometry(in: usable).dividers[0]
+        let neighbours = layout.neighbours(of: divider, in: usable)
+        precondition(neighbours.count == 2)
+        precondition(neighbours.first { $0.id == "left" }!.slope > 0 && neighbours.first { $0.id == "right" }!.slope < 0)
+        let fourThree = 945.0 * 4 / 3 / 1512   // 0.8333: the left half 1260 wide
+        let near = ZoneShapes.snap(proposed: fourThree + 5 / 1512, current: divider.fraction, length: 1512, columns: true,
+                                   neighbours: neighbours)!
+        precondition(near.zone == "left" && near.ratio.label == "4:3" && abs(near.fraction - fourThree) * 1512 <= 1)
+        // The snapped zone takes that shape, to the point (zone edges are whole points).
+        var snapped = layout
+        snapped.root = layout.root.resizing(divider.id, to: near.fraction)
+        let left = snapped.geometry(in: usable).zones.first { $0.id == "left" }!.frame
+        precondition(abs(left.width - left.height * 4 / 3) <= 1 && ZoneShapes.ratioLabel(for: left.size) == "4:3")
+        // Beyond the distance it lets go: no snap 12 pt away from any shape.
+        let free = ZoneShapes.snap(proposed: 0.5, current: divider.fraction, length: 1512, columns: true, neighbours: neighbours)
+        precondition(free == nil || abs(free!.fraction - 0.5) * 1512 <= ZoneShapes.snapDistance)
+        // Deterministic: the same pointer gives the same answer whatever was snapped before (no jitter between two).
+        let a = ZoneShapes.snap(proposed: fourThree + 3 / 1512, current: 0.5, length: 1512, columns: true, neighbours: neighbours)
+        let b = ZoneShapes.snap(proposed: fourThree + 3 / 1512, current: 0.5, length: 1512, columns: true, neighbours: neighbours)
+        precondition(a == b)
+        // The nearest target wins when two are within reach.
+        for proposed in stride(from: 0.2, through: 0.8, by: 0.01) {
+            guard let hit = ZoneShapes.snap(proposed: proposed, current: 0.5, length: 1512, columns: true, neighbours: neighbours) else { continue }
+            let off = abs(hit.fraction - proposed) * 1512
+            precondition(off <= ZoneShapes.snapDistance)
+            for zone in neighbours {
+                for ratio in ZoneShapes.common {
+                    let along = zone.size.width, target = CGFloat(ratio.value) * zone.size.height
+                    let fraction = 0.5 + Double((target - along) / zone.slope)
+                    guard (0.15...0.85).contains(fraction), target >= 45 else { continue }
+                    precondition(abs(fraction - proposed) * 1512 >= off - 1e-6)
+                }
+            }
+        }
+        // Never outside the editor's limits.
+        precondition(ZoneShapes.snap(proposed: 0.95, current: 0.5, length: 1512, columns: true, neighbours: neighbours) == nil)
+        // Nested: in Wide Left / Two Right the two right zones each take part of a horizontal divider's move.
+        let nested = WindowLayout.presets.first { $0.zones.count == 3 && $0.geometry(in: usable).dividers.contains { $0.axis == .rows } }!
+        let rows = nested.geometry(in: usable).dividers.first { $0.axis == .rows }!
+        let stacked = nested.neighbours(of: rows, in: usable)
+        precondition(stacked.count == 2 && stacked.contains { $0.slope > 0 } && stacked.contains { $0.slope < 0 })
+        if let hit = ZoneShapes.snap(proposed: rows.fraction, current: rows.fraction, length: rows.bounds.height, columns: false,
+                                     neighbours: stacked) {
+            var moved = nested
+            moved.root = nested.root.resizing(rows.id, to: hit.fraction)
+            let zone = moved.geometry(in: usable).zones.first { $0.id == hit.zone }!.frame
+            precondition(abs(zone.height - zone.width / CGFloat(hit.ratio.value)) <= 1)
+        }
+    }
 }

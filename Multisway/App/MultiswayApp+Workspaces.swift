@@ -57,7 +57,7 @@ extension MultiswayApp {
     }
 
     @objc func saveWorkspace() {
-        let assignments = workspaces.capturedAssignments(for: WindowDisplay.connected, fallback: layouts.selectedID)
+        let assignments = workspaces.capturedAssignments(for: WindowDisplay.connected, fallback: WorkspaceLibrary.unassignedID)
         promptForWorkspaceName(existing: nil) { [weak self] name in
             guard let self else { return }
             self.workspaces.profiles.append(WorkspaceProfile(name: name, assignments: assignments))
@@ -111,5 +111,20 @@ extension MultiswayApp {
             }
             alert.informativeText = "Enter a unique workspace name."
         }
+    }
+
+    /// Displays without a layout of their own now use Equal Halves. Once, on the first launch of a build that does,
+    /// each connected display that relied on the old fallback (the library's selected layout) is pinned to the layout
+    /// it shows, so nothing visible changes. Displays connected later and never seen get Equal Halves.
+    func pinUnassignedDisplaysOnce() {
+        let flag = "unassignedDisplaysPinned"
+        guard !UserDefaults.standard.bool(forKey: flag) else { return }
+        #if DEBUG
+        // A scripted Debug run saves nothing (`DebugSnapshots.scheduleCommands`, which runs later).
+        let arguments = LaunchArguments.current
+        if arguments.bool(forKey: "MultiswayDebugNoPersist") || arguments.string(forKey: "MultiswayDebugStackKey") != nil { return }
+        #endif
+        if workspaces.pinUnassigned(WindowDisplay.connected.map(\.id), shown: layouts.selected.id) { persistWorkspaces() }
+        UserDefaults.standard.set(true, forKey: flag)
     }
 }

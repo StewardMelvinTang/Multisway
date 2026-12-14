@@ -24,13 +24,44 @@ extension MultiswayApp {
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
+        // Not resizable: the size is also the smallest it can be.
+        window.contentMinSize = size
         return window
+    }
+
+    /// Brings one of Multisway's own windows (Settings, the welcome screen) to the front, focused, on the
+    /// Space and display in use, also over an app in full screen.
+    ///
+    /// Multisway is a menu bar app, so it isn't active when a menu item or a reopen asks for a window. Since
+    /// macOS 14, `activate()` is only a request, and macOS may turn it down while the status menu is still
+    /// closing: the window was then ordered front among Multisway's own windows only, behind the app in
+    /// front, and the next choice of Settings… (with Multisway active by then) showed it. So the window is
+    /// put in front regardless of activation, and activation is asked for again once the menu has closed,
+    /// at most twice, until the window is key.
+    func present(_ window: NSWindow) {
+        // A Dock icon and a menu bar while Settings or the welcome window is open. The policy changes before the
+        // activation below, so the activation (and its retries) is asked for by a regular app: switching after
+        // activating would drop the activation the first-click fix depends on.
+        updateDockPresence(showing: true)
+        window.collectionBehavior.insert([.moveToActiveSpace, .fullScreenAuxiliary])
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        func show() {
+            NSApplication.shared.activate()
+            window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()
+        }
+        show()
+        for delay in [0.0, 0.25] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard window.isVisible, !(NSApplication.shared.isActive && window.isKeyWindow) else { return }
+                show()
+            }
+        }
     }
 
     func showOnboarding() {
         if let onboardingWindow {
-            onboardingWindow.makeKeyAndOrderFront(nil)
-            NSApplication.shared.activate()
+            present(onboardingWindow)
             return
         }
         let presets = layouts.layouts.filter { LayoutLibrary.isPreset($0.id) }
@@ -45,7 +76,6 @@ extension MultiswayApp {
         window.standardWindowButton(.zoomButton)?.isHidden = true
         window.center()
         onboardingWindow = window
-        window.makeKeyAndOrderFront(nil)
-        NSApplication.shared.activate()
+        present(window)
     }
 }

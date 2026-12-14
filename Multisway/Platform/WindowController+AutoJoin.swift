@@ -13,12 +13,12 @@ extension WindowController {
     /// Scan `pids` (or every regular app when nil) and add matching windows to their zones' stacks.
     func adoptMatchingWindows(pids: [pid_t]? = nil, layout: DisplayLayouts, displays: [WindowDisplay],
                               after delay: Int = 0) {
-        guard AutoStackPreference.enabled else { return }
+        guard AutoStackPreference.enabled || MaximizedWindowsPreference.stacksMaximized else { return }
         let own = ProcessInfo.processInfo.processIdentifier
         let targets = (pids ?? NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular && !$0.isHidden && $0.processIdentifier != own }
             .map(\.processIdentifier))
-            .filter { !AppExclusions.excludes(pid: $0, .autoJoin) }
+            .filter { !AppExceptions.excludes(pid: $0, .autoJoin) }
         guard !targets.isEmpty else { return }
         let revision = displayState.withLock { $0.revision }
         queue.asyncAfter(deadline: .now() + .milliseconds(delay)) {
@@ -30,17 +30,17 @@ extension WindowController {
     /// Queue-confined check of a single window, used by AX focus and window-created notifications.
     /// Looks only at that window, so stack switching (which changes focus) stays cheap.
     func adoptWindowOnQueue(_ element: AXUIElement) {
-        guard AutoStackPreference.enabled, let layout = settledLayouts, !settledDisplays.isEmpty,
+        guard AutoStackPreference.enabled || stacksMaximized, let layout = settledLayouts, !settledDisplays.isEmpty,
               displaysAreReady, ProcessInfo.processInfo.systemUptime >= sessionSettlingUntil,
               dragTarget == nil, nativeDrag == nil, edgeResize == nil, pointerResize == nil else { return }
         var pid: pid_t = 0
-        guard AXUIElementGetPid(element, &pid) == .success, !AppExclusions.excludes(pid: pid, .autoJoin),
+        guard AXUIElementGetPid(element, &pid) == .success, !AppExceptions.excludes(pid: pid, .autoJoin),
               !windows.values.contains(where: { CFEqual($0.element, element) }),
               permissionAvailable(),
               let window = standardWindow(element, pid: pid),
               let frame = readFrame(of: window),
               let display = display(for: frame, in: settledDisplays),
-              let zone = matchingZone(for: frame, on: display, layout: layout) else { return }
+              let zone = matchingZone(for: frame, of: window, on: display, layout: layout) else { return }
         let id = WindowID()
         windows[id] = window
         observe(window)
@@ -83,7 +83,7 @@ extension WindowController {
                 guard let window = standardWindow(element, pid: pid), id(for: window) == nil,
                       let frame = readFrame(of: window),
                       let display = display(for: frame, in: displays),
-                      let zone = matchingZone(for: frame, on: display, layout: layout),
+                      let zone = matchingZone(for: frame, of: window, on: display, layout: layout),
                       let order = rank(pid: pid, frame: frame) else { continue }
                 found.append((window, frame, zone, order))
             }
@@ -115,7 +115,11 @@ extension WindowController {
     /// The zone a window belongs to when it fills it exactly. In Tab bar style the space below the
     /// strip counts too, so a window Multisway placed below a tab bar rejoins after a relaunch.
     /// A newcomer at the full zone of a stack is moved below the strip by the refit that follows.
-    private func matchingZone(for frame: CGRect, on display: WindowDisplay, layout: DisplayLayouts) -> ZoneID? {
+    /// With Stack maximized windows on, a window that fills the screen joins its display's whole-screen stack
+    /// (`screenStack`), also when "Add windows that fill a zone" is off.
+    private func matchingZone(for frame: CGRect, of window: Window, on display: WindowDisplay, layout: DisplayLayouts) -> ZoneID? {
+        if let screen = screenStack(for: window, frame: frame, on: display, layout: layout) { return screen }
+        guard AutoStackPreference.enabled else { return nil }
         let selected = layout.layout(for: display.id)
         if let zone = selected.geometry(in: display.usableBounds).zones.first(where: {
             StackFrames.matchesZone(frame, zone: $0.frame, style: stackStyle)
@@ -124,7 +128,7 @@ extension WindowController {
         }
         // Multi-zone spans only exist once someone created one; join those too.
         return stacks.occupiedZones.first { zone in
-            zone.display == display.id && zone.keys.count > 1
+            zone.display == display.id && zone.keys.count > 1 && !zone.isScreen
                 && selected.region(zone, in: display.usableBounds).map {
                     StackFrames.matchesZone(frame, zone: $0.frame, style: self.stackStyle)
                 } == true

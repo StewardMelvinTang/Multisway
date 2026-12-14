@@ -93,11 +93,7 @@ extension WindowController {
     func restoreSavedStacks(_ saved: SavedStacks?, layout: DisplayLayouts, displays: [WindowDisplay]) {
         queue.async {
             defer { self.stackMemoryReady = true }
-            if !self.stackMemoryReady {
-                self.rescueParkedWindows(saved, displays: displays)
-                if self.settledDisplays.isEmpty { self.settledDisplays = displays }
-                self.sweepStranded(pids: nil, reason: "launch")
-            }
+            if !self.stackMemoryReady, self.settledDisplays.isEmpty { self.settledDisplays = displays }
             guard !self.stackMemoryReady, var saved, !saved.stacks.isEmpty, RestoreStacksPreference.enabled else { return }
             let usable = Dictionary(displays.map { ($0.id, $0.usableBounds) }, uniquingKeysWith: { first, _ in first })
             let (repaired, repair) = StackMemory.repair(saved, usable: usable)
@@ -105,7 +101,8 @@ extension WindowController {
                 self.log.notice("Restoring stacks: \(repair.ambiguousNumbers, privacy: .public) saved window(s) shared a window number (cleared), \(repair.clampedFrames, privacy: .public) frame(s) reached past the usable area (clamped)")
             }
             saved = repaired
-            self.pendingSaved = saved.stacks
+            // A whole-screen stack comes back only while Stack maximized windows is on.
+            self.pendingSaved = saved.stacks.filter { $0.zone?.isScreen != true || self.stacksMaximized }
             self.pendingSavedUntil = ProcessInfo.processInfo.systemUptime + Self.pendingLifetime
             if self.settledLayouts == nil {
                 self.settledLayouts = layout
@@ -141,7 +138,7 @@ extension WindowController {
             app.activationPolicy == .regular && app.processIdentifier != own
                 && (pids?.contains(app.processIdentifier) ?? true)
                 && (app.bundleIdentifier.map(wanted.contains) == true || wantedPIDs.contains(app.processIdentifier))
-                && !AppExclusions.excludes(pid: app.processIdentifier, .snapping)
+                && !AppExceptions.excludes(pid: app.processIdentifier, .snapping)
         }
         guard !apps.isEmpty else { return }
 
@@ -230,9 +227,6 @@ extension WindowController {
             }
             guard !order.isEmpty else { continue }
             stacks.arrange(zone, order: order, selected: selected ?? order.last)
-            // The saved selection is the window in the zone: the others go out of the way now, before the
-            // visibility check can take whichever happens to be in front for the selection.
-            if parkingEnabled { arrangeParking(zones: [zone]) }
             changed = true
             log.info("Restored \(order.count, privacy: .public) window(s) into \(zone.keys.joined(separator: "+"), privacy: .public)")
         }

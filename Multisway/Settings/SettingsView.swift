@@ -84,13 +84,15 @@ struct SettingsActions {
     var chooseDisplay: (String) -> Void = { _ in }
     var pillModeChanged: () -> Void = {}
     var stackStyleChanged: () -> Void = {}
-    var parkingChanged: () -> Void = {}
     var editLayouts: () -> Void = {}
     var showWelcome: () -> Void = {}
+    var maximizedWindowsChanged: () -> Void = {}
 }
 
 struct SettingsView: View {
-    static let windowSize = CGSize(width: 761, height: 540)
+    /// 837 × 594: the earlier 761 × 540, ×1.1 each way (rounded to whole points). The window isn't resizable, so this
+    /// is its minimum size too.
+    static let windowSize = CGSize(width: 837, height: 594)
 
     @Bindable var model: SettingsModel
     let shortcuts: ShortcutSettings
@@ -104,8 +106,8 @@ struct SettingsView: View {
                 Text(model.pane.title)
                     .font(.title2.bold())
                     .padding(.horizontal, 28)
-                    .padding(.top, 18)
-                    .padding(.bottom, 2)
+                    .padding(.top, 20)
+                    .padding(.bottom, 6)
                 Group {
                     switch model.pane {
                     case .general: GeneralPane(actions: actions)
@@ -132,7 +134,7 @@ struct SettingsView: View {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             ForEach(SettingsPane.allCases) { pane in
                 let selected = model.pane == pane
                 Button {
@@ -150,7 +152,7 @@ struct SettingsView: View {
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
+                    .padding(.vertical, 6)
                     .background(selected ? Color.primary.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 7))
                     .contentShape(RoundedRectangle(cornerRadius: 7))
                 }
@@ -168,11 +170,11 @@ struct SettingsView: View {
                 }
             }
             .padding(.horizontal, 8)
-            .padding(.bottom, 12)
+            .padding(.bottom, 16)
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 46)
-        .frame(width: 224)
+        .padding(.horizontal, 12)
+        .padding(.top, 48)
+        .frame(width: 236)
         .frame(maxHeight: .infinity)
         // Only the sidebar paints a colour. The content column paints nothing, so its title strip and
         // the form below it both show the window's own background and can never differ from each other.
@@ -214,7 +216,7 @@ private struct GeneralPane: View {
 
     var body: some View {
         Form {
-            Section("Startup") {
+            Section("App") {
                 Toggle("Open at login", isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
                 if loginNeedsApproval {
                     HStack {
@@ -224,15 +226,8 @@ private struct GeneralPane: View {
                     }
                 }
                 if let loginError { Footnote(loginError) }
-            }
-            Section("Menu Bar") {
                 Toggle("Show in menu bar", isOn: $showMenuBarIcon)
                 Footnote("When hidden, open Multisway again to get back here.")
-            }
-            Section("Welcome") {
-                LabeledContent("Tour") {
-                    Button("Show Welcome Screen…", action: actions.showWelcome)
-                }
             }
         }
         .formStyle(.grouped)
@@ -265,19 +260,16 @@ private struct AppearancePane: View {
     @AppStorage(HighlightPreference.styleKey) private var highlight = HighlightPreference.Style.accent
     @AppStorage(HighlightPreference.fillKey) private var fill = HighlightPreference.defaultFill
     @AppStorage(HighlightPreference.labelKey) private var showLabel = true
-    @AppStorage(MotionPreference.key) private var reduceMotion = false
 
     private var color: Color { highlight == .accent ? .accentColor : Color(nsColor: .systemGray) }
 
     var body: some View {
         Form {
-            Section("Theme") {
+            Section("Appearance") {
                 Picker("Theme", selection: $appearance) {
                     ForEach(AppAppearance.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
-            }
-            Section("Zone Highlight") {
                 HStack(alignment: .center, spacing: 18) {
                     RoundedRectangle(cornerRadius: 10)
                         .fill(color.opacity(fill))
@@ -307,10 +299,7 @@ private struct AppearancePane: View {
                         Toggle("Show zone name", isOn: $showLabel)
                     }
                 }
-                Footnote("Shown while you drag a window with ⇧ held.")
-            }
-            Section("Motion") {
-                Toggle("Reduce motion", isOn: $reduceMotion)
+                Footnote("The zone highlight shows while you drag a window with ⇧ held. Motion follows Reduce Motion in System Settings → Accessibility → Display.")
             }
         }
         .formStyle(.grouped)
@@ -318,7 +307,6 @@ private struct AppearancePane: View {
         .onChange(of: highlight) { _, _ in actions.highlightChanged() }
         .onChange(of: fill) { _, _ in actions.highlightChanged() }
         .onChange(of: showLabel) { _, _ in actions.highlightChanged() }
-        .onChange(of: reduceMotion) { _, _ in actions.stackAppearanceChanged() }
     }
 }
 
@@ -328,6 +316,7 @@ private struct LayoutsPane: View {
     let model: SettingsModel
     let actions: SettingsActions
     private let columns = Array(repeating: GridItem(.fixed(108), spacing: 10), count: 4)
+    @AppStorage(ZoneShapePreference.snapKey) private var snapShapes = true
 
     var body: some View {
         Form {
@@ -383,6 +372,12 @@ private struct LayoutsPane: View {
             } footer: {
                 Footnote("Click a layout to use it on this display.")
             }
+            Section("Layout Editor") {
+                Toggle(isOn: $snapShapes) {
+                    Text("Snap zones to common shapes")
+                    Text("When you resize zones in the layout editor, they snap to shapes like 16:9 and 4:3.")
+                }
+            }
         }
         .formStyle(.grouped)
     }
@@ -395,7 +390,6 @@ private struct StacksPane: View {
     @AppStorage("showAutomaticStackBar") private var showAutomaticStackBar = true
     @AppStorage(AutoStackPreference.key) private var autoJoinStacks = true
     @AppStorage(RestoreStacksPreference.key) private var restoreStacks = true
-    @AppStorage(ParkingPreference.key) private var parkHidden = true
     @AppStorage(BadgePreference.key) private var showBadges = true
     @AppStorage(StackAppearance.sizeKey) private var pillSize = 1.0
     @AppStorage(StackAppearance.opacityKey) private var pillOpacity = StackAppearance.defaultOpacity
@@ -421,50 +415,55 @@ private struct StacksPane: View {
                     ? "A small bar of app icons floats near the top of the zone."
                     : "Tabs run along the top of the zone, above its windows.")
             }
-            Section("Stacks") {
-                Toggle("Move hidden windows off-screen", isOn: $parkHidden)
-                Footnote("Stops a stack’s other windows from popping up when you switch apps.")
+            Section("Behaviour") {
                 Toggle("Restore stacks on launch", isOn: $restoreStacks)
                 Toggle("Add windows that fill a zone", isOn: $autoJoinStacks)
                 Footnote("A window that opens exactly in a zone joins its stack.")
+                Toggle("Drag tabs to other zones", isOn: $dragTabs)
             }
             Section("Tabs") {
-                Toggle("Show tabs", isOn: $showAutomaticStackBar)
-                    .disabled(stackStyle == .tabBar)
-                Toggle("Show tabs on every stack", isOn: $alwaysShow)
-                    .disabled(!showAutomaticStackBar || stackStyle == .tabBar)
-                Footnote("Off: only the stack you’re using shows tabs.")
                 Picker("Close buttons", selection: $closeButtons) {
                     ForEach(CloseButtonsPreference.Mode.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
                 }
-                Toggle("Drag tabs to other zones", isOn: $dragTabs)
-                Toggle("Unread badges", isOn: $showBadges)
-                    .disabled(!showAutomaticStackBar && stackStyle != .tabBar)
-                Toggle("Sound badge", isOn: $soundBadge)
-                    .disabled(!showAutomaticStackBar && stackStyle != .tabBar)
-                Footnote("A speaker shows on apps playing sound.")
+                LabeledContent("Badges") {
+                    HStack(spacing: 16) {
+                        Toggle("Unread", isOn: $showBadges)
+                        Toggle("Sound", isOn: $soundBadge)
+                    }
+                    .toggleStyle(.checkbox)
+                }
+                .disabled(stackStyle == .pill && !showAutomaticStackBar)
+                Footnote("Unread counts from the Dock, and a speaker on apps playing sound.")
             }
-            Section("Pill") {
-                Picker("Position", selection: $pillPosition) {
-                    ForEach(StackPillPlacement.Position.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+            MaximizedWindowsSection(actions: actions)
+            if stackStyle == .pill {
+                Section("Pill") {
+                    Toggle("Show tabs", isOn: $showAutomaticStackBar)
+                    Toggle("Show tabs on every stack", isOn: $alwaysShow)
+                        .disabled(!showAutomaticStackBar)
+                    Footnote("When this is off, only the stack you’re using shows tabs.")
+                    Picker("Position", selection: $pillPosition) {
+                        ForEach(StackPillPlacement.Position.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.segmented)
+                    Footnote("Moves every pill. You can still drag one elsewhere.")
+                    percentSlider("Size", value: $pillSize, in: StackAppearance.sizeRange)
+                    percentSlider("Opacity", value: $pillOpacity, in: StackAppearance.opacityRange)
+                    Picker("Hover animation", selection: $hoverSpeed) {
+                        Text("Relaxed").tag(1.4)
+                        Text("Standard").tag(1.0)
+                        Text("Quick").tag(0.65)
+                        Text("Instant").tag(0.4)
+                    }
                 }
-                .pickerStyle(.segmented)
-                Footnote("Moves every pill. You can still drag one elsewhere.")
-                percentSlider("Size", value: $pillSize, in: StackAppearance.sizeRange)
-                percentSlider("Opacity", value: $pillOpacity, in: StackAppearance.opacityRange)
-                Picker("Hover animation", selection: $hoverSpeed) {
-                    Text("Relaxed").tag(1.4)
-                    Text("Standard").tag(1.0)
-                    Text("Quick").tag(0.65)
-                    Text("Instant").tag(0.4)
+            } else {
+                Section("Tab Bar") {
+                    Picker("Tab label alignment", selection: $tabLabelAlignment) {
+                        ForEach(StackPillPlacement.Position.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.segmented)
+                    percentSlider("Opacity", value: $tabBarOpacity, in: StackAppearance.opacityRange)
                 }
-            }
-            Section("Tab Bar") {
-                Picker("Tab label alignment", selection: $tabLabelAlignment) {
-                    ForEach(StackPillPlacement.Position.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
-                }
-                .pickerStyle(.segmented)
-                percentSlider("Opacity", value: $tabBarOpacity, in: StackAppearance.opacityRange)
             }
         }
         .formStyle(.grouped)
@@ -481,7 +480,6 @@ private struct StacksPane: View {
         .onChange(of: hoverSpeed) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: alwaysShow) { _, _ in actions.pillModeChanged() }
         .onChange(of: stackStyle) { _, _ in actions.stackStyleChanged() }
-        .onChange(of: parkHidden) { _, _ in actions.parkingChanged() }
     }
 }
 
@@ -509,15 +507,9 @@ private struct MovementPane: View {
 
     var body: some View {
         Form {
-            Section("Drag to Snap") {
-                gesture("⇧", "Hold while dragging a window to snap it.")
-                gesture("⇧⌘", "Add ⌘ to span several zones.")
-                gesture("esc", "Press to cancel.")
-            }
-            if MacTiling.available { MacTilingSection() }
-            AppExclusionsSection()
-            Section("Drag Out of a Zone") {
+            Section("Snapping") {
                 Toggle("Restore size when dragged out", isOn: $restoreSize)
+                Footnote("Hold ⇧ while you drag a window to snap it into a zone. Add ⌘ to cover several zones. Press Esc to cancel.")
             }
             Section("Move and Resize from Anywhere") {
                 Toggle("Move by dragging anywhere", isOn: $pointerMoveEnabled)
@@ -526,19 +518,13 @@ private struct MovementPane: View {
                     .disabled(!pointerMoveEnabled && !pointerResizeEnabled)
                 Footnote("Hold the keys, then drag inside a window. Escape cancels.")
             }
-            PointerExclusionsSection()
+            AppExceptionsSection()
+            if MacTiling.available { MacTilingSection() }
         }
         .formStyle(.grouped)
         .onChange(of: pointerMoveEnabled) { _, _ in actions.pointerMoveChanged() }
         .onChange(of: pointerMoveChord) { _, _ in actions.pointerMoveChanged() }
         .onChange(of: pointerResizeEnabled) { _, _ in actions.pointerMoveChanged() }
-    }
-
-    private func gesture(_ keys: String, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            KeyCap(keys).frame(width: 46, alignment: .leading)
-            Text(text).fixedSize(horizontal: false, vertical: true)
-        }
     }
 }
 
@@ -594,9 +580,9 @@ private struct HoldKeysRow: View {
     }
 }
 
-/// Apps snapping and stacks leave alone: never snapped, or never added to stacks automatically.
-private struct AppExclusionsSection: View {
-    @State private var entries = AppExclusions.load()
+/// Apps Multisway leaves alone, one row each, with a checkbox for each way it can leave them alone.
+private struct AppExceptionsSection: View {
+    @State private var entries = AppExceptions.load()
 
     var body: some View {
         Section {
@@ -606,47 +592,27 @@ private struct AppExclusionsSection: View {
             ForEach($entries) { $entry in
                 AppRow(bundleID: entry.bundleID, name: entry.name, remove: {
                     entries.removeAll { $0.bundleID == entry.bundleID }
-                }) {
-                    Picker("Rule", selection: $entry.rule) {
-                        ForEach(AppExclusions.Rule.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                }
-            }
-            AddAppMenu(listed: Set(entries.map(\.bundleID))) { bundleID, name in
-                entries.append(AppExclusions.Entry(bundleID: bundleID, name: name, rule: .snapping))
-            }
-        } header: {
-            Text("Apps to Leave Alone")
-        }
-        .onChange(of: entries) { _, value in AppExclusions.save(value) }
-    }
-}
-
-/// Apps whose windows are not moved or resized from anywhere. Separate from snapping and stacks.
-private struct PointerExclusionsSection: View {
-    @State private var entries = PointerExclusions.load()
-
-    var body: some View {
-        Section {
-            if entries.isEmpty {
-                Text("No apps yet.").foregroundStyle(.secondary)
-            }
-            ForEach(entries) { entry in
-                AppRow(bundleID: entry.bundleID, name: entry.name, remove: {
-                    entries.removeAll { $0.bundleID == entry.bundleID }
                 }) { EmptyView() }
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Don’t snap", isOn: $entry.noSnapping)
+                    Toggle("Don’t add to stacks automatically", isOn: Binding(
+                        get: { entry.noAutoJoin || entry.noSnapping },
+                        set: { entry.noAutoJoin = $0 }))
+                        .disabled(entry.noSnapping)
+                    Toggle("Don’t move or resize from anywhere", isOn: $entry.noPointer)
+                }
+                .toggleStyle(.checkbox)
+                .padding(.leading, 30)
             }
             AddAppMenu(listed: Set(entries.map(\.bundleID))) { bundleID, name in
-                entries.append(PointerExclusions.Entry(bundleID: bundleID, name: name))
+                entries.append(AppException(bundleID: bundleID, name: name, noSnapping: true, noAutoJoin: true))
             }
         } header: {
-            Text("Apps to Skip When Dragging")
+            Text("App Exceptions")
         } footer: {
-            Footnote("Dragging inside these apps works as usual.")
+            Footnote("An app that isn’t snapped is never added to a stack automatically either.")
         }
-        .onChange(of: entries) { _, value in PointerExclusions.save(value) }
+        .onChange(of: entries) { _, value in AppExceptions.save(value) }
     }
 }
 

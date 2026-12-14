@@ -69,12 +69,10 @@ enum AppAppearance: String, CaseIterable {
     }
 }
 
+/// Whether to cut animations: the macOS Reduce Motion setting (Accessibility → Display). Multisway has no
+/// setting of its own for this any more.
 enum MotionPreference {
-    static let key = "reduceMotion"
-
-    static var reduce: Bool {
-        UserDefaults.standard.bool(forKey: key) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    }
+    static var reduce: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 }
 
 /// Adds a standard window to a zone's stack, without moving it, when its frame already
@@ -292,16 +290,6 @@ enum Brand {
 }
 
 /// Rebuild stacks after Multisway relaunches from the saved stacks (`SavedStacks`). On by default.
-/// Whether a stack's hidden windows wait off-screen (`StackParking`) instead of behind the selected one.
-enum ParkingPreference {
-    static let key = "parkHiddenStackWindows"
-
-    static var enabled: Bool {
-        // `bool(forKey:)` also reads "YES"/"NO" given on the command line (the Debug runner).
-        UserDefaults.standard.object(forKey: key) == nil ? true : UserDefaults.standard.bool(forKey: key)
-    }
-}
-
 enum RestoreStacksPreference {
     static let key = "restoreStacks"
 
@@ -310,116 +298,19 @@ enum RestoreStacksPreference {
     }
 }
 
-/// Apps Multisway's snapping and stacks leave alone, by bundle identifier. Stored as JSON in UserDefaults.
-/// Moving and resizing from anywhere has its own list (`PointerExclusions`).
-enum AppExclusions {
-    /// Posted after the list is saved.
-    static let changed = Notification.Name("MultiswayAppExclusionsChanged")
+/// Apps Multisway leaves alone (`AppException`), as Settings → Snapping & Movement → App Exceptions lists them.
+enum AppExceptions {
+    static func load() -> [AppException] { AppExceptionStore.load(from: .standard) }
 
-    enum Rule: String, Codable, CaseIterable, Sendable {
-        /// Never snapped, moved into zones or stacked, by any command or drag.
-        case snapping
-        /// Can be snapped by hand, but never added to a stack automatically.
-        case autoJoin
+    static func save(_ entries: [AppException]) { AppExceptionStore.save(entries, to: .standard) }
 
-        var label: String {
-            switch self {
-            case .snapping: "Ignore completely"
-            case .autoJoin: "No automatic stacking"
-            }
-        }
-    }
-
-    struct Entry: Codable, Hashable, Identifiable, Sendable {
-        var bundleID: String
-        var name: String
-        var rule: Rule
-        var id: String { bundleID }
-    }
-
-    /// One stored entry. Before the lists were separated, this list also held
-    /// "Don’t move or resize from anywhere"; `PointerExclusions` takes those over.
-    private struct StoredEntry: Codable {
-        var bundleID: String
-        var name: String
-        var rule: String
-    }
-
-    static let key = "appExclusions"
-    static let legacyPointerRule = "pointerGestures"
-
-    static func load() -> [Entry] {
-        PointerExclusions.migrateIfNeeded()
-        return stored().compactMap { entry in
-            Rule(rawValue: entry.rule).map { Entry(bundleID: entry.bundleID, name: entry.name, rule: $0) }
-        }
-    }
-
-    static func save(_ entries: [Entry]) {
-        let stored = entries.map { StoredEntry(bundleID: $0.bundleID, name: $0.name, rule: $0.rule.rawValue) }
-        if let data = try? JSONEncoder().encode(stored) { UserDefaults.standard.set(data, forKey: key) }
-        NotificationCenter.default.post(name: AppExclusions.changed, object: nil)
-    }
-
-    /// Entries from the earlier format that belong to the move-from-anywhere list, removed from this one.
-    fileprivate static func takeLegacyPointerEntries() -> [PointerExclusions.Entry] {
-        let entries = stored()
-        let legacy = entries.filter { $0.rule == legacyPointerRule }
-        guard !legacy.isEmpty else { return [] }
-        let kept = entries.filter { $0.rule != legacyPointerRule }
-        if let data = try? JSONEncoder().encode(kept) { UserDefaults.standard.set(data, forKey: key) }
-        return legacy.map { PointerExclusions.Entry(bundleID: $0.bundleID, name: $0.name) }
-    }
-
-    private static func stored() -> [StoredEntry] {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let entries = try? JSONDecoder().decode([StoredEntry].self, from: data) else { return [] }
-        return entries
-    }
-
-    /// True when the app is excluded from `rule`. An app that is never snapped is never auto-joined either.
-    static func excludes(_ bundleID: String?, _ rule: Rule) -> Bool {
+    static func excludes(_ bundleID: String?, _ kind: AppException.Kind) -> Bool {
         guard let bundleID, let entry = load().first(where: { $0.bundleID == bundleID }) else { return false }
-        return entry.rule == rule || entry.rule == .snapping
+        return entry.excludes(kind)
     }
 
-    static func excludes(pid: pid_t, _ rule: Rule) -> Bool {
-        excludes(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier, rule)
-    }
-}
-
-/// Apps whose windows are not moved or resized from anywhere (the hold keys plus a drag inside the
-/// window), for apps that use those keys and clicks themselves. Separate from `AppExclusions`: an app
-/// can be left out of one, the other, or both.
-enum PointerExclusions {
-    struct Entry: Codable, Hashable, Identifiable, Sendable {
-        var bundleID: String
-        var name: String
-        var id: String { bundleID }
-    }
-
-    static let key = "pointerExclusions"
-
-    static func load() -> [Entry] {
-        migrateIfNeeded()
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return [] }
-        return entries
-    }
-
-    static func save(_ entries: [Entry]) {
-        if let data = try? JSONEncoder().encode(entries) { UserDefaults.standard.set(data, forKey: key) }
-    }
-
-    /// Moves "Don’t move or resize from anywhere" entries out of the older combined list, once.
-    static func migrateIfNeeded() {
-        guard UserDefaults.standard.object(forKey: key) == nil else { return }
-        save(AppExclusions.takeLegacyPointerEntries())
-    }
-
-    static func excludes(pid: pid_t) -> Bool {
-        guard let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else { return false }
-        return load().contains { $0.bundleID == bundleID }
+    static func excludes(pid: pid_t, _ kind: AppException.Kind) -> Bool {
+        excludes(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier, kind)
     }
 }
 
@@ -454,4 +345,48 @@ enum MacTiling {
             NSWorkspace.shared.open(url)
         }
     }
+}
+
+/// Settings → Window Stacks → Maximized Windows. Stack maximized windows and Green button maximizes are off by default.
+/// (An earlier build also had "doubleClickTitleBarMaximizes"; it is no longer read, and a stored value is left alone.)
+enum MaximizedWindowsPreference {
+    /// Windows that fill the screen form a whole-screen stack per display (`ZoneID.screen`).
+    static let stackKey = "stackMaximizedWindows"
+    /// A plain click on the green button maximizes (as ⌃⌥↩); ⌥-click takes the window to native full screen.
+    static let greenButtonKey = "greenButtonMaximizes"
+
+    static var stacksMaximized: Bool {
+        #if DEBUG
+        // The Debug command runner turns it on only with `-MultiswayDebugMaximizedStacks YES`, and then only
+        // for its test apps (`WindowController.debugExcludes`).
+        if UserDefaults.standard.bool(forKey: "MultiswayDebugNoPersist")
+            || UserDefaults.standard.string(forKey: "MultiswayDebugStackKey") != nil {
+            return UserDefaults.standard.bool(forKey: "MultiswayDebugMaximizedStacks")
+        }
+        #endif
+        return UserDefaults.standard.bool(forKey: stackKey)
+    }
+
+    static var greenButton: Bool { UserDefaults.standard.bool(forKey: greenButtonKey) }
+
+    /// Under Green button maximizes, on by default: the window grows and shrinks smoothly (not with Reduce Motion).
+    static let animatesKey = "greenButtonAnimates"
+    static var animates: Bool { UserDefaults.standard.object(forKey: animatesKey) as? Bool ?? true }
+    /// Under Green button maximizes, on by default: dragging a maximized window by its title bar gives it its
+    /// earlier size back.
+    static let restoresOnDragKey = "greenButtonRestoresOnDrag"
+    static var restoresOnDrag: Bool { UserDefaults.standard.object(forKey: restoresOnDragKey) as? Bool ?? true }
+
+    /// Tools (by `TitleBarTakeovers.Tool.bundleID`) the user says no longer take over the green button (the
+    /// override button in Settings). Kept per tool under `TitleBarTakeovers.overrideKey`.
+    static var overriddenTools: Set<String> {
+        Set(TitleBarTakeovers.tools.filter { UserDefaults.standard.bool(forKey: TitleBarTakeovers.overrideKey($0)) }.map(\.bundleID))
+    }
+}
+
+/// Settings → Layouts → Snap zones to common shapes, on by default: in the layout editor, a divider drag snaps so a
+/// zone beside it takes a common shape (`ZoneShapes.snap`).
+enum ZoneShapePreference {
+    static let snapKey = "snapZonesToCommonShapes"
+    static var snaps: Bool { UserDefaults.standard.object(forKey: snapKey) as? Bool ?? true }
 }
