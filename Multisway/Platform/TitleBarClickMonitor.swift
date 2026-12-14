@@ -213,7 +213,7 @@ final class TitleBarClickMonitor {
     private func perform(_ taken: Owned) {
         guard taken.verdict == .maximize || taken.verdict == .fullScreen else { return }
         windows.performTitleBarClick(taken.verdict, at: taken.point, pid: taken.pid, layout: layout(),
-                                     displays: WindowDisplay.connected)
+                                     displays: WindowDisplay.connected, fps: WindowController.refreshRate(at: taken.point))
     }
 
     /// Gives a held press, and what followed it, back to the app as it was.

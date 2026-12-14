@@ -2352,24 +2352,51 @@ struct CoreChecks {
     static func checkFrameAnimation() {
         let usable = CGRect(x: 0, y: 38, width: 1512, height: 891)
         let small = CGRect(x: 306, y: 183, width: 900, height: 600)
-        let frames = FrameAnimation.frames(from: small, to: usable)
-        precondition(frames.count == FrameAnimation.steps && frames.last == usable)
-        // Eased: grows every step, slowly at both ends, and stays inside the line from start to end.
-        for (a, b) in zip([small] + frames.dropLast(), frames) {
-            precondition(b.width >= a.width && b.height >= a.height && b.minX <= a.minX && b.minY <= a.minY)
+        // The curve: starts and ends where it should, eased (slow at both ends), whole points, inside the line.
+        precondition(FrameAnimation.frame(from: small, to: usable, at: 0) == small)
+        precondition(FrameAnimation.frame(from: small, to: usable, at: FrameAnimation.duration) == usable)
+        precondition(FrameAnimation.frame(from: small, to: usable, at: 5) == usable)
+        precondition(FrameAnimation.progress(0.011) < 0.011 / FrameAnimation.duration)
+        precondition(FrameAnimation.progress(FrameAnimation.duration / 2) == 0.5)
+        var previous = small
+        for ms in stride(from: 8.0, through: 220.0, by: 8.0) {
+            let frame = FrameAnimation.frame(from: small, to: usable, at: ms / 1000)
+            precondition(frame.width >= previous.width && frame.minX <= previous.minX && frame.width == frame.width.rounded())
+            precondition(usable.insetBy(dx: -1, dy: -1).contains(frame))
+            previous = frame
         }
-        precondition(frames[0].width - small.width < frames[5].width - frames[4].width)
-        precondition(frames.allSatisfy { usable.insetBy(dx: -1, dy: -1).contains($0) })
-        // Back down: the mirror.
-        let back = FrameAnimation.frames(from: usable, to: small)
-        precondition(back.last == small && back[0].width < usable.width)
         // Growing moves first; shrinking resizes first, so no step reaches past the screen's edge.
-        precondition(FrameAnimation.order(from: small, to: frames[0]) == .positionFirst)
-        precondition(FrameAnimation.order(from: usable, to: back[0]) == .sizeFirst)
-        // Nothing to animate for a few points.
+        let early = FrameAnimation.frame(from: small, to: usable, at: 0.05)
+        precondition(FrameAnimation.order(from: small, to: early) == .positionFirst)
+        precondition(FrameAnimation.order(from: usable, to: FrameAnimation.frame(from: usable, to: small, at: 0.05)) == .sizeFirst)
         precondition(!FrameAnimation.worthAnimating(from: usable, to: usable.insetBy(dx: 0, dy: 10)))
         precondition(FrameAnimation.worthAnimating(from: small, to: usable))
-        precondition(FrameAnimation.frames(from: small, to: usable, steps: 0) == [usable])
+
+        // Pacing: one write per refresh at most; a slow write is followed at once by the next, never queued.
+        let tick = FrameAnimation.interval(fps: 120)
+        precondition(abs(tick - 1.0 / 120) < 1e-12 && FrameAnimation.interval(fps: 0) == 1.0 / 30)
+        precondition(FrameAnimation.nextWrite(lastStart: nil, now: 1, interval: tick) == 1)
+        precondition(FrameAnimation.nextWrite(lastStart: 1, now: 1.002, interval: tick) == 1 + tick)
+        precondition(FrameAnimation.nextWrite(lastStart: 1, now: 1.065, interval: tick) == 1.065)
+        // Simulated with a write cost per step (a light app, then the user's Notion, OpenBot and T3 Code): writes as
+        // often as the display allows or the app answers, always ends by the duration plus one write, and every
+        // app animates (no ban).
+        for (cost, least) in [(0.003, 20), (0.031, 6), (0.049, 4), (0.065, 3)] {
+            var now = 0.0, last: Double?, writes = 0, current = small
+            while true {
+                now = FrameAnimation.nextWrite(lastStart: last, now: now, interval: tick)
+                guard FrameAnimation.startsWrite(elapsed: now, expectedWrite: writes > 0 ? cost : 0) else { break }
+                let next = FrameAnimation.frame(from: small, to: usable, at: now)
+                last = now
+                guard next != current else { continue }
+                writes += 1
+                current = next
+                now += cost
+            }
+            // Never past the duration, except a first write that is slower than expected.
+            precondition(writes >= least && now <= FrameAnimation.duration + tick)
+            precondition(writes <= Int(FrameAnimation.duration / max(cost, tick)) + 1)
+        }
 
         // Restore size when dragged: the frame from before Multisway maximized, else the last normal one; never a
         // guess, never a size as large as the screen.
