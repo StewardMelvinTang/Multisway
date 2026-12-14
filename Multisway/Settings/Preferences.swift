@@ -347,14 +347,13 @@ enum MacTiling {
     }
 }
 
-/// Settings → Window Stacks → Maximized Windows. All three are off by default.
+/// Settings → Window Stacks → Maximized Windows. Stack maximized windows and Green button maximizes are off by default.
+/// (An earlier build also had "doubleClickTitleBarMaximizes"; it is no longer read, and a stored value is left alone.)
 enum MaximizedWindowsPreference {
     /// Windows that fill the screen form a whole-screen stack per display (`ZoneID.screen`).
     static let stackKey = "stackMaximizedWindows"
     /// A plain click on the green button maximizes (as ⌃⌥↩); ⌥-click takes the window to native full screen.
     static let greenButtonKey = "greenButtonMaximizes"
-    /// A double-click on a standard title bar maximizes (as ⌃⌥↩).
-    static let doubleClickKey = "doubleClickTitleBarMaximizes"
 
     static var stacksMaximized: Bool {
         #if DEBUG
@@ -369,20 +368,10 @@ enum MaximizedWindowsPreference {
     }
 
     static var greenButton: Bool { UserDefaults.standard.bool(forKey: greenButtonKey) }
-    static var doubleClick: Bool { UserDefaults.standard.bool(forKey: doubleClickKey) }
 
-    /// Tools (by `TitleBarTakeovers.Tool.bundleID`) the user says no longer take over the green button or the
-    /// double-click: "I've turned this off in …". Kept per tool under `TitleBarTakeovers.overrideKey`.
+    /// Tools (by `TitleBarTakeovers.Tool.bundleID`) the user says no longer take over the green button (the
+    /// override button in Settings). Kept per tool under `TitleBarTakeovers.overrideKey`.
     static var overriddenTools: Set<String> {
         Set(TitleBarTakeovers.tools.filter { UserDefaults.standard.bool(forKey: TitleBarTakeovers.overrideKey($0)) }.map(\.bundleID))
-    }
-}
-
-/// macOS's "Double-click a window's title bar to" (System Settings → Desktop & Dock), read only.
-enum MacDoubleClick {
-    static func read() -> MacDoubleClickAction {
-        let action = CFPreferencesCopyAppValue("AppleActionOnDoubleClick" as CFString, kCFPreferencesAnyApplication) as? String
-        let legacy = (CFPreferencesCopyAppValue("AppleMiniaturizeOnDoubleClick" as CFString, kCFPreferencesAnyApplication) as? NSNumber)?.boolValue
-        return MacDoubleClickAction(action: action, legacyMinimize: legacy)
     }
 }
