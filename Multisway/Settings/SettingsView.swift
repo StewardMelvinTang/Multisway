@@ -375,7 +375,7 @@ private struct LayoutsPane: View {
             Section("Layout Editor") {
                 Toggle(isOn: $snapShapes) {
                     Text("Snap zones to common shapes")
-                    Text("Snap zones to common shapes like 16:9 while you resize them.")
+                    Text("When you resize zones in the layout editor, they snap to shapes like 16:9 and 4:3.")
                 }
             }
         }
