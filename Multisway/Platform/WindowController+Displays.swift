@@ -152,6 +152,7 @@ extension WindowController {
         queue.async {
             self.adoptionScans[pid] = nil
             self.lastNormal.forget { $0.pid == pid }
+            self.slowAnimators.remove(pid)
             for id in self.windows.keys.filter({ self.windows[$0]?.pid == pid }) {
                 self.remove(id, reason: "its app quit")
             }

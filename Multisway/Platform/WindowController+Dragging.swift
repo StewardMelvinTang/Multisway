@@ -274,8 +274,11 @@ extension WindowController {
             snap(drag.window, from: frame, to: region, display: display,
                  restoreSize: drag.gesture.frame.size, motionRevision: drag.motionRevision, interactive: true)
         } else if let member = drag.member, display.bounds.contains(point) {
-            let restored = drag.gesture.restoredFrame(size: member.restoreSize, at: point, in: display.usableBounds)
-            _ = place(drag.window, from: frame, at: restored)
+            // Already at its earlier size since the drag began (Restore size when dragged): left where it was dropped.
+            if !restoredDrags.contains(drag.token) {
+                let restored = drag.gesture.restoredFrame(size: member.restoreSize, at: point, in: display.usableBounds)
+                _ = place(drag.window, from: frame, at: restored)
+            }
             if let zone = stacks.zone(of: member.id) { rememberDraggedOut(drag.window, from: zone) }
             remove(member.id, reason: "dragged out of its zone by the user")
         }
@@ -354,6 +357,7 @@ extension WindowController {
     }
 
     func clearDrag(_ token: UUID) {
+        restoredDrags.remove(token)
         // The user dragged these windows: a window dragged out of its zone leaves its stack.
         if let native = nativeDrag, native.token == token {
             nativeDrag = nil

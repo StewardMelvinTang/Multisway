@@ -290,3 +290,63 @@ struct LastNormalFrames<Key: Hashable> {
         entries = entries.filter { !shouldForget($0.key) }
     }
 }
+
+/// Green button maximizes → Animate maximize and restore: a window grows to the screen, or shrinks back, in a few
+/// frame writes over `duration`, then the usual placement lands it exactly. Accessibility frame writes are the only
+/// way to move another app's window without recording the screen, so the animation is kept short and cheap:
+/// `steps` writes (each a position and a size, no reads), eased, and given up at once for an app that answers
+/// slowly (one step's writes taking longer than `slowStep`, or the animation falling `maxLag` behind its schedule),
+/// for a cut instead of a stutter; that app isn't animated again while it runs. Measured against a test window
+/// (12 steps over 0.22 s): a light app took 2.7 ms a step (95th percentile 7.6 ms) and finished on time; one that
+/// takes 8 ms to lay out each size, 12.7 ms (17 ms) and still on time; one that takes 30 ms, 35 ms a step, which
+/// stretched the animation to 0.42 s, and is what `slowStep` cuts short after its first step.
+enum FrameAnimation {
+    static let duration: Double = 0.22
+    static let steps = 12
+    static let slowStep: Double = 0.03
+    static let maxLag: Double = 0.03
+    /// Below this change on every edge there is nothing worth animating.
+    static let minimumChange: CGFloat = 40
+
+    static func worthAnimating(from: CGRect, to: CGRect) -> Bool {
+        [abs(from.minX - to.minX), abs(from.minY - to.minY), abs(from.maxX - to.maxX), abs(from.maxY - to.maxY)]
+            .contains { $0 >= minimumChange }
+    }
+
+    /// The frames to write, eased (smoothstep), whole points; the last one is `to`.
+    static func frames(from: CGRect, to: CGRect, steps: Int = steps) -> [CGRect] {
+        guard steps > 0 else { return [to] }
+        return (1...steps).map { step in
+            if step == steps { return to }
+            var t = CGFloat(step) / CGFloat(steps)
+            t = t * t * (3 - 2 * t)
+            func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { (a + (b - a) * t).rounded() }
+            return CGRect(x: mix(from.minX, to.minX), y: mix(from.minY, to.minY),
+                          width: mix(from.width, to.width), height: mix(from.height, to.height))
+        }
+    }
+
+    enum Order: Equatable, Sendable {
+        case positionFirst
+        case sizeFirst
+    }
+
+    /// Which write goes first for a step from `current` to `next`. A growing window moves first (out toward the
+    /// screen's corner) and then grows into the room; a shrinking one shrinks first and then moves. The other way
+    /// round, it would reach past the screen's edge for a moment, and macOS pushes such a window back.
+    static func order(from current: CGRect, to next: CGRect) -> Order {
+        next.width * next.height >= current.width * current.height ? .positionFirst : .sizeFirst
+    }
+}
+
+extension MaximizedStacks {
+    /// Green button maximizes → Restore size when dragged: the size a screen-filling window takes back when it is
+    /// dragged by its title bar. The frame from before Multisway maximized it, else its last normal frame (macOS
+    /// Zoom, another tool). Nil when neither is known (nothing is guessed: the drag just moves the window).
+    static func dragRestoreSize(remembered: CGRect?, lastNormal: CGRect?, usable: CGRect) -> CGSize? {
+        [remembered, lastNormal].compactMap { $0 }.first {
+            !fillsScreen($0, usable: usable) && $0.width >= 120 && $0.height >= 80
+                && $0.width <= usable.width && $0.height <= usable.height
+        }?.size
+    }
+}

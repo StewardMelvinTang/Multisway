@@ -376,9 +376,9 @@ extension WindowController {
     /// too, as a click on it would bring it.
     func performTitleBarClick(_ verdict: TitleBarClick.Verdict, at point: CGPoint, pid: pid_t, layout: DisplayLayouts,
                               displays: [WindowDisplay]) {
-        let revision = displayState.withLock {
+        let (revision, motionRevision) = displayState.withLock {
             $0.inputRevision += 1
-            return $0.revision
+            return ($0.revision, $0.inputRevision)
         }
         queue.async {
             self.focusGeneration += 1
@@ -402,9 +402,13 @@ extension WindowController {
                 self.log.notice("Title bar: ⌥-click on the green button of pid \(pid, privacy: .public)'s window: native full screen")
             case .maximize:
                 guard let window = self.standardWindow(windowElement, pid: pid) else { return }
-                self.toggleFromTitleBar(window, displays: displays, layout: layout)
+                // In front first, so the change (animated, with that option on) is seen.
                 _ = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
                 _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
+                // The next move of this window is animated (`place`), once; newer input cancels it.
+                self.animation = MaximizedWindowsPreference.animates ? (window, motionRevision) : nil
+                defer { self.animation = nil }
+                self.toggleFromTitleBar(window, displays: displays, layout: layout)
                 if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
                     _ = NSRunningApplication(processIdentifier: pid)?.activate(options: [])
                 }
@@ -412,6 +416,85 @@ extension WindowController {
             case .pass, .swallow:
                 break
             }
+        }
+    }
+
+    // MARK: Animate maximize and restore
+
+    /// Grows or shrinks `window` from `from` toward `to` in `FrameAnimation.steps` writes, then returns the frame it
+    /// has (the caller's placement lands it exactly). Nothing happens with Reduce Motion, for a small change, for an
+    /// app that was slow before, or once newer input arrives (`revision`). A slow app cuts it short and isn't
+    /// animated again while it runs. On the worker queue.
+    func animateFrame(_ window: Window, from: CGRect, to: CGRect, revision: Int) -> CGRect {
+        guard !MotionPreference.reduce, FrameAnimation.worthAnimating(from: from, to: to),
+              !slowAnimators.contains(window.pid), displayState.withLock({ $0.inputRevision == revision }) else { return from }
+        _ = AXUIElementSetMessagingTimeout(window.element, 0.05)
+        defer { _ = AXUIElementSetMessagingTimeout(window.element, 0.25) }
+        let frames = FrameAnimation.frames(from: from, to: to)
+        let started = ProcessInfo.processInfo.systemUptime
+        var current = from
+        // The last frame is left to the placement that follows, which checks it.
+        for (index, next) in frames.dropLast().enumerated() {
+            let due = started + FrameAnimation.duration * Double(index + 1) / Double(frames.count)
+            let wait = due - ProcessInfo.processInfo.systemUptime
+            if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+            guard displaysAreCurrent, displayState.withLock({ $0.inputRevision == revision }) else { break }
+            let stepStart = ProcessInfo.processInfo.systemUptime
+            switch FrameAnimation.order(from: current, to: next) {
+            case .positionFirst:
+                _ = setPosition(next.origin, of: window)
+                _ = setSize(next.size, of: window)
+            case .sizeFirst:
+                _ = setSize(next.size, of: window)
+                _ = setPosition(next.origin, of: window)
+            }
+            current = next
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - stepStart > FrameAnimation.slowStep || now - due > FrameAnimation.maxLag {
+                slowAnimators.insert(window.pid)
+                log.notice("Animate: pid \(window.pid, privacy: .public) answered slowly (\(Int((now - stepStart) * 1000), privacy: .public) ms for a step); no animation for it while it runs")
+                break
+            }
+        }
+        return readFrame(of: window, timeout: 0.1) ?? current
+    }
+
+    // MARK: Restore size when dragged
+
+    /// A title-bar drag of a window that filled the screen when it was pressed (Green button maximizes → Restore size
+    /// when dragged): the window takes back its earlier size as it starts to move, keeping the spot it was grabbed at
+    /// under the pointer (`TitleBarDrag.restoredFrame`). Only when that size is known (`MaximizedStacks.dragRestoreSize`);
+    /// a whole-screen member leaves its stack when the drag ends (it no longer fills the screen). Not for Shift drags
+    /// into zones (the monitor doesn't ask) or moves from anywhere (they aren't title-bar drags).
+    /// `completion(false)`: not decided yet (the window hasn't started to move with the pointer); ask again later.
+    func restoreOnDrag(_ token: UUID, at point: CGPoint, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
+        queue.async {
+            var decided = true
+            defer {
+                let result = decided
+                DispatchQueue.main.async { completion(result) }
+            }
+            guard MaximizedWindowsPreference.greenButton, MaximizedWindowsPreference.restoresOnDrag,
+                  let native = self.nativeDrag, native.token == token, self.displaysAreReady, self.permissionAvailable(),
+                  let display = self.settledDisplays.first(where: { $0.usableBounds.contains(native.gesture.start) }),
+                  MaximizedStacks.fillsScreen(native.gesture.frame, usable: display.usableBounds),
+                  let server = self.windowServerFrame(native.number, pid: native.pid) else { return }
+            // Its own size still (macOS restores a window it tiled itself when it is dragged; then there is nothing
+            // to do), and moving with the pointer: a press on a toolbar field or button that drags inside it isn't
+            // a window drag.
+            guard abs(server.width - native.gesture.frame.width) <= 2, abs(server.height - native.gesture.frame.height) <= 2 else { return }
+            guard native.gesture.hasMoved(window: server, pointer: point) else { decided = false; return }
+            guard let (window, _) = self.windowForDrag(server: (native.pid, server), deadline: .now() + .milliseconds(80)) else { return }
+            let remembered = self.maximizeReturns.last { $0.window.matches(window) }?.frame
+            guard let size = MaximizedStacks.dragRestoreSize(remembered: remembered, lastNormal: self.lastNormal.frame(for: self.key(window)),
+                                                             usable: display.usableBounds) else { return }
+            let target = native.gesture.restoredFrame(size: size, at: point, in: display.usableBounds)
+            _ = self.setSize(size, of: window)
+            _ = self.setPosition(target.origin, of: window)
+            self.restoredDrags.insert(token)
+            self.maximizeReturns.removeAll { $0.window.matches(window) }
+            if let id = self.id(for: window) { self.zoneReturns[id] = nil }
+            self.log.notice("Drag: pid \(native.pid, privacy: .public)'s maximized window took back its size \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public) as it was dragged")
         }
     }
 }

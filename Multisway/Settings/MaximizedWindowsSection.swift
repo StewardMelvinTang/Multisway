@@ -9,6 +9,8 @@ struct MaximizedWindowsSection: View {
     let actions: SettingsActions
     @AppStorage(MaximizedWindowsPreference.stackKey) private var stackMaximized = false
     @AppStorage(MaximizedWindowsPreference.greenButtonKey) private var greenButton = false
+    @AppStorage(MaximizedWindowsPreference.animatesKey) private var animates = true
+    @AppStorage(MaximizedWindowsPreference.restoresOnDragKey) private var restoresOnDrag = true
     @State private var running: [TitleBarTakeovers.Tool] = []
     @State private var overridden: Set<String> = []
 
@@ -23,6 +25,18 @@ struct MaximizedWindowsSection: View {
                 Text("Click to maximize or restore; ⌥-click for full screen.")
             }
             if greenButton {
+                // Options of the green button: shown only while it is on, set in from it.
+                Group {
+                    Toggle(isOn: $animates) {
+                        Text("Animate maximize and restore")
+                        Text("Windows grow and shrink smoothly. Not when Reduce Motion is on.")
+                    }
+                    Toggle(isOn: $restoresOnDrag) {
+                        Text("Restore size when dragged")
+                        Text("Drag a maximized window by its title bar to get its earlier size back.")
+                    }
+                }
+                .padding(.leading, 20)
                 ForEach(running, id: \.bundleID) { tool in takeoverRow(tool) }
             }
         }

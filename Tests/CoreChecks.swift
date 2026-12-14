@@ -47,6 +47,7 @@ struct CoreChecks {
         checkMaximizedStacks()
         checkTitleBarClicks()
         checkMaximizeToggle()
+        checkFrameAnimation()
         print("Multisway geometry, stack, tab bar, drag, resize, hold key, stack memory, split, combine, screen lock and display recovery, maximized window and title-bar click checks passed.")
     }
 
@@ -2344,5 +2345,43 @@ struct CoreChecks {
         let moom = TitleBarTakeovers.tools.first { $0.name == "Moom" }!
         precondition(TitleBarTakeovers.blocking(["com.manytricks.Moom-App-Store"], overridden: [moom.bundleID]).isEmpty)
         precondition(TitleBarTakeovers.overrideKey(moom) == "titleBarTakeoverOverride.com.manytricks.Moom")
+    }
+
+    static func checkFrameAnimation() {
+        let usable = CGRect(x: 0, y: 38, width: 1512, height: 891)
+        let small = CGRect(x: 306, y: 183, width: 900, height: 600)
+        let frames = FrameAnimation.frames(from: small, to: usable)
+        precondition(frames.count == FrameAnimation.steps && frames.last == usable)
+        // Eased: grows every step, slowly at both ends, and stays inside the line from start to end.
+        for (a, b) in zip([small] + frames.dropLast(), frames) {
+            precondition(b.width >= a.width && b.height >= a.height && b.minX <= a.minX && b.minY <= a.minY)
+        }
+        precondition(frames[0].width - small.width < frames[5].width - frames[4].width)
+        precondition(frames.allSatisfy { usable.insetBy(dx: -1, dy: -1).contains($0) })
+        // Back down: the mirror.
+        let back = FrameAnimation.frames(from: usable, to: small)
+        precondition(back.last == small && back[0].width < usable.width)
+        // Growing moves first; shrinking resizes first, so no step reaches past the screen's edge.
+        precondition(FrameAnimation.order(from: small, to: frames[0]) == .positionFirst)
+        precondition(FrameAnimation.order(from: usable, to: back[0]) == .sizeFirst)
+        // Nothing to animate for a few points.
+        precondition(!FrameAnimation.worthAnimating(from: usable, to: usable.insetBy(dx: 0, dy: 10)))
+        precondition(FrameAnimation.worthAnimating(from: small, to: usable))
+        precondition(FrameAnimation.frames(from: small, to: usable, steps: 0) == [usable])
+
+        // Restore size when dragged: the frame from before Multisway maximized, else the last normal one; never a
+        // guess, never a size as large as the screen.
+        let normal = CGRect(x: 200, y: 150, width: 900, height: 600)
+        let earlier = CGRect(x: 40, y: 80, width: 700, height: 500)
+        precondition(MaximizedStacks.dragRestoreSize(remembered: normal, lastNormal: earlier, usable: usable) == normal.size)
+        precondition(MaximizedStacks.dragRestoreSize(remembered: nil, lastNormal: earlier, usable: usable) == earlier.size)
+        precondition(MaximizedStacks.dragRestoreSize(remembered: usable, lastNormal: nil, usable: usable) == nil)
+        precondition(MaximizedStacks.dragRestoreSize(remembered: nil, lastNormal: nil, usable: usable) == nil)
+        // The window keeps the spot it was grabbed at: same share across, same distance from its top.
+        let drag = TitleBarDrag(start: CGPoint(x: 756, y: 50), frame: usable)
+        let restored = drag.restoredFrame(size: normal.size, at: CGPoint(x: 800, y: 300), in: usable)
+        precondition(restored.size == normal.size && abs((800 - restored.minX) / restored.width - 0.5) < 0.001
+                     && restored.minY == 300 - 12)
+        precondition(drag.hasMoved(window: restored, pointer: CGPoint(x: 800, y: 300)))
     }
 }

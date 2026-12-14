@@ -24,6 +24,9 @@ final class TitleBarDragMonitor {
         var nextCheck = 0.0
         var nextPermissionCheck = 0.0
         var buttonReleasedAt: TimeInterval?
+        /// Restore size when dragged: a question is under way or decided for this drag, and how many were asked.
+        var restoreAsked = false
+        var restoreTries = 0
     }
 
     private static let snapFlags: CGEventFlags = [.maskShift, .maskCommand]
@@ -257,6 +260,20 @@ final class TitleBarDragMonitor {
         }
         updatePreview()
         confirmMovement()
+        // Restore size when dragged: a plain title-bar drag (no Shift, so never a drag into a zone) that has begun to
+        // move. The window controller checks the rest (setting, a maximized window, a known size) once.
+        if let current = self.gesture, current.accepted == .titleBar, !current.restoreAsked,
+           !current.selection.wasEngaged, !flags.contains(.maskShift),
+           hypot(point.x - current.start.x, point.y - current.start.y) >= 6,
+           current.restoreTries < 12, MaximizedWindowsPreference.greenButton, MaximizedWindowsPreference.restoresOnDrag {
+            self.gesture?.restoreAsked = true
+            self.gesture?.restoreTries += 1
+            let token = current.token
+            windows.restoreOnDrag(token, at: point) { [weak self] decided in
+                // Not moving with the pointer yet: asked again at the next pointer move.
+                if !decided, self?.gesture?.token == token { self?.gesture?.restoreAsked = false }
+            }
+        }
     }
 
     private func finish(at point: CGPoint, flags: CGEventFlags) {

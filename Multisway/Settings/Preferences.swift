@@ -369,6 +369,14 @@ enum MaximizedWindowsPreference {
 
     static var greenButton: Bool { UserDefaults.standard.bool(forKey: greenButtonKey) }
 
+    /// Under Green button maximizes, on by default: the window grows and shrinks smoothly (not with Reduce Motion).
+    static let animatesKey = "greenButtonAnimates"
+    static var animates: Bool { UserDefaults.standard.object(forKey: animatesKey) as? Bool ?? true }
+    /// Under Green button maximizes, on by default: dragging a maximized window by its title bar gives it its
+    /// earlier size back.
+    static let restoresOnDragKey = "greenButtonRestoresOnDrag"
+    static var restoresOnDrag: Bool { UserDefaults.standard.object(forKey: restoresOnDragKey) as? Bool ?? true }
+
     /// Tools (by `TitleBarTakeovers.Tool.bundleID`) the user says no longer take over the green button (the
     /// override button in Settings). Kept per tool under `TitleBarTakeovers.overrideKey`.
     static var overriddenTools: Set<String> {
