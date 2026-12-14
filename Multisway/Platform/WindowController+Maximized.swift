@@ -374,8 +374,9 @@ extension WindowController {
     /// The click the tap took over: maximize the window under `point` through the same command as ⌃⌥↩
     /// (`toggleMaximize`), or take it to native full screen (⌥-click on the green button). The window comes forward
     /// too, as a click on it would bring it.
+    /// `fps`: the refresh rate of the screen the click is on (`refreshRate(at:)`): the animation writes at most that often.
     func performTitleBarClick(_ verdict: TitleBarClick.Verdict, at point: CGPoint, pid: pid_t, layout: DisplayLayouts,
-                              displays: [WindowDisplay]) {
+                              displays: [WindowDisplay], fps: Int) {
         let (revision, motionRevision) = displayState.withLock {
             $0.inputRevision += 1
             return ($0.revision, $0.inputRevision)
@@ -406,7 +407,7 @@ extension WindowController {
                 _ = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
                 _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
                 // The next move of this window is animated (`place`), once; newer input cancels it.
-                self.animation = MaximizedWindowsPreference.animates ? (window, motionRevision) : nil
+                self.animation = MaximizedWindowsPreference.animates ? (window, motionRevision, fps) : nil
                 defer { self.animation = nil }
                 self.toggleFromTitleBar(window, displays: displays, layout: layout)
                 if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
@@ -421,41 +422,57 @@ extension WindowController {
 
     // MARK: Animate maximize and restore
 
-    /// Grows or shrinks `window` from `from` toward `to` in `FrameAnimation.steps` writes, then returns the frame it
-    /// has (the caller's placement lands it exactly). Nothing happens with Reduce Motion, for a small change, for an
-    /// app that was slow before, or once newer input arrives (`revision`). A slow app cuts it short and isn't
-    /// animated again while it runs. On the worker queue.
-    func animateFrame(_ window: Window, from: CGRect, to: CGRect, revision: Int) -> CGRect {
+    /// Grows or shrinks `window` from `from` toward `to` over `FrameAnimation.duration`, then returns the frame it has
+    /// (the caller's placement lands it exactly). Driven by time and paced by the display (`fps`, its refresh rate): a
+    /// write starts at most once a refresh, goes where the curve says the window should be at that moment, and waits
+    /// for nothing queued. A write that changes nothing is skipped, and so is half of one (a position or size that
+    /// stays). Nothing happens with Reduce Motion, for a small change, or once newer input arrives (`revision`); a
+    /// write that blocks past `FrameAnimation.hungWrite` ends this animation only. Logs one line per animation. On the
+    /// worker queue, never the main thread.
+    func animateFrame(_ window: Window, from: CGRect, to: CGRect, revision: Int, fps: Int) -> CGRect {
         guard !MotionPreference.reduce, FrameAnimation.worthAnimating(from: from, to: to),
-              !slowAnimators.contains(window.pid), displayState.withLock({ $0.inputRevision == revision }) else { return from }
-        _ = AXUIElementSetMessagingTimeout(window.element, 0.05)
+              displayState.withLock({ $0.inputRevision == revision }) else { return from }
+        // A hung app's write returns after this, and ends the animation.
+        _ = AXUIElementSetMessagingTimeout(window.element, Float(FrameAnimation.hungWrite))
         defer { _ = AXUIElementSetMessagingTimeout(window.element, 0.25) }
-        let frames = FrameAnimation.frames(from: from, to: to)
+        let interval = FrameAnimation.interval(fps: fps)
         let started = ProcessInfo.processInfo.systemUptime
         var current = from
-        // The last frame is left to the placement that follows, which checks it.
-        for (index, next) in frames.dropLast().enumerated() {
-            let due = started + FrameAnimation.duration * Double(index + 1) / Double(frames.count)
-            let wait = due - ProcessInfo.processInfo.systemUptime
-            if wait > 0 { Thread.sleep(forTimeInterval: wait) }
-            guard displaysAreCurrent, displayState.withLock({ $0.inputRevision == revision }) else { break }
-            let stepStart = ProcessInfo.processInfo.systemUptime
+        var lastStart: Double?
+        var writes = 0, writing = 0.0, largestGap = 0.0
+        var ended = "on time"
+        while true {
+            var now = ProcessInfo.processInfo.systemUptime
+            let due = FrameAnimation.nextWrite(lastStart: lastStart, now: now, interval: interval)
+            if due > now {
+                Thread.sleep(forTimeInterval: due - now)
+                now = ProcessInfo.processInfo.systemUptime
+            }
+            let elapsed = now - started
+            // The last frame is left to the placement that follows, which checks it; no write that would end past it.
+            guard FrameAnimation.startsWrite(elapsed: elapsed, expectedWrite: writes > 0 ? writing / Double(writes) : 0) else { break }
+            guard displaysAreCurrent, displayState.withLock({ $0.inputRevision == revision }) else { ended = "newer input"; break }
+            let next = FrameAnimation.frame(from: from, to: to, at: elapsed)
+            if let lastStart { largestGap = max(largestGap, now - lastStart) }
+            lastStart = now
+            guard next != current else { continue }
+            let moves = next.origin != current.origin, resizes = next.size != current.size
             switch FrameAnimation.order(from: current, to: next) {
             case .positionFirst:
-                _ = setPosition(next.origin, of: window)
-                _ = setSize(next.size, of: window)
+                if moves { _ = setPosition(next.origin, of: window) }
+                if resizes { _ = setSize(next.size, of: window) }
             case .sizeFirst:
-                _ = setSize(next.size, of: window)
-                _ = setPosition(next.origin, of: window)
+                if resizes { _ = setSize(next.size, of: window) }
+                if moves { _ = setPosition(next.origin, of: window) }
             }
+            let took = ProcessInfo.processInfo.systemUptime - now
+            writes += 1
+            writing += took
             current = next
-            let now = ProcessInfo.processInfo.systemUptime
-            if now - stepStart > FrameAnimation.slowStep || now - due > FrameAnimation.maxLag {
-                slowAnimators.insert(window.pid)
-                log.notice("Animate: pid \(window.pid, privacy: .public) answered slowly (\(Int((now - stepStart) * 1000), privacy: .public) ms for a step); no animation for it while it runs")
-                break
-            }
+            if took > FrameAnimation.hungWrite { ended = "a write took \(Int(took * 1000)) ms"; break }
         }
+        let total = ProcessInfo.processInfo.systemUptime - started
+        log.notice("Animate: pid \(window.pid, privacy: .public): \(writes, privacy: .public) frames in \(Int(total * 1000), privacy: .public) ms at up to \(fps, privacy: .public) Hz, largest gap \(Int(largestGap * 1000), privacy: .public) ms, mean write \(String(format: "%.1f", writes > 0 ? writing / Double(writes) * 1000 : 0), privacy: .public) ms (\(ended, privacy: .public))")
         return readFrame(of: window, timeout: 0.1) ?? current
     }
 
@@ -496,5 +513,14 @@ extension WindowController {
             if let id = self.id(for: window) { self.zoneReturns[id] = nil }
             self.log.notice("Drag: pid \(native.pid, privacy: .public)'s maximized window took back its size \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public) as it was dragged")
         }
+    }
+
+    /// The maximum refresh rate of the screen at `point` (Quartz coordinates), 60 when it can't be told.
+    @MainActor
+    static func refreshRate(at point: CGPoint) -> Int {
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        let flipped = CGPoint(x: point.x, y: top - point.y)
+        let screen = NSScreen.screens.first { $0.frame.contains(flipped) } ?? NSScreen.main
+        return screen.map { $0.maximumFramesPerSecond } ?? 60
     }
 }

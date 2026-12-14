@@ -291,20 +291,36 @@ struct LastNormalFrames<Key: Hashable> {
     }
 }
 
-/// Green button maximizes → Animate maximize and restore: a window grows to the screen, or shrinks back, in a few
-/// frame writes over `duration`, then the usual placement lands it exactly. Accessibility frame writes are the only
-/// way to move another app's window without recording the screen, so the animation is kept short and cheap:
-/// `steps` writes (each a position and a size, no reads), eased, and given up at once for an app that answers
-/// slowly (one step's writes taking longer than `slowStep`, or the animation falling `maxLag` behind its schedule),
-/// for a cut instead of a stutter; that app isn't animated again while it runs. Measured against a test window
-/// (12 steps over 0.22 s): a light app took 2.7 ms a step (95th percentile 7.6 ms) and finished on time; one that
-/// takes 8 ms to lay out each size, 12.7 ms (17 ms) and still on time; one that takes 30 ms, 35 ms a step, which
-/// stretched the animation to 0.42 s, and is what `slowStep` cuts short after its first step.
+/// Green button maximizes → Animate maximize and restore: the real window grows to the screen, or shrinks back, by
+/// Accessibility frame writes over `duration` (the only way to move another app's window without recording the
+/// screen), then the usual placement lands it exactly. Every green-button maximize and restore animates, in every app;
+/// only Reduce Motion and a change too small to see skip it.
+///
+/// The animation is driven by time, paced by the display: a write may start once per refresh of the window's screen
+/// (`interval`, 120 Hz on a ProMotion display), and each write goes to where the eased curve says the window should
+/// be at that moment (`frame(at:)`). A write is synchronous (the app answers when it has laid out), so a fast app gets
+/// a write per refresh and a slow one gets fewer, bigger steps, still finishing on time: writes are never queued
+/// behind each other, and nothing is written after `duration`. One write that blocks longer than `hungWrite` (a hung
+/// app) ends that animation only; the window is placed and the next click tries again.
+///
+/// Measured with this loop against the test window (TabFixture) on the 120 Hz built-in display, its main thread made to
+/// take a set time per size so a step costs what the user's Electron and Chromium apps cost (Notion 31 ms, OpenBot
+/// 49 ms, T3 Code 65 ms a step), median of 10 animations each:
+///
+///     app's write    frames   updates/s   largest gap   animation
+///     2.8 ms (light)    23       105          10 ms        223 ms
+///     31.9 ms            7        32          34 ms        205 ms
+///     49.2 ms            5        23          52 ms        210 ms
+///     64.6 ms            4        18          67 ms        205 ms
+///
+/// (The final placement comes after, one more write.) The earlier fixed 12 steps, and the ban on an app after one slow
+/// step, made such apps jump on every click after their first. A single `AXFrame` write would avoid the moment where
+/// the position has changed and the size not yet, but `AXFrame` is read-only on macOS 27.2 (not settable, a write
+/// fails), so a step stays a position and a size write.
 enum FrameAnimation {
     static let duration: Double = 0.22
-    static let steps = 12
-    static let slowStep: Double = 0.03
-    static let maxLag: Double = 0.03
+    /// A single write that takes longer than this ends the animation (the app is hung or very busy).
+    static let hungWrite: Double = 0.15
     /// Below this change on every edge there is nothing worth animating.
     static let minimumChange: CGFloat = 40
 
@@ -313,17 +329,35 @@ enum FrameAnimation {
             .contains { $0 >= minimumChange }
     }
 
-    /// The frames to write, eased (smoothstep), whole points; the last one is `to`.
-    static func frames(from: CGRect, to: CGRect, steps: Int = steps) -> [CGRect] {
-        guard steps > 0 else { return [to] }
-        return (1...steps).map { step in
-            if step == steps { return to }
-            var t = CGFloat(step) / CGFloat(steps)
-            t = t * t * (3 - 2 * t)
-            func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { (a + (b - a) * t).rounded() }
-            return CGRect(x: mix(from.minX, to.minX), y: mix(from.minY, to.minY),
-                          width: mix(from.width, to.width), height: mix(from.height, to.height))
-        }
+    /// The time between writes for a screen refreshing `fps` times a second (kept between 30 and 240).
+    static func interval(fps: Int) -> Double { 1 / Double(min(max(fps, 30), 240)) }
+
+    /// How far along the eased curve (smoothstep) the window is `elapsed` seconds in: 0 to 1.
+    static func progress(_ elapsed: Double) -> CGFloat {
+        let t = CGFloat(min(max(elapsed / duration, 0), 1))
+        return t * t * (3 - 2 * t)
+    }
+
+    /// Where the window should be `elapsed` seconds in, in whole points; `to` from `duration` on.
+    static func frame(from: CGRect, to: CGRect, at elapsed: Double) -> CGRect {
+        guard elapsed < duration else { return to }
+        let t = progress(elapsed)
+        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { (a + (b - a) * t).rounded() }
+        return CGRect(x: mix(from.minX, to.minX), y: mix(from.minY, to.minY),
+                      width: mix(from.width, to.width), height: mix(from.height, to.height))
+    }
+
+    /// Whether another write starts `elapsed` seconds in, when a write takes about `expectedWrite` (the mean so far):
+    /// only when it would end within `duration`. The rest is the final placement's, so the animation doesn't run long.
+    static func startsWrite(elapsed: Double, expectedWrite: Double) -> Bool {
+        elapsed + expectedWrite < duration
+    }
+
+    /// When the next write may start: one refresh after the last one started, or now when that has passed already (a
+    /// slow write). Never before now, so writes never pile up.
+    static func nextWrite(lastStart: Double?, now: Double, interval: Double) -> Double {
+        guard let lastStart else { return now }
+        return max(now, lastStart + interval)
     }
 
     enum Order: Equatable, Sendable {

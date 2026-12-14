@@ -268,9 +268,7 @@ final class WindowController: @unchecked Sendable {
     /// Maximized Windows setting is on: where an un-maximized window goes when Multisway didn't maximize it itself.
     var lastNormal = LastNormalFrames<WindowKey>()
     /// The window whose next move is animated (Animate maximize and restore), and the input it belongs to.
-    var animation: (window: Window, revision: Int)?
-    /// Apps that answered an animation step slowly: not animated again while they run.
-    var slowAnimators: Set<pid_t> = []
+    var animation: (window: Window, revision: Int, fps: Int)?
     /// Title-bar drags whose window already took back its size as it started to move (Restore size when dragged).
     var restoredDrags: Set<UUID> = []
     /// Windows the user dragged out of a zone (most recent last), with that zone and when: a merge that takes
