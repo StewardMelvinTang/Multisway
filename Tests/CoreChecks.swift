@@ -48,6 +48,7 @@ struct CoreChecks {
         checkTitleBarClicks()
         checkMaximizeToggle()
         checkFrameAnimation()
+        checkUnassignedDisplays()
         print("Multisway geometry, stack, tab bar, drag, resize, hold key, stack memory, split, combine, screen lock and display recovery, maximized window and title-bar click checks passed.")
     }
 
@@ -486,14 +487,14 @@ struct CoreChecks {
     static func checkDisplayLayouts() {
         // The user's two displays: each keeps its own layout by UUID. With the external display unplugged,
         // the laptop still resolves to its own layout; the external display's assignment stays stored and
-        // comes back with it. A display Multisway hasn't seen uses the selected layout.
+        // comes back with it. A display Multisway hasn't seen uses Equal Halves (no longer the selected layout).
         let laptop = "37D8832A-2D66-02CA-B9F7-8F30A301B230", external = "738AE299-1D5F-4E6D-A189-EC3BA1529632"
         let library = LayoutLibrary(selectedID: "wide-right")
         let workspaces = WorkspaceLibrary(assignments: [external: "wide-right", laptop: "wide-left"])
         let layouts = workspaces.layouts(in: library)
         precondition(layouts.layout(for: laptop).id == "wide-left")
         precondition(layouts.layout(for: external).id == "wide-right")
-        precondition(layouts.layout(for: "unknown").id == "wide-right")
+        precondition(layouts.layout(for: "unknown").id == WindowLayout.halves.id)
         // Only the laptop connected: its zones are its own layout's, and nothing of the other's.
         let usable = CGRect(x: 0, y: 39, width: 1800, height: 1073)
         let laptopLayout = layouts.layout(for: laptop)
@@ -2383,5 +2384,36 @@ struct CoreChecks {
         precondition(restored.size == normal.size && abs((800 - restored.minX) / restored.width - 0.5) < 0.001
                      && restored.minY == 300 - 12)
         precondition(drag.hasMoved(window: restored, pointer: CGPoint(x: 800, y: 300)))
+    }
+
+    static func checkUnassignedDisplays() {
+        // A library whose own selection is Wide Right (an old install's), with Equal Halves edited by the user.
+        var halves = WindowLayout.halves
+        halves.root = halves.root.resizing("main", to: 0.6)
+        var library = LayoutLibrary(selectedID: WindowLayout.wideRight.id)
+        library.update(halves, select: false)
+        precondition(library.selected.id == WindowLayout.wideRight.id)
+        precondition(library.unassigned == halves)
+        // A display with no assignment uses Equal Halves (the user's edit included), not the library's selection.
+        var workspaces = WorkspaceLibrary(assignments: ["A": WindowLayout.wideRight.id])
+        let layouts = workspaces.layouts(in: library)
+        precondition(layouts.layout(for: "never-seen") == halves && layouts.fallback == halves)
+        precondition(layouts.layout(for: "A").id == WindowLayout.wideRight.id)
+        // Capturing a workspace records Equal Halves for such a display, consistent with what it shows.
+        let displays = [WindowDisplay(id: "B", bounds: .zero, usableBounds: .zero)]
+        precondition(workspaces.capturedAssignments(for: displays, fallback: WorkspaceLibrary.unassignedID)["B"] == WindowLayout.halves.id)
+        // Once: connected displays that relied on the old fallback keep the layout they showed; assigned ones are
+        // untouched; nothing is pinned when the old fallback was Equal Halves already.
+        precondition(workspaces.pinUnassigned(["A", "B"], shown: library.selected.id))
+        precondition(workspaces.assignments == ["A": WindowLayout.wideRight.id, "B": WindowLayout.wideRight.id])
+        precondition(!workspaces.pinUnassigned(["A", "B"], shown: library.selected.id))
+        var fresh = WorkspaceLibrary()
+        precondition(!fresh.pinUnassigned(["A"], shown: WindowLayout.halves.id) && fresh.assignments.isEmpty)
+        // A divider dragged on a display that uses the fallback changes the layout it shows.
+        if let (resized, changed) = layouts.resizing(display: "never-seen",
+                                                     divider: "main",
+                                                     fraction: 0.4) {
+            precondition(resized.layout(for: "never-seen") == changed && changed.id == WindowLayout.halves.id)
+        } else { preconditionFailure("the fallback layout could not be resized") }
     }
 }

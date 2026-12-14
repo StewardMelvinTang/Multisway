@@ -204,7 +204,7 @@ macOS 15 and later tile a window that is dragged to a screen edge or to the menu
 
 ## Several displays
 
-Each display has its own layout, stored under that display's identifier. A disconnected display keeps its layout and its divider adjustments and gets them back when it is reconnected. Choose the display to work on in **Layout → Display**, in **Settings → Layouts**, or in the layout editor's toolbar; the editor reopens over the display you pick. Settings, shortcuts and saved layouts are shared by all displays.
+Each display has its own layout, stored under that display's identifier. A display Multisway has never given a layout (one you connect for the first time) starts with **Equal Halves**, including any changes you made to it. (Until December 2026 such a display took the last layout chosen; on the first launch of the build that changed this, every connected display without its own layout was given the layout it showed then, so nothing moved.) A disconnected display keeps its layout and its divider adjustments and gets them back when it is reconnected. Choose the display to work on in **Layout → Display**, in **Settings → Layouts**, or in the layout editor's toolbar; the editor reopens over the display you pick. Settings, shortcuts and saved layouts are shared by all displays.
 
 ## Open at login
 
@@ -236,7 +236,7 @@ Each display uses its own usable bounds. With multiple displays connected, choos
 
 Choose **Workspaces → Save Current Workspace…** to name the current layout assignments. Choose the profile from **Workspaces** to apply it. Use **Workspaces → Manage Workspaces** to rename or delete it.
 
-Profiles refer to the saved layouts in the **Layout** menu. Save a resized preset as a named layout if you want to keep its adjusted proportions in a workspace. Profiles retain assignments for disconnected displays and use the fallback layout on displays that have no assignment. If a layout has fewer zones, Multisway keeps stacks whose zone IDs still exist and merges a removed zone into the zone containing its former center. The merged stack stays together if you switch back. Profiles save layout assignments only.
+Profiles refer to the saved layouts in the **Layout** menu. Save a resized preset as a named layout if you want to keep its adjusted proportions in a workspace. Profiles retain assignments for disconnected displays and use Equal Halves on displays that have no assignment. If a layout has fewer zones, Multisway keeps stacks whose zone IDs still exist and merges a removed zone into the zone containing its former center. The merged stack stays together if you switch back. Profiles save layout assignments only.
 
 ## Move or resize a window from its content area
 

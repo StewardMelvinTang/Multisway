@@ -495,8 +495,15 @@ struct LayoutLibrary: Codable, Sendable {
     }
 
     var layouts: [WindowLayout] { WindowLayout.presets.map { overrides[$0.id] ?? $0 } + saved }
+    /// The layout chosen as the library's own last (`selectedID`). Displays without an assignment no longer use
+    /// it (they use `unassigned`); it is kept for the one-time move to that (`WorkspaceLibrary.pinUnassigned`).
     var selected: WindowLayout {
         layouts.first(where: { $0.id == selectedID }) ?? .halves
+    }
+
+    /// The layout of a display that has no layout of its own: Equal Halves, as the user edited it.
+    var unassigned: WindowLayout {
+        layouts.first(where: { $0.id == WindowLayout.halves.id }) ?? .halves
     }
 
     static func isPreset(_ id: String) -> Bool {
@@ -675,10 +682,29 @@ struct WorkspaceLibrary: Codable, Sendable {
         var assigned = assignments.compactMapValues { catalog[$0] }
         // A per-display adjustment refines the layout that display uses. It never replaces a different
         // layout, so a stale adjustment cannot bring an old layout back after the assignment changes.
-        for (display, layout) in adjusted where (assigned[display] ?? library.selected).id == layout.id {
+        for (display, layout) in adjusted where (assigned[display] ?? library.unassigned).id == layout.id {
             assigned[display] = layout
         }
-        return DisplayLayouts(fallback: library.selected, assigned: assigned)
+        // A display Multisway has no layout for (never seen, or never given one) uses Equal Halves.
+        return DisplayLayouts(fallback: library.unassigned, assigned: assigned)
+    }
+
+    /// The layout id a display without an assignment uses (`layouts(in:)`), for `capturedAssignments`.
+    static var unassignedID: String { WindowLayout.halves.id }
+
+    /// Once, when displays without a layout of their own stopped following the library's selected layout and got
+    /// Equal Halves instead: each connected display that has no assignment is pinned to the layout it showed until
+    /// then (`shown`, the library's selected layout), so nothing on screen changes. Nothing is pinned when that
+    /// was Equal Halves already, and existing assignments are never touched. Returns whether anything changed.
+    @discardableResult
+    mutating func pinUnassigned(_ displays: [String], shown: String) -> Bool {
+        guard shown != Self.unassignedID else { return false }
+        var changed = false
+        for display in displays where assignments[display] == nil {
+            assignments[display] = shown
+            changed = true
+        }
+        return changed
     }
 
     func capturedAssignments(for displays: [WindowDisplay], fallback: String) -> [String: String] {

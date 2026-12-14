@@ -196,6 +196,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         }
         #endif
         EventAccess.logLaunch()
+        pinUnassignedDisplaysOnce()
         MenuWatch.shared.start()
         rememberExternalApp(NSWorkspace.shared.frontmostApplication)
         windows.watchFrontmostApp(NSWorkspace.shared.frontmostApplication?.processIdentifier)
@@ -399,7 +400,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     }
 
     var selectedLayout: WindowLayout {
-        layoutDisplay.map { displayLayouts.layout(for: $0) } ?? layouts.selected
+        layoutDisplay.map { displayLayouts.layout(for: $0) } ?? layouts.unassigned
     }
 
     /// One entry point for hotkeys and menu items. The stack picker is UI; everything else is a window command.
