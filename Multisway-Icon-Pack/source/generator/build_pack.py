@@ -8,7 +8,7 @@ from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PACK = os.path.abspath(sys.argv[1])
-RENDER = "/Users/melvin/.claude/skills/logo-design/scripts/render_png.py"
+RENDER = os.environ.get("RENDER_PNG", "render_png.py")
 SRGB = open("/System/Library/ColorSync/Profiles/sRGB Profile.icc", "rb").read()
 
 DEFAULT_COLORS.update(fixed_top="#F1F5FA", fixed_bottom="#C2CDDC")

@@ -13,4 +13,4 @@ consistent if you need to regenerate every size after an edit.
 Requirements: Python 3.11+, `pip install skia-pathops fonttools uharfbuzz cairosvg pillow` (cairosvg needs Homebrew
 `cairo`; set `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib`), Xcode 26+ (`actool`, `ictool`), Google Chrome (renders the
 filtered 1024 master). `build_pack.py` expects Inter (see `source/fonts/`) instanced to `fonts/Inter-Display-600.ttf`
-and calls a Chrome-based `render_png.py` helper by absolute path — adjust `RENDER` before re-running elsewhere.
+and calls a Chrome-based `render_png.py` helper that is not included. Set `RENDER_PNG` to its path before running.

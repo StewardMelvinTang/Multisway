@@ -94,7 +94,7 @@ Or from Terminal:
 ```sh
 xcodebuild -project Multisway.xcodeproj -scheme Multisway -configuration Debug \
   -destination 'platform=macOS,arch=arm64' \
-  -derivedDataPath "$HOME/Library/Developer/Xcode/DerivedData/Multisway-Local" build
+  -derivedDataPath .build/Multisway-Local build
 ```
 
 `Scripts/install-local.sh` builds a Release copy into `/Applications`. The [guide](docs/GUIDE.md) covers signing so the permission survives rebuilds, every feature in detail, and the Core checks.

@@ -12,7 +12,7 @@ Multisway is a lightweight native macOS utility for placing windows in zones and
 
 ## Verification
 
-- Build the shared **Multisway** scheme on **My Mac** and keep DerivedData on internal storage. Check Git metadata for AppleDouble files if the SSD produces invalid refs or pack index errors.
+- Build the shared **Multisway** scheme on **My Mac** and keep DerivedData in the checkout's ignored `.build/` folder (`-derivedDataPath .build/Multisway-Local`). If the checkout is on an external drive and Git reports invalid refs or pack index errors, check its metadata for AppleDouble (`._*`) files.
 - Test changed geometry and stack behavior directly. Verify window focus, permission changes, physical dragging, and display transitions on a live Mac when the milestone calls for them. Report automated and manual checks separately.
 - Measure idle CPU, wakeups, memory, and interaction latency in comparable Release builds before claiming a performance improvement.
 - Use a milestone branch from `main`. Commit, push, or publish when the user authorizes that action.

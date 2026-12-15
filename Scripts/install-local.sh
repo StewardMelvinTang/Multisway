@@ -9,7 +9,7 @@
 set -euo pipefail
 
 project_dir="${0:A:h:h}"
-derived="$HOME/Library/Developer/Xcode/DerivedData/Multisway-Local"
+derived="$project_dir/.build/Multisway-Local"
 built="$derived/Build/Products/Release/Multisway.app"
 target="/Applications/Multisway.app"
 bundle_id="com.multisway.app"

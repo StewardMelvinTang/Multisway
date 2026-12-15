@@ -99,7 +99,7 @@ def palette_study():
         merged = dict(DEFAULT_COLORS, **cols)
         open(svg, "w").write(appicon_master(colors=merged))
         png = os.path.join(tmpdir, f"p{i}.png")
-        subprocess.run(["python3", "/Users/melvin/.claude/skills/logo-design/scripts/render_png.py", svg, "-o", png, "--size", "320",
+        subprocess.run(["python3", os.environ.get("RENDER_PNG", "render_png.py"), svg, "-o", png, "--size", "320",
                         "--backend", "chrome"], check=True, capture_output=True)
         ic = Image.open(png).convert("RGBA")
         x = 30 + i * 390
