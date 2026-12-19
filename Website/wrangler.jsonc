@@ -25,6 +25,8 @@
     "directory": "./dist",
     "binding": "ASSETS",
     // Every request goes through the Worker, so every answer gets the security headers.
-    "run_worker_first": true
+    "run_worker_first": true,
+    // An address with no file gets dist/404.html, with the 404 status.
+    "not_found_handling": "404-page"
   }
 }

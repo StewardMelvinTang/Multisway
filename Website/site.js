@@ -20,6 +20,13 @@
   const clips = Array.from(document.querySelectorAll('video[data-clip]'));
   const state = new Map();
 
+  // Posters. The markup names WebP posters sized for a phone: the trailer's 1280 px wide, each
+  // clip's 1120. A wide window, or a tablet with a sharp screen, gets the files twice as wide.
+  // index.html preloads the trailer poster with this same media query, so keep the two in step.
+  const widePosters = window.matchMedia('(min-width: 900px), (min-width: 700px) and (min-resolution: 2dppx)').matches;
+  const trailerVideo = document.querySelector('[data-trailer] video');
+  if (trailerVideo && widePosters) trailerVideo.setAttribute('poster', 'media/trailer-poster-2560.webp');
+
   const playPath = 'M5 2.9v10.2c0 .6.7 1 1.2.6l7.4-5.1a.75.75 0 0 0 0-1.2L6.2 2.3c-.5-.4-1.2 0-1.2.6z';
   const icons =
     '<svg class="icon-pause" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">' +
@@ -46,7 +53,7 @@
     const sharp = (source.getAttribute('src') || '').endsWith('-4k.mp4');
     video.dataset.small = `media/${name}-${theme}.mp4`;
     video.dataset.sharp = `media/${name}-${theme}-4k.mp4`;
-    video.setAttribute('poster', `media/${name}-${theme}-poster.jpg`);
+    video.setAttribute('poster', `media/${name}-${theme}-poster-${widePosters ? 2240 : 1120}.webp`);
     source.setAttribute('src', sharp ? video.dataset.sharp : video.dataset.small);
     if (first || video.readyState === 0) return;
     const at = video.currentTime;

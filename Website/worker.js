@@ -19,7 +19,7 @@ import MEDIA_SIZES from './media-sizes.json';
 
 /**
  * The page's own inline scripts, by hash: the theme script in the <head> of index.html and of
- * privacy/index.html. Change either script and its hash must change here too, or the browser will
+ * privacy/index.html (404.html has the privacy page's, word for word). Change either script and its hash must change here too, or the browser will
  * refuse to run it (the console says so, with the hash it expected). Compute one with:
  *   printf '%s' "<the script's text>" | openssl dgst -sha256 -binary | base64
  */
@@ -76,6 +76,9 @@ async function route(request, env, ctx) {
     if (request.method === 'POST') return onRequestPost({ request, env });
     return new Response('Method not allowed', { status: 405, headers: { Allow: 'POST' } });
   }
+
+  // Other /api/ addresses stay a bare 404, not the 404 page.
+  if (pathname.startsWith('/api/')) return new Response(null, { status: 404 });
 
   const file = await env.ASSETS.fetch(request);
 

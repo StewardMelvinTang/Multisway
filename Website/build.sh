@@ -9,7 +9,7 @@ set -eu
 cd "$(dirname "$0")"
 rm -rf dist
 mkdir dist
-cp index.html styles.css site.js sitemap.xml robots.txt llms.txt dist/
+cp index.html 404.html styles.css site.js sitemap.xml robots.txt llms.txt dist/
 # The IndexNow key: a file named after the key, holding the key, so Bing accepts URL pings.
 cp 1cc1c523b110d85f87ec3a0aaa4068e5.txt dist/
 cp -R assets media privacy dist/
