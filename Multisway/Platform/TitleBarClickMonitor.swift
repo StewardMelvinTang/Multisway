@@ -3,10 +3,11 @@ import OSLog
 
 /// Green button maximizes (Settings → Window Stacks → Maximized Windows).
 ///
-/// A filtering session event tap, installed only while the setting is on, Accessibility is granted and no other
-/// tool that takes over the green button is running (`TitleBarTakeovers`). It needs no permission beyond
-/// Accessibility, like the move-from-anywhere tap. For each left press it:
-/// 1. finds the window under the pointer from the window server (`TitleBarDrag.pressTarget`, as title-bar drags
+/// A filtering session event tap, installed only while the setting is on and Accessibility is granted, whatever other
+/// window tools are running. It needs no permission beyond Accessibility, like the move-from-anywhere tap. It stays
+/// first in line among the session's filtering taps (`EventTapOrder`): a tool that installs its own later would see
+/// the clicks first and could keep them. For each left press it:
+/// 1. finds the window under the pointer from the window server (`pressedWindow`, as title-bar drags
 ///    do) and asks `TitleBarClick.isCandidate` whether the press could be on the green button: near the top left
 ///    of a window. Any other press passes at once, with no Accessibility call.
 /// 2. holds a candidate press back and asks the app, on a queue of its own, what is under it (`titleBarHit`).
@@ -17,6 +18,7 @@ import OSLog
 ///    the title bar is never taken: it stays macOS's (Zoom or Fill, Desktop & Dock).
 /// Moving the pointer is never touched, so the green button's hover menu keeps working; only its press-and-hold
 /// menu is gone while Green button maximizes is on (the press is taken).
+/// A press where the green button usually is that isn't taken over logs one line with the reason.
 @MainActor
 final class TitleBarClickMonitor {
     private struct Pending {
@@ -28,6 +30,7 @@ final class TitleBarClickMonitor {
         let pid: pid_t
         let clickState: Int64
         let option: Bool
+        let likely: Bool
     }
 
     private struct Owned {
@@ -44,71 +47,77 @@ final class TitleBarClickMonitor {
     private let layout: () -> DisplayLayouts
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
-    private var active = false
     private var greenButton = false
     private var pending: Pending?
     private var owned: Owned?
-    /// Running tools that take over these clicks and that the user hasn't marked as turned off there, by name.
-    /// While any runs, Multisway doesn't intercept.
-    private(set) var takeovers: [String] = []
+    private static let types: [CGEventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+    private static let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+    private let watch = EventTapWatch()
+    private var order = EventTapOrder()
+    /// The tap should move to the front, but a press is being handled: done once it ends.
+    private var orderCheckWaiting = false
+    /// A press just handed back to the app, so it isn't held again when another tap posts it anew.
+    private var handedBack: (point: CGPoint, time: TimeInterval)?
 
     init(windows: WindowController, layout: @escaping () -> DisplayLayouts) {
         self.windows = windows
         self.layout = layout
-        // A tool starting or quitting changes whether the tap may run: noticed as the list of running apps changes
-        // (key-value observing, not polling). Those tools are menu-bar apps, for which NSWorkspace posts no launch
-        // or quit notification.
-        appsObservation = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _, _ in
-            Task { @MainActor in self?.runningAppsChanged() }
-        }
     }
 
-    private var appsObservation: NSKeyValueObservation?
-
-    private func runningAppsChanged() {
-        let running = TitleBarTakeovers.blocking(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier),
-                                                 overridden: MaximizedWindowsPreference.overriddenTools)
-        guard running != takeovers else { return }
-        refresh(active: active)
-    }
-
-    /// Reads the settings, the permission and the running tools again, and installs or removes the tap.
+    /// Reads the setting and the permission again, and installs or removes the tap.
     /// `active`: the session is in use (not asleep, no layout editor), as for moving from anywhere.
     func refresh(active: Bool) {
-        self.active = active
         greenButton = MaximizedWindowsPreference.greenButton
-        let running = TitleBarTakeovers.blocking(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier),
-                                                 overridden: MaximizedWindowsPreference.overriddenTools)
-        if running != takeovers {
-            takeovers = running
-            if !running.isEmpty, greenButton {
-                log.notice("Title bar: \(running.joined(separator: ", "), privacy: .public) is running; clicks on the green button are left to it")
-            }
-        }
-        let allowed = active && greenButton && takeovers.isEmpty && AccessibilityPermission.isGranted
-        if allowed {
+        if active && greenButton && AccessibilityPermission.isGranted {
             if tap.map({ CFMachPortIsValid($0) && CGEvent.tapIsEnabled(tap: $0) }) != true {
                 removeTap()
                 install()
             }
+            watch.start { [weak self] in self?.keepInFront() }
+            keepInFront()
         } else {
-            flush()
-            owned = nil
-            removeTap()
+            stop()
+        }
+    }
+
+    /// Creates the tap again at the head when a tap that could keep clicks from it is ahead. Called when an app adds a
+    /// tap, and with `refresh` (an app came forward, wake, the menu).
+    private func keepInFront() {
+        guard tap != nil else { return }
+        guard pending == nil, owned == nil else { orderCheckWaiting = true; return }
+        orderCheckWaiting = false
+        func names(_ pids: [Int32]) -> String {
+            pids.map { NSRunningApplication(processIdentifier: $0)?.localizedName ?? "pid \($0)" }.joined(separator: ", ")
+        }
+        switch order.decide(EventTapWatch.taps(mask: Self.mask, clicks: Self.mask), at: ProcessInfo.processInfo.systemUptime) {
+        case .none:
+            break
+        case .move(let ahead):
+            // The new tap first, then the old one goes: no click falls between them.
+            let previous = (tap, source)
+            guard install() else { return }
+            if let source = previous.1 { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+            if let tap = previous.0 { CFMachPortInvalidate(tap) }
+            log.notice("Title bar: \(names(ahead), privacy: .public) would see clicks first; Multisway's tap is in front again")
+        case .standDown(let ahead):
+            log.notice("Title bar: \(names(ahead), privacy: .public) keeps putting its tap in front; looked at again in \(Int(EventTapOrder.pause), privacy: .public) s, and it may keep green-button clicks until then")
+            // Once, not a poll: nothing else may happen by then to look again.
+            DispatchQueue.main.asyncAfter(deadline: .now() + EventTapOrder.pause + 0.1) { [weak self] in self?.keepInFront() }
         }
     }
 
     func stop() {
+        watch.stop()
         flush()
         owned = nil
+        orderCheckWaiting = false
         removeTap()
     }
 
-    private func install() {
-        let types: [CGEventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
-        let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+    @discardableResult
+    private func install() -> Bool {
         let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-                                        eventsOfInterest: mask, callback: { _, type, event, context in
+                                        eventsOfInterest: Self.mask, callback: { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
             nonisolated(unsafe) let event = event
             let consumed = MainActor.assumeIsolated {
@@ -122,11 +131,12 @@ final class TitleBarClickMonitor {
         EventAccess.tapCreated("TitleBarClick", listenOnly: false, tap: created)
         guard let tap = created, let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
             log.error("Could not install the title-bar click event tap")
-            return
+            return false
         }
         self.tap = tap
         self.source = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        return true
     }
 
     private func removeTap() {
@@ -148,8 +158,15 @@ final class TitleBarClickMonitor {
         default:
             break
         }
-        // Events Multisway posts itself go through untouched.
-        if event.getIntegerValueField(.eventSourceUserData) != 0 { return false }
+        // What this tap gave back, and the mouse-up of an early release, go through untouched. Any other tag is a real
+        // press that came by another tap: Multisway's own move-from-anywhere tap, or another app's, held it first.
+        let tag = event.getIntegerValueField(.eventSourceUserData)
+        if tag == Self.replayTag || tag == TouchReleaseWatcher.releaseTag { return false }
+        defer {
+            if type == .leftMouseUp, orderCheckWaiting, pending == nil {
+                DispatchQueue.main.async { [weak self] in self?.keepInFront() }
+            }
+        }
         switch type {
         case .leftMouseDown:
             flush()
@@ -178,16 +195,34 @@ final class TitleBarClickMonitor {
 
     /// Holds a press that could be on a green button, and asks the app.
     private func hold(_ event: CGEvent) -> Bool {
-        guard greenButton, takeovers.isEmpty else { return false }
+        guard greenButton else { return false }
         let point = event.location
-        guard let (_, pid, frame) = windows.windowServerHit(at: point, hint: mouseWindowNumber(event)) else { return false }
+        let hit = pressedWindow(at: point)
+        guard let (_, pid, frame) = windows.windowServerHit(at: point, hint: hit) else {
+            windows.coveredGreenButton(at: point, by: hit) { [weak self] pid, cover in
+                self?.notTaken(pid, cover)
+            }
+            return false
+        }
+        let likely = TitleBarClick.isLikelyGreenButton(at: point, frame: frame)
+        func leave(_ reason: String) -> Bool {
+            if likely { notTaken(pid, reason) }
+            return false
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let handedBack, now - handedBack.time < 0.5, hypot(point.x - handedBack.point.x, point.y - handedBack.point.y) < 1 {
+            return leave("this press was just handed back to the app")
+        }
         let flags = event.flags
         let modifiers = TitleBarClick.Modifiers(option: flags.contains(.maskAlternate), command: flags.contains(.maskCommand),
                                                 control: flags.contains(.maskControl), shift: flags.contains(.maskShift))
-        guard TitleBarClick.isCandidate(at: point, frame: frame, modifiers: modifiers),
-              !AppExceptions.excludes(pid: pid, .snapping), let down = event.copy() else { return false }
+        guard TitleBarClick.isCandidate(at: point, frame: frame, modifiers: modifiers) else {
+            return leave("a modifier key other than ⌥ is held")
+        }
+        guard !AppExceptions.excludes(pid: pid, .snapping) else { return leave("the app is in App Exceptions") }
+        guard let down = event.copy() else { return leave("the press couldn't be held") }
         let held = Pending(down: down, point: point, pid: pid, clickState: event.getIntegerValueField(.mouseEventClickState),
-                           option: modifiers.option)
+                           option: modifiers.option, likely: likely)
         pending = held
         let token = held.token
         windows.titleBarHit(at: point, pid: pid) { [weak self] hit in
@@ -195,7 +230,7 @@ final class TitleBarClickMonitor {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Self.holdLimit)) { [weak self] in
             guard let self, self.pending?.token == token else { return }
-            self.log.notice("Title bar: pid \(pid, privacy: .public) didn't say what is under the pointer in time; the click goes to it")
+            if likely { self.notTaken(pid, "the app didn't say in time what is under the pointer") }
             self.flush()
         }
         return true
@@ -204,22 +239,34 @@ final class TitleBarClickMonitor {
     private func resolve(_ token: UUID, hit: TitleBarClick.Hit?) {
         guard let held = pending, held.token == token else { return }
         let verdict = hit.map { TitleBarClick.verdict(hit: $0, clickState: held.clickState, option: held.option) } ?? .pass
-        guard verdict != .pass else { flush(); return }
+        guard verdict != .pass else {
+            if let reason = TitleBarClick.passReason(hit, likely: held.likely) { notTaken(held.pid, reason) }
+            flush()
+            return
+        }
         pending = nil
         let taken = Owned(verdict: verdict, point: held.point, pid: held.pid)
         if held.released { perform(taken) } else { owned = taken }
     }
 
     private func perform(_ taken: Owned) {
-        guard taken.verdict == .maximize || taken.verdict == .fullScreen else { return }
+        guard taken.verdict == .maximize || taken.verdict == .fullScreen else {
+            notTaken(taken.pid, "second click of a double-click, kept from the app")
+            return
+        }
         windows.performTitleBarClick(taken.verdict, at: taken.point, pid: taken.pid, layout: layout(),
                                      displays: WindowDisplay.connected, fps: WindowController.refreshRate(at: taken.point))
+    }
+
+    private func notTaken(_ pid: pid_t, _ reason: String) {
+        log.notice("Title bar: press by the green button of pid \(pid, privacy: .public)'s window not taken over: \(reason, privacy: .public)")
     }
 
     /// Gives a held press, and what followed it, back to the app as it was.
     private func flush() {
         guard let held = pending else { return }
         pending = nil
+        handedBack = (held.point, ProcessInfo.processInfo.systemUptime)
         for event in [held.down] + held.following {
             event.setIntegerValueField(.eventSourceUserData, value: Self.replayTag)
             event.post(tap: .cgSessionEventTap)

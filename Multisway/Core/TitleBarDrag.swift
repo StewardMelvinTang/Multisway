@@ -69,8 +69,16 @@ extension TitleBarDrag {
     /// stay far below it.
     static let menuLayer = 101
 
-    /// The window a left press at `point` lands on, for a title-bar drag: the front-most ordinary window
-    /// (layer 0) there, unless it is Multisway's own (`own`), or a menu lies over it. A press on a menu item
+    /// The window a press lands on when macOS says which one takes it (`hit`, `pressedWindow(at:)`): that window when it
+    /// is an ordinary one (layer 0) of another app. A menu, or a panel that takes clicks, stops there: the window
+    /// below it isn't pressed. An overlay that lets clicks through (Skydive's, over the whole display at layer 102)
+    /// is never `hit`, whatever its layer.
+    static func pressTarget(hit: ServerWindow, own: Int32) -> ServerWindow? {
+        hit.layer == 0 && hit.pid != own ? hit : nil
+    }
+
+    /// The window a left press at `point` lands on when macOS didn't say (no `hit`), judged by the layers alone: the
+    /// front-most ordinary window (layer 0) there, unless it is Multisway's own (`own`), or a menu lies over it. A press on a menu item
     /// (Multisway's tab menu, a divider's menu, another app's menu) chooses that item; it never begins a drag of
     /// the window under the menu. Invisible windows and the panels between menus and ordinary windows (pills,
     /// overlays, which let clicks through) are looked through, as before.

@@ -144,6 +144,16 @@ extension WindowController {
                     notifyStackChanged()
                     return observed
                 }
+                // Out of rotation because it is maximized (here or on another display): it belongs there, and waits for
+                // nothing in its old zone.
+                if wasResized, let place = zonePlace(zone),
+                   moveToScreenStack(id, window: window, observed: observed, zone: zone, zoneFrame: place.frame,
+                                     displays: settledDisplays, layout: layout,
+                                     answered: answersOwnWrite(id, observed: observed, zone: place.frame)) {
+                    pendingRecovery.remove(id)
+                    notifyStackChanged()
+                    return observed
+                }
                 if !wasResized || observed.matchesWindowFrame(member.frame) {
                     retryRecovery(for: window.pid, layout: layout, displays: settledDisplays)
                 }
@@ -155,6 +165,7 @@ extension WindowController {
                 return nil
             }
             let byUser = movedByUser.contains(id)
+            let wasAway = stacks.member(id)?.isAway == true
             // A window a divider drag is resizing may trail its zone, or stay at its minimum while the line moves
             // on past it: it is fitted and checked when the drag ends (`refitStacks`), which also moves the line
             // back to where it fits. Until then it keeps its place in its stack, never out of rotation for it.
@@ -172,7 +183,8 @@ extension WindowController {
             }
             let outcome = stacks.reconcile(id, observedFrame: observed, zoneFrame: place?.frame, movedByUser: byUser,
                                            answered: answered,
-                                           maximum: limit(for: id)?.maximum ?? CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
+                                           maximum: limit(for: id)?.maximum ?? CGSize(width: CGFloat.infinity, height: CGFloat.infinity),
+                                           usable: place?.display.usableBounds)
             if outcome != .inPlace, let zone {
                 log.notice("Membership: pid \(window.pid, privacy: .public)'s window in \(zone.keys.joined(separator: "+"), privacy: .public) is at \(Self.text(observed), privacy: .public), expected \(Self.text(stored), privacy: .public): \(String(describing: outcome ?? .removed), privacy: .public)\(byUser ? " (dragged by the user)" : "", privacy: .public)")
             }
@@ -206,7 +218,7 @@ extension WindowController {
                 }
             }
             let isResized = stacks.member(id)?.isResized == true
-            if wasResized != isResized || outcome == .keptInZone { notifyStackChanged() }
+            if wasResized != isResized || wasAway != (stacks.member(id)?.isAway == true) || outcome == .keptInZone { notifyStackChanged() }
             return isResized ? nil : observed
         case .closed:
             trace("reconcile: pid \(window.pid) reads as closed (locked=\(screenLocked))")

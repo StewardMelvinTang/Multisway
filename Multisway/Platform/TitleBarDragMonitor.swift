@@ -71,9 +71,8 @@ final class TitleBarDragMonitor {
         } else if mouseDownMonitor == nil {
             mouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
                 guard let self else { return }
-                self.mouseDown(at: self.pointer(for: event),
-                                flags: self.flags(for: event),
-                                windowNumber: event.cgEvent.flatMap(mouseWindowNumber))
+                let point = self.pointer(for: event)
+                self.mouseDown(at: point, flags: self.flags(for: event), windowNumber: pressedWindow(at: point))
             }
         }
     }
@@ -106,7 +105,6 @@ final class TitleBarDragMonitor {
             if type == .leftMouseUp, CGEventSource.flagsState(.combinedSessionState).contains(.maskShift) {
                 flags.insert(.maskShift)
             }
-            let number = type == .leftMouseDown ? mouseWindowNumber(event) : nil
             let tag = event.getIntegerValueField(.eventSourceUserData)
             MainActor.assumeIsolated {
                 EventAccess.received("TitleBarDrag", type)
@@ -115,7 +113,7 @@ final class TitleBarDragMonitor {
                 }
                 let monitor = Unmanaged<TitleBarDragMonitor>.fromOpaque(context).takeUnretainedValue()
                 switch type {
-                case .leftMouseDown: monitor.mouseDown(at: point, flags: flags, windowNumber: number)
+                case .leftMouseDown: monitor.mouseDown(at: point, flags: flags, windowNumber: pressedWindow(at: point))
                 case .leftMouseDragged: monitor.dragged(to: point, flags: flags)
                 case .leftMouseUp: monitor.finish(at: point, flags: flags)
                 case .flagsChanged:

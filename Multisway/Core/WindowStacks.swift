@@ -16,6 +16,9 @@ struct WindowStacks {
         let frame: CGRect
         let restoreSize: CGSize
         var isResized = false
+        /// Out of rotation and really somewhere else (`StackFrames.isElsewhere`: another display, or maximized over
+        /// this one). Until it is back it leaves no room for the tab bar and doesn't count towards its two tabs.
+        var isAway = false
         /// The frame Multisway put the window at, or accepted as its answer. A frame the window takes on its
         /// own (`keptInZone`) doesn't replace it, so a tile that animates in small steps is still measured
         /// against the frame from before it.
@@ -60,11 +63,11 @@ struct WindowStacks {
     }
 
     /// The members of `zone` that show as tabs: every one except those in `hidden` (minimized, their app
-    /// hidden, closed, or otherwise waiting to be placed again), and always `including`, a member being placed
-    /// now. The tab bar, and the room each member leaves for it (`StackFrames.windowFrame`), follow this one
+    /// hidden, closed, or otherwise waiting to be placed again) and those that are really somewhere else
+    /// (`Member.isAway`), and always `including`, a member being placed now. The tab bar, and the room each member leaves for it (`StackFrames.windowFrame`), follow this one
     /// count: below two, no tab bar shows and the window fills its zone.
     func shownMembers(in zone: ZoneID, hidden: Set<WindowID>, including: WindowID? = nil) -> [Member] {
-        members(in: zone).filter { !hidden.contains($0.id) || $0.id == including }
+        members(in: zone).filter { (!hidden.contains($0.id) && !$0.isAway) || $0.id == including }
     }
 
     func member(_ id: WindowID) -> Member? {
@@ -123,6 +126,7 @@ struct WindowStacks {
     /// - `answered`: Multisway asked this window for a frame a moment ago (or for this size), so a frame it
     ///   takes now may be its answer: it never leaves for being smaller, and its frame is taken as placed.
     /// - `maximum`: the largest size the window is known to take; a window at it is not made smaller.
+    /// - `usable`: the usable area of the zone's display, to tell a maximized window from a large one (`isAway`).
     /// A window in its zone that something else made clearly smaller than both the frame it was placed at
     /// and its zone (`StackFrames.leavesByShrinking`: another tiler, macOS tiling, the user resizing it)
     /// leaves its stack, dragged or not.
@@ -131,12 +135,14 @@ struct WindowStacks {
     @discardableResult
     mutating func reconcile(_ id: WindowID, observedFrame: CGRect, zoneFrame: CGRect? = nil,
                             movedByUser: Bool = true, answered: Bool = false,
-                            maximum: CGSize = CGSize(width: CGFloat.infinity, height: CGFloat.infinity)) -> StackReconcile? {
+                            maximum: CGSize = CGSize(width: CGFloat.infinity, height: CGFloat.infinity),
+                            usable: CGRect? = nil) -> StackReconcile? {
         guard let zone = zone(of: id),
               let index = zones[zone]?.members.firstIndex(where: { $0.id == id }),
               let member = zones[zone]?.members[index] else { return nil }
         if observedFrame.matchesWindowFrame(member.frame) {
             zones[zone]?.members[index].isResized = false
+            zones[zone]?.members[index].isAway = false
             return .inPlace
         }
         if let zoneFrame, !answered, StackFrames.isInZone(observedFrame, zone: zoneFrame),
@@ -154,6 +160,12 @@ struct WindowStacks {
         if sizeChanged || !movedByUser {
             // Keep the original slot dormant until the snapped frame returns, or the window is chosen.
             zones[zone]?.members[index].isResized = true
+            // The first frame seen while it answers Multisway's own move may be one on the way (a slow app): it
+            // counts as somewhere else only when it is seen there again, or without such a move.
+            if let zoneFrame {
+                zones[zone]?.members[index].isAway = (!answered || member.isResized)
+                    && StackFrames.isElsewhere(observedFrame, zone: zoneFrame, usable: usable)
+            }
             return .outOfRotation
         }
         remove(id)

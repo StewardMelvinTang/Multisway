@@ -355,7 +355,16 @@ extension WindowController {
             if member.isResized {
                 let zoneFrame = layout.layout(for: source.display).region(source, in: destination.usableBounds)?.frame
                 // Part of a recovery: whatever frame the window has, it never leaves its stack for its size here.
-                stacks.reconcile(member.id, observedFrame: observed, zoneFrame: zoneFrame, movedByUser: false, answered: true)
+                stacks.reconcile(member.id, observedFrame: observed, zoneFrame: zoneFrame, movedByUser: false, answered: true,
+                                 usable: destination.usableBounds)
+                // Maximized somewhere, not on its way back to this zone: it joins the whole-screen stack it fills.
+                if stacks.member(member.id)?.isResized == true, let zoneFrame,
+                   moveToScreenStack(member.id, window: window, observed: observed, zone: source, zoneFrame: zoneFrame,
+                                     displays: displays, layout: layout, answered: false) {
+                    pendingRecovery.remove(member.id)
+                    changed = true
+                    continue
+                }
                 if stacks.member(member.id)?.isResized != false {
                     if geometryChanged || layoutChanged, stacks.member(member.id) != nil { pendingRecovery.insert(member.id) }
                     waiting += 1

@@ -32,6 +32,8 @@ struct CoreChecks {
         checkDockReveal()
         checkShrinkLeaves()
         checkShownMembers()
+        checkMembersElsewhere()
+        checkEventTapOrder()
         checkDragSizeWatch()
         checkTouchPill()
         checkDisplayLayouts()
@@ -962,9 +964,110 @@ struct CoreChecks {
         // Pill style and zones too short for the strip: no inset at any count.
         precondition(StackFrames.topInset(zone: zone, style: .pill, members: 3) == 0)
         precondition(StackFrames.topInset(zone: CGRect(x: 0, y: 0, width: 600, height: 110), style: .tabBar, members: 3) == 0)
-        // Out of rotation is still shown (its tab stays).
+        // Out of rotation and really somewhere else: it doesn't count, until it is back.
         _ = stacks.reconcile(c, observedFrame: CGRect(x: 900, y: 500, width: 640, height: 452), zoneFrame: zone, movedByUser: false)
-        precondition(stacks.member(c)?.isResized == true && stacks.shownMembers(in: zoneID, hidden: []).count == 3)
+        precondition(stacks.member(c)?.isResized == true && stacks.shownMembers(in: zoneID, hidden: []).map(\.id) == [a, b])
+        precondition(stacks.shownMembers(in: zoneID, hidden: [], including: c).count == 3)
+        _ = stacks.reconcile(c, observedFrame: zone, zoneFrame: zone, movedByUser: false)
+        precondition(stacks.member(c)?.isAway == false && stacks.shownMembers(in: zoneID, hidden: []).count == 3)
+    }
+
+    /// The user's report of December 22, 2026: a lone window kept room for tabs because T3 Code, a member of its
+    /// stack, was maximized elsewhere. The frames are from their log.
+    static func checkMembersElsewhere() {
+        let main = CGRect(x: 0, y: 39, width: 1800, height: 1073), leftScreen = CGRect(x: -1800, y: 490, width: 1800, height: 1130)
+        let portrait = CGRect(x: 2880, y: -388, width: 1440, height: 2530), lower = CGRect(x: 2880, y: 877, width: 1440, height: 1265)
+        let right = CGRect(x: 879, y: 39, width: 921, height: 1073)
+        func screen(_ id: String, _ usable: CGRect, _ zones: [CGRect] = []) -> MaximizedStacks.Screen { .init(id: id, usable: usable, zones: zones) }
+        func joined(_ frame: CGRect, home: String, zone: CGRect, _ screens: [MaximizedStacks.Screen], full: Bool = false,
+                    answered: Bool = false, enabled: Bool = true) -> String? {
+            MaximizedStacks.screenJoined(frame, home: home, zone: zone, screens: screens, isFullScreen: full, answered: answered, enabled: enabled)
+        }
+        // In the portrait display's lower zone, taken to the left display and maximized there: that display's stack.
+        let screens = [screen("main", CGRect(x: 0, y: 30, width: 2880, height: 1533)), screen("left", leftScreen), screen("portrait", portrait, [lower])]
+        precondition(joined(leftScreen, home: "portrait", zone: lower, screens) == "left")
+        precondition(joined(CGRect(x: -1552, y: 621, width: 1440, height: 854), home: "portrait", zone: lower, screens) == nil)
+        // On its own display as before, and the exceptions.
+        precondition(joined(main, home: "main", zone: right, [screen("main", main)]) == "main")
+        precondition(joined(leftScreen, home: "portrait", zone: lower, screens, full: true) == nil)
+        precondition(joined(leftScreen, home: "portrait", zone: lower, screens, answered: true) == nil)
+        precondition(joined(leftScreen, home: "portrait", zone: lower, screens, enabled: false) == nil)
+        precondition(joined(leftScreen, home: "portrait", zone: lower, [screen("left", leftScreen, [leftScreen])]) == nil)
+        precondition(joined(main, home: "main", zone: main, [screen("main", main)]) == nil)
+
+        // Elsewhere: another display, or maximized over the zone (with Stack maximized windows off, or an app exception).
+        precondition(StackFrames.isElsewhere(leftScreen, zone: lower, usable: portrait))
+        precondition(StackFrames.isElsewhere(main, zone: right, usable: main))
+        // Not elsewhere: in the zone, a few points off, under the Dock, or at a minimum size wider than the zone.
+        precondition(!StackFrames.isElsewhere(right, zone: right, usable: main))
+        precondition(!StackFrames.isElsewhere(CGRect(x: 923, y: 39, width: 877, height: 1072), zone: right, usable: main))
+        let narrow = CGRect(x: 0, y: 39, width: 500, height: 1073), minimum = CGRect(x: 4, y: 69, width: 940, height: 1043)
+        precondition(!StackFrames.isInZone(minimum, zone: narrow) && !StackFrames.isElsewhere(minimum, zone: narrow, usable: main))
+
+        // Preview and T3 Code in `right`: Preview alone counts, so it fills the zone; T3 Code back, both sit below the strip.
+        let zoneID = ZoneID(display: "main", key: "right")
+        let preview = WindowID(), t3 = WindowID()
+        let below = StackFrames.windowFrame(zone: right, style: .tabBar, members: 2)
+        func fresh() -> WindowStacks {
+            var stacks = WindowStacks()
+            stacks.place(preview, in: zoneID, frame: below); stacks.place(t3, in: zoneID, frame: below)
+            return stacks
+        }
+        func room(_ stacks: WindowStacks) -> CGRect {
+            StackFrames.windowFrame(zone: right, style: .tabBar, members: stacks.shownMembers(in: zoneID, hidden: []).count)
+        }
+        var stacks = fresh()
+        precondition(room(stacks) == below)
+        precondition(stacks.reconcile(t3, observedFrame: main, zoneFrame: right, movedByUser: false, usable: main) == .outOfRotation)
+        precondition(stacks.member(t3)?.isAway == true && room(stacks) == right)
+        _ = stacks.reconcile(t3, observedFrame: below, zoneFrame: right, movedByUser: false, usable: main)
+        precondition(room(stacks) == below)
+        // Placed again by Multisway: counts at once.
+        _ = stacks.reconcile(t3, observedFrame: main, zoneFrame: right, movedByUser: false, usable: main)
+        stacks.updateFrame(of: t3, in: zoneID, to: below)
+        precondition(stacks.member(t3)?.isAway == false)
+        // A slow app seen once on its way while it answers Multisway's move keeps its place; seen there again, it is away.
+        stacks = fresh()
+        _ = stacks.reconcile(t3, observedFrame: leftScreen, zoneFrame: right, movedByUser: false, answered: true, usable: main)
+        precondition(stacks.member(t3)?.isResized == true && room(stacks) == below)
+        _ = stacks.reconcile(t3, observedFrame: leftScreen, zoneFrame: right, movedByUser: false, answered: true, usable: main)
+        precondition(room(stacks) == right)
+        // Resized by the user inside its zone (Preview at 879,39): out of rotation for a moment, still here.
+        stacks = fresh()
+        precondition(stacks.reconcile(preview, observedFrame: CGRect(x: 879, y: 39, width: 921, height: 1072), zoneFrame: right,
+                                      movedByUser: true, usable: main) == .outOfRotation)
+        precondition(stacks.member(preview)?.isAway == false && room(stacks) == below)
+        // Its minimum is wider than the zone and it was nudged: out of rotation, still here.
+        stacks = WindowStacks()
+        stacks.place(preview, in: zoneID, frame: narrow); stacks.place(t3, in: zoneID, frame: minimum.offsetBy(dx: -4, dy: 0))
+        _ = stacks.reconcile(t3, observedFrame: minimum.offsetBy(dx: 6, dy: 0), zoneFrame: narrow, movedByUser: false, usable: main)
+        precondition(stacks.member(t3)?.isAway == false && stacks.shownMembers(in: zoneID, hidden: []).count == 2)
+    }
+
+    /// Multisway's click tap stays ahead of taps that could keep a click, without a chase.
+    static func checkEventTapOrder() {
+        func tap(_ pid: Int32, keeps: Bool = true, ours: Bool = false) -> EventTapOrder.Tap { .init(pid: pid, canKeepClicks: keeps, isOurs: ours) }
+        let ours = tap(1, ours: true)
+        precondition(EventTapOrder.ahead([ours, tap(2)]).isEmpty)
+        precondition(EventTapOrder.ahead([tap(3, keeps: false), ours, tap(2)]).isEmpty)
+        precondition(EventTapOrder.ahead([tap(2), tap(2), tap(3, keeps: false), tap(4), ours]) == [2, 4])
+        precondition(EventTapOrder.ahead([tap(2)]).isEmpty)
+        var order = EventTapOrder()
+        precondition(order.decide([ours, tap(2)], at: 0) == .none)
+        // A tool that always answers at once: three moves, a minute's pause, then again.
+        for time in [1.0, 1.6, 2.2] { precondition(order.decide([tap(2), ours], at: time) == .move(ahead: [2])) }
+        precondition(order.decide([tap(2), ours], at: 2.8) == .standDown(ahead: [2]))
+        precondition(order.decide([tap(2), ours], at: 62) == .none)
+        precondition(order.decide([tap(2), ours], at: 63) == .move(ahead: [2]))
+        // Skydive on December 22 (19:08:06, :18, :33), and the same every few seconds for hours: never a pause.
+        order = EventTapOrder()
+        for time in [6.0, 18, 33] + (1...500).map({ 33 + 4 * Double($0) }) {
+            precondition(order.decide([tap(2), ours], at: time) == .move(ahead: [2]))
+        }
+        // Multisway's own move-from-anywhere tap ahead: moved, and never counted.
+        order = EventTapOrder()
+        for index in 0..<10 { precondition(order.decide([tap(1), ours], at: Double(index) * 0.5) == .move(ahead: [1])) }
+        precondition(order.decide([tap(2), ours], at: 5) == .move(ahead: [2]))
     }
 
     static func checkShrinkLeaves() {
@@ -1484,6 +1587,18 @@ struct CoreChecks {
         var invisible = menu
         invisible.alpha = 0
         precondition(TitleBarDrag.pressTarget(at: point, in: [invisible, window], own: own) == window)
+        // The user's main display on December 22: Skydive's click-through window over all of it at layer 102, its two
+        // small panels at 104, Claude below. By layers alone nothing is pressed (the bug); macOS says what is.
+        let claude = TitleBarDrag.ServerWindow(number: 40, pid: 30781, frame: CGRect(x: 0, y: 30, width: 2880, height: 1533), layer: 0)
+        let veil = TitleBarDrag.ServerWindow(number: 41, pid: 95109, frame: CGRect(x: 0, y: 0, width: 2880, height: 1620), layer: 102)
+        let panel = TitleBarDrag.ServerWindow(number: 42, pid: 95109, frame: CGRect(x: 1186, y: 2, width: 509, height: 116), layer: 104)
+        precondition(TitleBarDrag.pressTarget(at: CGPoint(x: 63, y: 49), in: [panel, veil, claude], own: own) == nil)
+        precondition(TitleBarDrag.pressTarget(hit: claude, own: own) == claude)
+        // Its panel takes clicks, and so does a menu under the overlay: the window below isn't pressed.
+        precondition(TitleBarDrag.pressTarget(hit: panel, own: own) == nil)
+        precondition(TitleBarDrag.pressTarget(hit: menu, own: own) == nil && TitleBarDrag.pressTarget(hit: otherMenu, own: own) == nil)
+        // Multisway's own tab bar, or its touch layer while it takes input.
+        precondition(TitleBarDrag.pressTarget(hit: tabBar, own: own) == nil && TitleBarDrag.pressTarget(hit: pillArea, own: own) == nil)
         // Nothing there.
         precondition(TitleBarDrag.pressTarget(at: CGPoint(x: 1500, y: 900), in: [menu, window], own: own) == nil)
     }
@@ -2267,6 +2382,19 @@ struct CoreChecks {
         precondition(TitleBarTakeovers.running(["com.manytricks.Moom-App-Store"]) == ["Moom"])
         precondition(TitleBarTakeovers.running(["com.hegenberg.BetterTouchTool", "com.hegenberg.BetterTouchTool"]) == ["BetterTouchTool"])
         precondition(TitleBarTakeovers.running(["com.apple.Safari", "com.vorssaint"]).isEmpty)
+        // What Settings asks before it is turned on while they run.
+        precondition(TitleBarTakeovers.question([]) == nil)
+        precondition(TitleBarTakeovers.question(["Vorssaint"])!.title == "Vorssaint is running")
+        precondition(TitleBarTakeovers.question(["Vorssaint", "Supercharge"])! == ("Vorssaint and Supercharge are running",
+            "They may also use the green button. If a click does two things, turn that option off in those apps."))
+        precondition(TitleBarTakeovers.question(["Vorssaint", "Supercharge", "Moom"])!.title == "Vorssaint, Supercharge and Moom are running")
+
+        // Why a press by the green button wasn't taken over; nothing to say about the other buttons.
+        precondition(TitleBarClick.isLikelyGreenButton(at: CGPoint(x: 160, y: 114), frame: CGRect(x: 100, y: 100, width: 800, height: 600)))
+        precondition(!TitleBarClick.isLikelyGreenButton(at: CGPoint(x: 114, y: 114), frame: CGRect(x: 100, y: 100, width: 800, height: 600)))
+        precondition(TitleBarClick.passReason(nil, likely: true) != nil && TitleBarClick.passReason(nil, likely: false) == nil)
+        precondition(TitleBarClick.passReason(hit("AXButton", "AXMinimizeButton"), likely: true) == nil)
+        precondition(TitleBarClick.passReason(hit("AXButton", "AXFullScreenButton", enabled: false), likely: true) == "the green button is disabled")
     }
 
     static func checkMaximizeToggle() {
@@ -2335,18 +2463,6 @@ struct CoreChecks {
         precondition(!MaximizedStacks.restoresOnFullFrame(normal, placed: belowBar, usable: usable, answered: false))
         // 3. Our own green button on a member below the strip restores it (it is in the stack).
         precondition(MaximizedStacks.click(inScreenStack: true, fillsScreen: true, option: false) == .restore)
-
-        // Clash overrides: an overridden tool no longer holds Multisway back; with all overridden, nothing does.
-        let running = ["com.vorssaint.utils", "com.sindresorhus.Supercharge", "com.apple.Safari"]
-        precondition(TitleBarTakeovers.blocking(running, overridden: []) == ["Vorssaint", "Supercharge"])
-        precondition(TitleBarTakeovers.blocking(running, overridden: ["com.vorssaint.utils"]) == ["Supercharge"])
-        precondition(TitleBarTakeovers.blocking(running, overridden: ["com.vorssaint.utils", "com.sindresorhus.Supercharge"]).isEmpty)
-        // An override for a tool that isn't running changes nothing.
-        precondition(TitleBarTakeovers.blocking(["com.sindresorhus.Supercharge"], overridden: ["com.hegenberg.BetterTouchTool"]) == ["Supercharge"])
-        // Moom's App Store copy matches its prefix, and its override is kept under the same key.
-        let moom = TitleBarTakeovers.tools.first { $0.name == "Moom" }!
-        precondition(TitleBarTakeovers.blocking(["com.manytricks.Moom-App-Store"], overridden: [moom.bundleID]).isEmpty)
-        precondition(TitleBarTakeovers.overrideKey(moom) == "titleBarTakeoverOverride.com.manytricks.Moom")
     }
 
     static func checkFrameAnimation() {
