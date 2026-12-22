@@ -348,7 +348,8 @@ enum MacTiling {
 }
 
 /// Settings → Window Stacks → Maximized Windows. Stack maximized windows and Green button maximizes are off by default.
-/// (An earlier build also had "doubleClickTitleBarMaximizes"; it is no longer read, and a stored value is left alone.)
+/// (An earlier build also had "doubleClickTitleBarMaximizes"; it is no longer read, and a stored value is left alone. So are the
+/// "titleBarTakeoverOverride.…" keys, from when Multisway left the green button to other tools.)
 enum MaximizedWindowsPreference {
     /// Windows that fill the screen form a whole-screen stack per display (`ZoneID.screen`).
     static let stackKey = "stackMaximizedWindows"
@@ -376,12 +377,6 @@ enum MaximizedWindowsPreference {
     /// earlier size back.
     static let restoresOnDragKey = "greenButtonRestoresOnDrag"
     static var restoresOnDrag: Bool { UserDefaults.standard.object(forKey: restoresOnDragKey) as? Bool ?? true }
-
-    /// Tools (by `TitleBarTakeovers.Tool.bundleID`) the user says no longer take over the green button (the
-    /// override button in Settings). Kept per tool under `TitleBarTakeovers.overrideKey`.
-    static var overriddenTools: Set<String> {
-        Set(TitleBarTakeovers.tools.filter { UserDefaults.standard.bool(forKey: TitleBarTakeovers.overrideKey($0)) }.map(\.bundleID))
-    }
 }
 
 /// Settings → Layouts → Snap zones to common shapes, on by default: in the layout editor, a divider drag snaps so a

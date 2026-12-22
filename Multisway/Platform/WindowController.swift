@@ -264,6 +264,8 @@ final class WindowController: @unchecked Sendable {
     /// Windows not in a stack that moved or resized, to look at once they settle (an animated maximize).
     var maximizeCandidates: [AXUIElement] = []
     var maximizeCheckScheduled = false
+    /// When a window that isn't in a stack last moved or resized (`considerMaximized`).
+    var maximizeEventAt = 0.0
     /// The last normal (not maximized, not full screen) frame seen for each window Multisway observes, while any
     /// Maximized Windows setting is on: where an un-maximized window goes when Multisway didn't maximize it itself.
     var lastNormal = LastNormalFrames<WindowKey>()

@@ -26,11 +26,12 @@ extension WindowController {
         else { return nil }
         // A member stays a tab while its window is open and not minimized or hidden: also when it sits
         // somewhere else for now (out of rotation; choosing it brings it back) or when its app is slow to
-        // answer. Dropping those made a stack of two vanish on a switch. The same members decide the room
-        // the windows leave for the strip (`stackFrame`).
+        // answer. Dropping those made a stack of two vanish on a switch. But the tabs, and the room the windows leave
+        // for them (`stackFrame`), need two members that are really here (`shownMembers`).
         for member in members { _ = reconcile(member.id) }
-        let shown = shownMembers(in: zone)
-        let choices = shown.enumerated().compactMap { index, member -> StackChoice? in
+        guard shownMembers(in: zone).count >= 2 else { return nil }
+        let hidden = pendingRecovery.intersection(unshown)
+        let choices = stacks.members(in: zone).filter { !hidden.contains($0.id) && windows[$0.id] != nil }.enumerated().compactMap { index, member -> StackChoice? in
             guard let window = windows[member.id] else { return nil }
             let title = attribute(window.element, kAXTitleAttribute, as: String.self)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -288,11 +289,11 @@ extension WindowController {
                                 members: members ?? shownMembers(in: zone, including: id).count)
     }
 
-    /// The members of `zone` that show as tabs: all but those waiting to be placed again (`pendingRecovery`)
-    /// because they are minimized, their app is hidden or they closed (`unshown`). A window that is only
+    /// The members of `zone` that count for its tabs: all but those really somewhere else (`Member.isAway`: maximized,
+    /// or on another display) and those waiting to be placed again (`pendingRecovery`) because they are minimized,
+    /// their app is hidden or they closed (`unshown`). A window that is only
     /// slow, or reads as closed while the screen is locked, keeps its tab, so members coming back together
-    /// (an app shown again, an unlock) are each placed below the strip at once. Windows Multisway parks for
-    /// its stack are shown members.
+    /// (an app shown again, an unlock) are each placed below the strip at once.
     func shownMembers(in zone: ZoneID, including id: WindowID? = nil) -> [WindowStacks.Member] {
         stacks.shownMembers(in: zone, hidden: pendingRecovery.intersection(unshown), including: id).filter { windows[$0.id] != nil }
     }

@@ -60,6 +60,27 @@ enum MaximizedStacks {
             && !fillsScreen(zone, usable: usable)
     }
 
+    /// A display as `screenJoined` sees it: its stable ID, its usable area and its layout's zones.
+    struct Screen: Equatable, Sendable {
+        let id: String
+        let usable: CGRect
+        let zones: [CGRect]
+    }
+
+    /// The display whose whole-screen stack a member of a zone's stack (`zone`, on display `home`), now seen at
+    /// `observed`, moves to; nil when it stays where it is. On its own display `movesToScreen` decides. A window
+    /// that was taken to another display and maximized there belongs to that display's whole-screen stack, by the
+    /// rule for a window that isn't in a stack (`joins`).
+    static func screenJoined(_ observed: CGRect, home: String, zone: CGRect, screens: [Screen], isFullScreen: Bool,
+                             answered: Bool, enabled: Bool) -> String? {
+        guard enabled, !answered, !isFullScreen else { return nil }
+        return screens.first { screen in
+            screen.id == home
+                ? movesToScreen(observed, zone: zone, usable: screen.usable, isFullScreen: false, answered: false, enabled: true)
+                : joins(observed, usable: screen.usable, isFullScreen: false, zones: screen.zones, enabled: true)
+        }?.id
+    }
+
     /// Whether a member of a whole-screen stack, now seen at `observed`, leaves it: it no longer fills the screen
     /// (un-maximized, resized smaller, dragged away). A window still answering Multisway's own move
     /// (`answered`) stays, as a zone's member does; so does one in native full screen (it comes back).
@@ -182,6 +203,13 @@ enum TitleBarClick {
         return modifiers.none || (modifiers.option && !modifiers.command && !modifiers.control && !modifiers.shift)
     }
 
+    /// Whether a press is so close to where the green button usually is that it is worth a log line when Multisway
+    /// doesn't take it over. Wider than the button, narrower than `isCandidate`.
+    static func isLikelyGreenButton(at point: CGPoint, frame: CGRect) -> Bool {
+        let down = point.y - frame.minY, across = point.x - frame.minX
+        return down >= 2 && down <= 42 && across >= 38 && across <= 90
+    }
+
     /// What Accessibility found at the press: the element hit and its window.
     struct Hit: Equatable, Sendable {
         var role: String?
@@ -213,10 +241,21 @@ enum TitleBarClick {
         if clickState > 1 { return .swallow }
         return option ? .fullScreen : .maximize
     }
+
+    /// Why a press that `verdict` passes on wasn't taken over, for the log. Nil when there is nothing to explain: it
+    /// was on something else (the close button, a toolbar). `likely`: `isLikelyGreenButton`.
+    static func passReason(_ hit: Hit?, likely: Bool) -> String? {
+        guard let hit else { return likely ? "the app didn't say what is under the pointer" : nil }
+        guard let subrole = hit.subrole, greenButtonSubroles.contains(subrole) else { return nil }
+        if hit.windowIsFullScreen { return "the window is in full screen" }
+        if !hit.enabled { return "the green button is disabled" }
+        return "not a standard window (\(hit.windowSubrole ?? "unknown"))"
+    }
 }
 
-/// Other apps that take over the green button. While one runs, Multisway doesn't intercept it and says why in
-/// Settings. Found by bundle ID among running apps; their settings are never read.
+/// Other apps that can use the green button too. Multisway handles the green button whatever else is running; when
+/// the user turns Green button maximizes on while one of these runs, Settings asks first. Found by bundle ID among
+/// running apps; their settings are never read or changed.
 enum TitleBarTakeovers {
     struct Tool: Equatable, Sendable {
         let name: String
@@ -234,24 +273,77 @@ enum TitleBarTakeovers {
 
     /// The names of the tools among `running` (bundle IDs), in `tools` order, each once.
     static func running(_ running: [String]) -> [String] {
-        runningTools(running).map(\.name)
-    }
-
-    static func runningTools(_ running: [String]) -> [Tool] {
         tools.filter { tool in
             running.contains { tool.prefix ? $0.hasPrefix(tool.bundleID) : $0 == tool.bundleID }
+        }.map(\.name)
+    }
+
+    /// What Settings asks before turning Green button maximizes on while `names` run. Nil with none running.
+    static func question(_ names: [String]) -> (title: String, text: String)? {
+        guard let last = names.last else { return nil }
+        guard names.count > 1 else {
+            return ("\(last) is running",
+                    "It may also use the green button. If a click does two things, turn that option off in \(last).")
         }
+        return (names.dropLast().joined(separator: ", ") + " and \(last) are running",
+                "They may also use the green button. If a click does two things, turn that option off in those apps.")
+    }
+}
+
+/// Keeps Multisway's click tap in front of other apps' taps. macOS hands an event to the taps of a session in the
+/// order `CGGetEventTapList` lists them, and a tap put at the head goes before all that were there. So a tool
+/// that installs a filtering tap after Multisway sees each click first, and can keep it: the green button then stops
+/// working until Multisway's tap is created again. This decides when to do that.
+struct EventTapOrder {
+    struct Tap: Equatable, Sendable {
+        let pid: Int32
+        /// It can keep events from the taps after it, is on, sits at the same point (the session) and sees clicks.
+        let canKeepClicks: Bool
+        let isOurs: Bool
     }
 
-    /// The running tools Multisway still stands aside for: those the user hasn't marked as having turned their
-    /// green-button handling off (`overridden`: tools' `bundleID`s). When this is empty Multisway
-    /// takes the clicks over as if none were running.
-    static func blocking(_ running: [String], overridden: Set<String>) -> [String] {
-        runningTools(running).filter { !overridden.contains($0.bundleID) }.map(\.name)
+    enum Action: Equatable, Sendable {
+        /// Already first among the taps that could keep a click.
+        case none
+        /// Put the tap at the head again; `ahead`: the apps in front of it.
+        case move(ahead: [Int32])
+        /// Another app keeps putting its tap in front too: Multisway stops answering until `pause` has passed.
+        case standDown(ahead: [Int32])
     }
 
-    /// The preference key that records the user's override for a tool.
-    static func overrideKey(_ tool: Tool) -> String { "titleBarTakeoverOverride.\(tool.bundleID)" }
+    /// A tap ahead again within `answer` seconds of our move is taken for an answer to it. After `limit` answers in a
+    /// row Multisway waits `pause` seconds, so two apps that both insist on being first can't chase each other. An app
+    /// that adds taps for reasons of its own, however often in a day, isn't answering and never causes the pause.
+    static let answer: Double = 3
+    static let limit = 3
+    static let pause: Double = 60
+
+    private var lastMove = -Double.infinity
+    private var answers = 0
+    private var pausedUntil = -Double.infinity
+
+    /// The apps with a tap ahead of ours that could keep a click, each once; empty when ours isn't listed.
+    static func ahead(_ taps: [Tap]) -> [Int32] {
+        guard let ours = taps.firstIndex(where: \.isOurs) else { return [] }
+        var seen: Set<Int32> = []
+        return taps[..<ours].filter { $0.canKeepClicks && seen.insert($0.pid).inserted }.map(\.pid)
+    }
+
+    mutating func decide(_ taps: [Tap], at now: Double) -> Action {
+        let ahead = Self.ahead(taps), own = taps.first(where: \.isOurs)?.pid
+        guard !ahead.isEmpty, now >= pausedUntil else { return .none }
+        // Multisway's own taps (move from anywhere is created again after wake and display changes) don't answer.
+        if ahead.contains(where: { $0 != own }) {
+            answers = now - lastMove < Self.answer ? answers + 1 : 0
+            guard answers < Self.limit else {
+                pausedUntil = now + Self.pause
+                answers = 0
+                return .standDown(ahead: ahead)
+            }
+            lastMove = now
+        }
+        return .move(ahead: ahead)
+    }
 }
 
 /// The last normal frame seen for each window: not maximized, not in full screen, on a display. A window that is

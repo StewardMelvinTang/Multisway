@@ -91,6 +91,17 @@ enum StackFrames {
         return !overlap.isNull && overlap.width * overlap.height >= inZoneShare * frame.width * frame.height
     }
 
+    /// True when a window at `frame` is really somewhere else than in `zone`: it fills the display (`usable`, maximized
+    /// over the zone), or the two share less than `inZoneShare` of the smaller one. A window in its zone isn't, nor
+    /// is one that is larger than its zone (its app's minimum size) and still covers it.
+    static func isElsewhere(_ frame: CGRect, zone: CGRect, usable: CGRect?) -> Bool {
+        guard frame.width > 0, frame.height > 0, !zone.isEmpty, !isInZone(frame, zone: zone) else { return false }
+        if let usable, MaximizedStacks.fillsScreen(frame, usable: usable) { return true }
+        let overlap = frame.intersection(zone)
+        guard !overlap.isNull else { return true }
+        return overlap.width * overlap.height < inZoneShare * min(frame.width * frame.height, zone.width * zone.height)
+    }
+
     /// How long a window dragged out of a zone is remembered for `rejoinsMerge`.
     static let rejoinLimit: Double = 600
 

@@ -2,14 +2,15 @@ import AppKit
 import Carbon
 import OSLog
 
-// At an early session tap these fields may be unset. The worker can resolve
-// the same Quartz point against the on-screen window list in that case.
-func mouseWindowNumber(_ event: CGEvent) -> CGWindowID? {
-    for field: CGEventField in [.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, .mouseEventWindowUnderMousePointer] {
-        let raw = event.getIntegerValueField(field)
-        if raw > 0, let number = CGWindowID(exactly: raw) { return number }
-    }
-    return nil
+/// The window a press at `point` (Quartz coordinates) lands on, asked of macOS: overlays that let clicks through are
+/// looked through, whatever their layer; menus and panels that take clicks are not. Asked at the press, while a menu
+/// is still open. The event's own window fields are often unset at a session tap, and one of them names a
+/// click-through overlay. A window-server lookup: about 0.03 ms (0.1 ms at worst, a few on the first call).
+@MainActor
+func pressedWindow(at point: CGPoint) -> CGWindowID? {
+    guard let top = NSScreen.screens.first?.frame.maxY else { return nil }
+    let number = NSWindow.windowNumber(at: NSPoint(x: point.x, y: top - point.y), belowWindowWithWindowNumber: 0)
+    return number > 0 ? CGWindowID(exactly: number) : nil
 }
 
 @MainActor
@@ -171,7 +172,7 @@ final class PointerMoveMonitor {
             if let pendingGrab { rejectGrab(pendingGrab.token) }
             if ownsButton { cancel(); ownsButton = false }
             sawDrag = false
-            firstDragOrigin = (point, mouseWindowNumber(event))
+            firstDragOrigin = (point, pressedWindow(at: point))
             guard allowed else {
                 if !ownsReturn { removeTap() }
                 return false
@@ -186,7 +187,7 @@ final class PointerMoveMonitor {
                 sawDrag = true
                 guard allowed, chord.matches(flags) else { return false }
                 return beginGrab(event, at: firstDragOrigin?.point ?? point,
-                                 windowNumber: firstDragOrigin?.window ?? mouseWindowNumber(event),
+                                 windowNumber: firstDragOrigin?.window ?? pressedWindow(at: firstDragOrigin?.point ?? point),
                                  includesMouseDown: false)
             }
             if pendingGrab != nil {

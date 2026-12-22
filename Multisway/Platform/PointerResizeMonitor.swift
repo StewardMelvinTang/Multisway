@@ -126,7 +126,7 @@ final class PointerResizeMonitor {
             ownsButton = false
             guard allowed, chord.matches(event.flags), AccessibilityPermission.isGranted, let sample = event.copy(),
                   WindowDisplay.connected.contains(where: { $0.usableBounds.contains(point) }) else { return false }
-            begin(sample, at: point, windowNumber: mouseWindowNumber(event))
+            begin(sample, at: point, windowNumber: pressedWindow(at: point))
             return true
         case .rightMouseDragged:
             guard ownsButton else { return false }

@@ -13,11 +13,9 @@ enum ClickRecorder {
         let pid: pid_t?
         let layer: Int
         let frame: CGRect
-        /// The app window the click was on (its app and frame): the front-most window at the normal level
-        /// under it, when nothing lies over that window there, or only the Dock's own window. While the Dock
-        /// shows, its window spans its whole display, clear everywhere but the Dock itself, so the front-most
-        /// window of any level reads as the Dock's for every click on that display. Nil for a click on the
-        /// Dock, the menu bar or anything else above the apps' windows.
+        /// The app window the click was on (its app and frame), when macOS says it landed on an ordinary window
+        /// (`pressedWindow(at:)`): overlays that let clicks through, like the Dock's display-wide window, don't count.
+        /// Nil for a click on the Dock, the menu bar, a menu or anything else above the apps' windows.
         var window: (pid: pid_t, frame: CGRect)? = nil
     }
 
@@ -26,27 +24,14 @@ enum ClickRecorder {
 
     static var last: Click? { lock.withLock { $0 } }
 
-    /// The app window under `point` for `Click.window`: `top` is the front-most window of any level there.
+    /// The app window at `point` for `Click.window`.
     @MainActor
-    private static func appWindow(at point: CGPoint, top: Click, in list: [[String: Any]], screenTop: CGFloat)
-        -> (pid: pid_t, frame: CGRect)? {
-        if top.layer != 0 {
-            // Only the Dock's display-wide window may lie over it, and only away from the Dock and the menu bar.
-            guard let pid = top.pid, NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.dock",
-                  let screen = NSScreen.screens.first(where: { screen in
-                      CGRect(x: screen.frame.minX, y: screenTop - screen.frame.maxY, width: screen.frame.width, height: screen.frame.height)
-                          .matchesWindowFrame(top.frame, tolerance: 1)
-                  }), screen.visibleFrame.contains(CGPoint(x: point.x, y: screenTop - point.y)) else { return nil }
-        }
-        let window = list.first { info in
-            (info[kCGWindowLayer as String] as? Int) == 0 && (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.05
-                && (info[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }?
-                    .contains(point) == true
-        }
-        guard let pid = window?[kCGWindowOwnerPID as String] as? pid_t, pid != ProcessInfo.processInfo.processIdentifier,
-              let frame = (window?[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) })
-        else { return nil }
-        return (pid, frame)
+    private static func appWindow(at point: CGPoint, in list: [[String: Any]]) -> (pid: pid_t, frame: CGRect)? {
+        guard let number = pressedWindow(at: point),
+              let info = list.first(where: { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == number }),
+              let window = WindowController.serverWindow(info) else { return nil }
+        return TitleBarDrag.pressTarget(hit: .init(number: number, pid: window.pid, frame: window.frame, layer: window.layer),
+                                        own: ProcessInfo.processInfo.processIdentifier).map { ($0.pid, $0.frame) }
     }
 
     @MainActor
@@ -70,7 +55,7 @@ enum ClickRecorder {
                               layer: under?[kCGWindowLayer as String] as? Int ?? 0,
                               frame: (under?[kCGWindowBounds as String] as? NSDictionary)
                                   .flatMap { CGRect(dictionaryRepresentation: $0) } ?? .zero)
-            click.window = appWindow(at: point, top: click, in: list, screenTop: top)
+            click.window = appWindow(at: point, in: list)
             let recorded = click
             lock.withLock { $0 = recorded }
         }

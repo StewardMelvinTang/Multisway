@@ -304,12 +304,12 @@ extension WindowController {
             ?? drag.windowNumber.flatMap { windowServerFrame($0, pid: drag.window.pid) }
     }
 
+    /// The ordinary window of another app under a press at `point`. `hint`: the window macOS says the press lands on
+    /// (`pressedWindow(at:)`), taken at the press; it decides. Without it the on-screen list does, front to back.
     func windowServerHit(at point: CGPoint, hint: CGWindowID?) -> (CGWindowID, pid_t, CGRect)? {
-        // Quartz mouse events do not always have a window number at a session tap.
-        // Ask for the on-screen window at the original click, in front-to-back order.
         if let hint, let info = windowServerInfo(hint), info.frame.insetBy(dx: -4, dy: -4).contains(point) {
-            guard info.layer == 0, info.pid != ProcessInfo.processInfo.processIdentifier else { return nil }
-            return (hint, info.pid, info.frame)
+            return TitleBarDrag.pressTarget(hit: .init(number: hint, pid: info.pid, frame: info.frame, layer: info.layer),
+                                            own: ProcessInfo.processInfo.processIdentifier).map { ($0.number, $0.pid, $0.frame) }
         }
         guard let descriptions = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                              kCGNullWindowID) as? [[String: Any]] else { return nil }
