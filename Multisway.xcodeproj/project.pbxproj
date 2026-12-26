@@ -389,6 +389,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.multisway.app.sandboxtest;
 				PRODUCT_MODULE_NAME = Multisway;
 				PRODUCT_NAME = "Multisway Sandbox Test";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = APPSTORE;
 			};
 			name = AppStore;
 		};

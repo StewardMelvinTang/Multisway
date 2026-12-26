@@ -392,6 +392,7 @@ private struct StacksPane: View {
     @AppStorage(RestoreStacksPreference.key) private var restoreStacks = true
     @AppStorage(BadgePreference.key) private var showBadges = true
     @AppStorage(StackAppearance.sizeKey) private var pillSize = 1.0
+    @AppStorage(StackBackground.key) private var background = StackBackground.standard.rawValue
     @AppStorage(StackAppearance.opacityKey) private var pillOpacity = StackAppearance.defaultOpacity
     @AppStorage(StackAppearance.hoverSpeedKey) private var hoverSpeed = 1.0
     @AppStorage(AlwaysShowPillsPreference.key) private var alwaysShow = false
@@ -448,6 +449,7 @@ private struct StacksPane: View {
                     .pickerStyle(.segmented)
                     Footnote("Moves every pill. You can still drag one elsewhere.")
                     percentSlider("Size", value: $pillSize, in: StackAppearance.sizeRange)
+                    backgroundPicker
                     percentSlider("Opacity", value: $pillOpacity, in: StackAppearance.opacityRange)
                     Picker("Hover animation", selection: $hoverSpeed) {
                         Text("Relaxed").tag(1.4)
@@ -462,6 +464,7 @@ private struct StacksPane: View {
                         ForEach(StackPillPlacement.Position.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
                     }
                     .pickerStyle(.segmented)
+                    backgroundPicker
                     percentSlider("Opacity", value: $tabBarOpacity, in: StackAppearance.opacityRange)
                 }
             }
@@ -473,6 +476,7 @@ private struct StacksPane: View {
         .onChange(of: soundBadge) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: closeButtons) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: pillSize) { _, _ in actions.stackAppearanceChanged() }
+        .onChange(of: background) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: pillOpacity) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: tabBarOpacity) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: pillPosition) { _, _ in actions.stackAppearanceChanged() }
@@ -480,6 +484,15 @@ private struct StacksPane: View {
         .onChange(of: hoverSpeed) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: alwaysShow) { _, _ in actions.pillModeChanged() }
         .onChange(of: stackStyle) { _, _ in actions.stackStyleChanged() }
+    }
+
+    /// One choice for the pill and the tab bar.
+    @ViewBuilder private var backgroundPicker: some View {
+        Picker("Background", selection: Binding(get: { StackBackground.effective(background) }, set: { background = $0.rawValue })) {
+            ForEach(StackBackground.available, id: \.self) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        Footnote("Used for pills and tab bars. Plain has no blur and turns solid at 100% opacity.")
     }
 }
 
