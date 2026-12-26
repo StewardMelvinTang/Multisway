@@ -38,7 +38,7 @@ final class PointerMoveMonitor {
 
     private static let replayTag: Int64 = 0x4d535741595052
     private let log = Logger(subsystem: "com.multisway.app", category: "PointerMove")
-    private var pendingGrab: PendingGrab?
+    private var pendingGrab: PendingGrab? { didSet { listenForKeys() } }
     private var failedMoves = 0
     private let windows: WindowController
     private let layout: () -> DisplayLayouts
@@ -49,15 +49,16 @@ final class PointerMoveMonitor {
     private var source: CFRunLoopSource?
     private var chord = PointerMoveChord.defaultChord
     private var allowed = false
-    private var gesture: Gesture?
+    private var gesture: Gesture? { didSet { listenForKeys() } }
     private var ownsButton = false
-    private var ownsReturn = false
     private var forwardsMouseUp = false
     private var firstDragOrigin: (point: CGPoint, window: CGWindowID?)?
     private var sawDrag = false
     private var latestPoint: CGPoint?
     private var moveInFlight = false
     private let touches = TouchReleaseWatcher()
+    private lazy var keys = DragKeys("PointerMove keys", modifiersChanged: { [weak self] in self?.modifiersChanged($0) },
+                                     pressed: { [weak self] in self?.pressed($0, flags: $1) ?? false })
 
     init(windows: WindowController, layout: @escaping () -> DisplayLayouts,
          preview: @escaping (SnapRegion?) -> Void, onGrab: @escaping () -> Void,
@@ -83,7 +84,7 @@ final class PointerMoveMonitor {
                 removeTap()
                 install()
             }
-        } else if !ownsButton && !ownsReturn {
+        } else if !ownsButton {
             removeTap()
         }
     }
@@ -104,8 +105,12 @@ final class PointerMoveMonitor {
         allowed = false
         cancel()
         ownsButton = false
-        ownsReturn = false
         removeTap()
+    }
+
+    /// The keyboard matters only while a window is grabbed.
+    private func listenForKeys() {
+        keys.isOn = pendingGrab != nil || gesture != nil
     }
 
     private func clearGesture() {
@@ -118,7 +123,7 @@ final class PointerMoveMonitor {
     }
 
     private func install() {
-        let types: [CGEventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .flagsChanged, .keyDown, .keyUp]
+        let types: [CGEventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
         let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                           eventsOfInterest: mask, callback: { _, type, event, context in
@@ -163,7 +168,7 @@ final class PointerMoveMonitor {
         case .tapDisabledByTimeout:
             EventAccess.timedOut("PointerMove")
             cancel()
-            if (allowed || ownsButton || ownsReturn), let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            if allowed || ownsButton, let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return false
         case .tapDisabledByUserInput:
             stop()
@@ -174,7 +179,7 @@ final class PointerMoveMonitor {
             sawDrag = false
             firstDragOrigin = (point, pressedWindow(at: point))
             guard allowed else {
-                if !ownsReturn { removeTap() }
+                removeTap()
                 return false
             }
             guard chord.matches(flags) else { return false }
@@ -214,35 +219,30 @@ final class PointerMoveMonitor {
             finish(at: point, flags: releaseFlags)
             ownsButton = false
             forwardsMouseUp = false
-            if !allowed && !ownsReturn { removeTap() }
+            if !allowed { removeTap() }
             return consumed
-        case .flagsChanged:
-            pendingGrab?.flags = flags
-            if let pointer = gesture?.pointer { update(at: pointer, flags: flags, move: false) }
-            return false
-        case .keyDown:
-            switch event.getIntegerValueField(.keyboardEventKeycode) {
-            case Int64(kVK_Escape):
-                guard gesture != nil || pendingGrab != nil else { return false }
-                cancel()
-            case Int64(kVK_Return):
-                if ownsReturn { return true }
-                guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0,
-                      let pointer = gesture?.pointer,
-                      finish(at: pointer, flags: flags, confirmingPreview: true) else { return false }
-                // Finish clears the gesture. The tap still owns the mouse sequence
-                // until macOS sends its real mouse-up.
-                ownsReturn = true
-            default: return false
-            }
-            return true
-        case .keyUp:
-            guard ownsReturn, event.getIntegerValueField(.keyboardEventKeycode) == kVK_Return else { return false }
-            ownsReturn = false
-            if !allowed && !ownsButton { removeTap() }
-            return true
         default: return false
         }
+    }
+
+    /// Escape puts the window back. Return snaps it before the button is released, which then still belongs to
+    /// this tap (`ownsButton`).
+    private func pressed(_ key: Int, flags: CGEventFlags) -> Bool {
+        switch key {
+        case kVK_Escape:
+            cancel()
+            return true
+        case kVK_Return:
+            guard let pointer = gesture?.pointer else { return false }
+            return finish(at: pointer, flags: flags, confirmingPreview: true)
+        default:
+            return false
+        }
+    }
+
+    private func modifiersChanged(_ flags: CGEventFlags) {
+        pendingGrab?.flags = flags
+        if let pointer = gesture?.pointer { update(at: pointer, flags: flags, move: false) }
     }
 
     private func beginGrab(_ event: CGEvent, at point: CGPoint, windowNumber: CGWindowID?,
@@ -258,10 +258,11 @@ final class PointerMoveMonitor {
         windows.beginPointerMove(token, at: point, windowNumber: windowNumber) { [weak self] accepted in
             guard let self, let pending = self.pendingGrab, pending.token == token else { return }
             guard accepted else { self.rejectGrab(token); return }
-            self.pendingGrab = nil
             self.failedMoves = 0
+            // Before `pendingGrab` goes, so the keys stay on.
             self.gesture = Gesture(token: token, start: point, displays: displays,
                                    layout: self.layout(), pointer: point)
+            self.pendingGrab = nil
             self.onGrab()
             if let drag = pending.drag { self.update(at: drag.location, flags: pending.flags) }
             if let up = pending.up {

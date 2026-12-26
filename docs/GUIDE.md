@@ -62,6 +62,8 @@ While access is missing, the menu says so, and Multisway opens **Settings → Pe
 
 macOS 27.3 shows in the menu bar when an app controls another one. With Multisway that is normal.
 
+**Your keyboard:** the keys you press in other apps never reach Multisway, with one exception. While you move or resize a window with the mouse, or drag a tab, it looks for **Escape**, **Return** and the modifier keys (⇧ ⌃ ⌥ ⌘), and keeps nothing. Shortcuts don't need listening: macOS tells Multisway when one of its own is pressed.
+
 ## Keep Accessibility access across rebuilds
 
 macOS ties the Accessibility permission to an app's signed identity. An ad hoc build is identified by a hash of its binary, so every rebuild counts as a new app and you have to remove Multisway from [its page in System Settings](#the-permission) and add it again. Signing every build with the same certificate gives the app a stable identity, and the permission then survives rebuilds.

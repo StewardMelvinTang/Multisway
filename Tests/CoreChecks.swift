@@ -1212,28 +1212,31 @@ struct CoreChecks {
 
     /// Multisway's click tap stays ahead of taps that could keep a click, without a chase.
     static func checkEventTapOrder() {
-        func tap(_ pid: Int32, keeps: Bool = true, ours: Bool = false) -> EventTapOrder.Tap { .init(pid: pid, canKeepClicks: keeps, isOurs: ours) }
-        let ours = tap(1, ours: true)
-        precondition(EventTapOrder.ahead([ours, tap(2)]).isEmpty)
-        precondition(EventTapOrder.ahead([tap(3, keeps: false), ours, tap(2)]).isEmpty)
-        precondition(EventTapOrder.ahead([tap(2), tap(2), tap(3, keeps: false), tap(4), ours]) == [2, 4])
-        precondition(EventTapOrder.ahead([tap(2)]).isEmpty)
+        func tap(_ pid: Int32, keeps: Bool = true, id: UInt32 = 0) -> EventTapOrder.Tap { .init(id: id, pid: pid, canKeepClicks: keeps) }
+        let ours = tap(1, id: 5)
+        precondition(EventTapOrder.ahead([ours, tap(2)], of: 5).isEmpty)
+        precondition(EventTapOrder.ahead([tap(3, keeps: false), ours, tap(2)], of: 5).isEmpty)
+        precondition(EventTapOrder.ahead([tap(2), tap(2), tap(3, keeps: false), tap(4), ours], of: 5) == [2, 4])
+        precondition(EventTapOrder.ahead([tap(2)], of: 5).isEmpty)
         var order = EventTapOrder()
-        precondition(order.decide([ours, tap(2)], at: 0) == .none)
+        precondition(order.decide([ours, tap(2)], ours: 5, at: 0) == .none)
         // A tool that always answers at once: three moves, a minute's pause, then again.
-        for time in [1.0, 1.6, 2.2] { precondition(order.decide([tap(2), ours], at: time) == .move(ahead: [2])) }
-        precondition(order.decide([tap(2), ours], at: 2.8) == .standDown(ahead: [2]))
-        precondition(order.decide([tap(2), ours], at: 62) == .none)
-        precondition(order.decide([tap(2), ours], at: 63) == .move(ahead: [2]))
+        for time in [1.0, 1.6, 2.2] { precondition(order.decide([tap(2), ours], ours: 5, at: time) == .move(ahead: [2])) }
+        precondition(order.decide([tap(2), ours], ours: 5, at: 2.8) == .standDown(ahead: [2]))
+        precondition(order.decide([tap(2), ours], ours: 5, at: 62) == .none)
+        precondition(order.decide([tap(2), ours], ours: 5, at: 63) == .move(ahead: [2]))
         // Skydive on December 22 (19:08:06, :18, :33), and the same every few seconds for hours: never a pause.
         order = EventTapOrder()
         for time in [6.0, 18, 33] + (1...500).map({ 33 + 4 * Double($0) }) {
-            precondition(order.decide([tap(2), ours], at: time) == .move(ahead: [2]))
+            precondition(order.decide([tap(2), ours], ours: 5, at: time) == .move(ahead: [2]))
         }
-        // Multisway's own move-from-anywhere tap ahead: moved, and never counted.
+        // Multisway's own move-from-anywhere tap ahead, which sees the same clicks: moved, and never counted.
         order = EventTapOrder()
-        for index in 0..<10 { precondition(order.decide([tap(1), ours], at: Double(index) * 0.5) == .move(ahead: [1])) }
-        precondition(order.decide([tap(2), ours], at: 5) == .move(ahead: [2]))
+        for index in 0..<10 { precondition(order.decide([tap(1, id: 7), ours], ours: 5, at: Double(index) * 0.5) == .move(ahead: [1])) }
+        precondition(order.decide([tap(2), ours], ours: 5, at: 5) == .move(ahead: [2]))
+        // Another tool between the two, and ours turned off by macOS.
+        precondition(EventTapOrder.ahead([tap(1, id: 7), tap(2), ours], of: 5) == [1, 2])
+        precondition(EventTapOrder.ahead([tap(2), tap(1, keeps: false, id: 5)], of: 5).isEmpty)
     }
 
     static func checkShrinkLeaves() {

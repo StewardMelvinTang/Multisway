@@ -4,7 +4,7 @@ import OSLog
 
 /// Resize from anywhere: with the move-from-anywhere keys held (`PointerMoveChord`), a right-button
 /// drag inside a window resizes it from the edge or corner nearest the grab (`PointerResize`).
-/// Escape puts the window back. The tap is installed only while the setting is on.
+/// Escape puts the window back (`DragKeys`). The tap is installed only while the setting is on.
 ///
 /// The right-button events of a claimed gesture are held back while the window is looked up. If no
 /// window can be resized there (an app the user left alone, a fixed-size window, Multisway's own
@@ -26,11 +26,16 @@ final class PointerResizeMonitor {
     private var source: CFRunLoopSource?
     private var chord = PointerMoveChord.defaultChord
     private var allowed = false
-    private var pending: Pending?
-    private var active: UUID?
+    private var pending: Pending? { didSet { listenForKeys() } }
+    private var active: UUID? { didSet { listenForKeys() } }
     private var ownsButton = false
     private var latestPoint: CGPoint?
     private var resizeInFlight = false
+    private lazy var keys = DragKeys("PointerResize keys") { [weak self] key, _ in
+        guard key == kVK_Escape, let self else { return false }
+        self.cancel()
+        return true
+    }
 
     init(windows: WindowController, onEnd: @escaping () -> Void) {
         self.windows = windows
@@ -73,8 +78,13 @@ final class PointerResizeMonitor {
         removeTap()
     }
 
+    /// The keyboard matters only while a window is grabbed.
+    private func listenForKeys() {
+        keys.isOn = pending != nil || active != nil
+    }
+
     private func install() {
-        let types: [CGEventType] = [.rightMouseDown, .rightMouseDragged, .rightMouseUp, .keyDown]
+        let types: [CGEventType] = [.rightMouseDown, .rightMouseDragged, .rightMouseUp]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
         let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                           eventsOfInterest: mask, callback: { _, type, event, context in
@@ -149,11 +159,6 @@ final class PointerResizeMonitor {
             finish(at: point)
             if !allowed { removeTap() }
             return true
-        case .keyDown:
-            guard event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Escape),
-                  active != nil || pending != nil else { return false }
-            cancel()
-            return true
         default:
             return false
         }
@@ -166,8 +171,9 @@ final class PointerResizeMonitor {
         windows.beginPointerResize(token, at: point, windowNumber: windowNumber) { [weak self] accepted in
             guard let self, let current = self.pending, current.token == token else { return }
             guard accepted else { self.reject(token); return }
-            self.pending = nil
+            // Before `pending` goes, so the keys stay on.
             self.active = token
+            self.pending = nil
             if let latest = current.latest {
                 self.latestPoint = latest
                 self.flush()

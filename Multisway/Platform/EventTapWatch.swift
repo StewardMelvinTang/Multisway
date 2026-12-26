@@ -2,6 +2,20 @@ import CoreGraphics
 import Foundation
 import notify
 
+extension CFMachPort {
+    /// Whether an event waits at this tap for Multisway's answer.
+    var hasWaitingEvent: Bool {
+        var status = mach_port_status_t()
+        var count = mach_msg_type_number_t(MemoryLayout<mach_port_status_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &status) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                mach_port_get_attributes(mach_task_self_, CFMachPortGetPort(self), MACH_PORT_RECEIVE_STATUS, $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS && status.mps_msgcount > 0
+    }
+}
+
 /// Tells when any app adds an event tap (CoreGraphics' own notification, nothing polls), and reads the taps in the
 /// order macOS hands them events, for `EventTapOrder`.
 @MainActor
@@ -32,18 +46,25 @@ final class EventTapWatch {
         token = NOTIFY_TOKEN_INVALID
     }
 
-    /// The taps now installed, first in line first. Ours is this process's filtering session tap for exactly `mask`.
-    /// `clicks`: the events that make another tap matter.
-    static func taps(mask: CGEventMask, clicks: CGEventMask) -> [EventTapOrder.Tap] {
+    /// The taps now installed, first in line first. `clicks`: the events that make a tap matter.
+    static func taps(clicks: CGEventMask) -> [EventTapOrder.Tap] {
+        list().map { tap in
+            let filters = tap.tapPoint == .cgSessionEventTap && tap.options == .defaultTap && tap.enabled
+            return EventTapOrder.Tap(id: tap.eventTapID, pid: tap.tappingProcess,
+                                     canKeepClicks: filters && tap.eventsOfInterest & clicks != 0)
+        }
+    }
+
+    /// The numbers of this process's taps. A new tap doesn't tell its own: it is the one that wasn't there before.
+    static func own() -> Set<UInt32> {
+        Set(list().filter { $0.tappingProcess == ProcessInfo.processInfo.processIdentifier }.map(\.eventTapID))
+    }
+
+    private static func list() -> [CGEventTapInformation] {
         var count: UInt32 = 0
         guard CGGetEventTapList(0, nil, &count) == .success, count > 0 else { return [] }
         var list = [CGEventTapInformation](repeating: CGEventTapInformation(), count: Int(count) + 8)
         guard CGGetEventTapList(UInt32(list.count), &list, &count) == .success else { return [] }
-        let own = ProcessInfo.processInfo.processIdentifier
-        return list.prefix(Int(count)).map { tap in
-            let filters = tap.tapPoint == .cgSessionEventTap && tap.options == .defaultTap && tap.enabled
-            return EventTapOrder.Tap(pid: tap.tappingProcess, canKeepClicks: filters && tap.eventsOfInterest & clicks != 0,
-                                     isOurs: filters && tap.tappingProcess == own && tap.eventsOfInterest == mask)
-        }
+        return Array(list.prefix(Int(count)))
     }
 }

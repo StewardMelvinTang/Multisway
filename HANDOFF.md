@@ -149,6 +149,11 @@ Permission since macOS 27.3 (December 26, 2026): the names, the small window bes
 - It must never take the keyboard (the password field would stay empty) or lie on a sheet.
 - Not tried with a real grant yet: the whole way on 27.3 with a signed build, whether a running Multisway notices the change from some apps to all apps at once, and macOS 14 to 27.2.
 
+Keys (December 27, 2026): with **Move by dragging anywhere** or **Resize by right-dragging** on, an event tap that always stayed got every key typed in any app, just to find Escape and Return during a drag. Now `DragKeys` has a tap for keys only from the press to the release, or until Escape or Return is let go. The title-bar drag listens for Escape only once a window really moves with Shift held, or an edge between two windows is dragged. Before that its timer only asks macOS whether Escape, Shift or ⌘ is down. What to know before changing it:
+- No tap and no global monitor for keys outside a drag. The guide promises that.
+- A key tap ends in two steps, first off, then removed, and only when no key is in it (`DragKeys.end`). Switched off too early, the next key overtakes one that still waits. Removed too early, the waiting key is lost (measured on macOS 27.3).
+- The green button's tap is found by its number (`eventTapID`), not by what it listens to. The tap of **Move by dragging anywhere** listens to the same clicks.
+
 Displays without a layout of their own use Equal Halves (`LayoutLibrary.unassigned`, December 14, 2026); `LayoutLibrary.selectedID` is no longer a display fallback and is kept only for the one-time pin (`WorkspaceLibrary.pinUnassigned`, flag `unassignedDisplaysPinned`).
 
 The November 12 change set (brand icons, file split of `WindowController` and `MultiswayApp`, open at login, auto-joining stacks) is described in [HANDOFF-2026-11-12.md](HANDOFF-2026-11-12.md).

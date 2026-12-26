@@ -296,10 +296,11 @@ enum TitleBarTakeovers {
 /// working until Multisway's tap is created again. This decides when to do that.
 struct EventTapOrder {
     struct Tap: Equatable, Sendable {
+        /// macOS's number for it. Multisway has other taps that see the same clicks.
+        let id: UInt32
         let pid: Int32
         /// It can keep events from the taps after it, is on, sits at the same point (the session) and sees clicks.
         let canKeepClicks: Bool
-        let isOurs: Bool
     }
 
     enum Action: Equatable, Sendable {
@@ -322,15 +323,15 @@ struct EventTapOrder {
     private var answers = 0
     private var pausedUntil = -Double.infinity
 
-    /// The apps with a tap ahead of ours that could keep a click, each once; empty when ours isn't listed.
-    static func ahead(_ taps: [Tap]) -> [Int32] {
-        guard let ours = taps.firstIndex(where: \.isOurs) else { return [] }
+    /// The apps with a tap ahead of `ours` that could keep a click, each once; empty when `ours` isn't listed.
+    static func ahead(_ taps: [Tap], of ours: UInt32) -> [Int32] {
+        guard let ours = taps.firstIndex(where: { $0.id == ours && $0.canKeepClicks }) else { return [] }
         var seen: Set<Int32> = []
         return taps[..<ours].filter { $0.canKeepClicks && seen.insert($0.pid).inserted }.map(\.pid)
     }
 
-    mutating func decide(_ taps: [Tap], at now: Double) -> Action {
-        let ahead = Self.ahead(taps), own = taps.first(where: \.isOurs)?.pid
+    mutating func decide(_ taps: [Tap], ours: UInt32, at now: Double) -> Action {
+        let ahead = Self.ahead(taps, of: ours), own = taps.first { $0.id == ours }?.pid
         guard !ahead.isEmpty, now >= pausedUntil else { return .none }
         // Multisway's own taps (move from anywhere is created again after wake and display changes) don't answer.
         if ahead.contains(where: { $0 != own }) {

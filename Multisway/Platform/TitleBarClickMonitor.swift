@@ -46,6 +46,7 @@ final class TitleBarClickMonitor {
     private let windows: WindowController
     private let layout: () -> DisplayLayouts
     private var tap: CFMachPort?
+    private var tapNumber: UInt32?
     private var source: CFRunLoopSource?
     private var greenButton = false
     private var pending: Pending?
@@ -83,13 +84,13 @@ final class TitleBarClickMonitor {
     /// Creates the tap again at the head when a tap that could keep clicks from it is ahead. Called when an app adds a
     /// tap, and with `refresh` (an app came forward, wake, the menu).
     private func keepInFront() {
-        guard tap != nil else { return }
+        guard tap != nil, let tapNumber else { return }
         guard pending == nil, owned == nil else { orderCheckWaiting = true; return }
         orderCheckWaiting = false
         func names(_ pids: [Int32]) -> String {
             pids.map { NSRunningApplication(processIdentifier: $0)?.localizedName ?? "pid \($0)" }.joined(separator: ", ")
         }
-        switch order.decide(EventTapWatch.taps(mask: Self.mask, clicks: Self.mask), at: ProcessInfo.processInfo.systemUptime) {
+        switch order.decide(EventTapWatch.taps(clicks: Self.mask), ours: tapNumber, at: ProcessInfo.processInfo.systemUptime) {
         case .none:
             break
         case .move(let ahead):
@@ -116,6 +117,7 @@ final class TitleBarClickMonitor {
 
     @discardableResult
     private func install() -> Bool {
+        let others = EventTapWatch.own()
         let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                         eventsOfInterest: Self.mask, callback: { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
@@ -134,6 +136,7 @@ final class TitleBarClickMonitor {
             return false
         }
         self.tap = tap
+        tapNumber = EventTapWatch.own().subtracting(others).first
         self.source = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         return true
@@ -144,6 +147,7 @@ final class TitleBarClickMonitor {
         if let tap { CFMachPortInvalidate(tap) }
         source = nil
         tap = nil
+        tapNumber = nil
     }
 
     /// True to keep the event from the app.
