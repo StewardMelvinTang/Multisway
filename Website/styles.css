@@ -71,7 +71,7 @@
   --btn-bottom: #2450B2;
   --btn-edge: #1C4192;      /* the darker lip the button rests on */
   --btn-rim: rgba(255, 255, 255, 0.4);
-  --btn-shine: rgba(255, 255, 255, 0.37);
+  --btn-shine: rgba(255, 255, 255, 0.47);
   --btn-shine-low: rgba(255, 255, 255, 0.056);
   --btn-shade: rgba(14, 40, 120, 0.3);
   --btn-glow: rgba(47, 99, 204, 0.5);
@@ -165,7 +165,7 @@
     --btn-bottom: #4A7EE0;
     --btn-edge: #2C57B2;
     --btn-rim: rgba(255, 255, 255, 0.48);
-    --btn-shine: rgba(255, 255, 255, 0.5);
+    --btn-shine: rgba(255, 255, 255, 0.6);
     --btn-shine-low: rgba(255, 255, 255, 0.08);
     --btn-shade: rgba(30, 70, 170, 0.34);
     --btn-glow: rgba(106, 155, 242, 0.2);
@@ -176,7 +176,7 @@
     --ghost-edge: rgba(0, 0, 0, 0.6);
     --ghost-stroke: rgba(255, 255, 255, 0.12);
     --ghost-rim: rgba(255, 255, 255, 0.19);
-    --ghost-shine: rgba(255, 255, 255, 0.16);
+    --ghost-shine: rgba(255, 255, 255, 0.2);
     --ghost-shine-low: rgba(255, 255, 255, 0.024);
     --ghost-glow: rgba(0, 0, 0, 0.6);
     --window: #16233A;
@@ -335,16 +335,15 @@ kbd i[data-down] {
   transition: transform 120ms ease, box-shadow 120ms ease, filter 150ms ease;
 }
 
-/* The reflection: a band of light, brightest at the rim, that ends in a soft edge just above the middle of the
-   text. It lies over the button's colour and under its words. */
+/* The reflection: light from above, brightest at the rim. It has the button's own shape and fades to nothing on the
+   way down, so that no edge of it shows as a line. It lies over the button's colour and under its words. */
 .button::before {
   content: "";
   position: absolute;
-  inset: 1.5px 3px auto;
+  inset: 1.5px 2px;
   z-index: -1;
-  height: 42%;
-  border-radius: 999px 999px 14px 14px / 999px 999px 9px 9px;
-  background: linear-gradient(180deg, var(--btn-shine), var(--btn-shine-low) 72%);
+  border-radius: inherit;
+  background: linear-gradient(180deg, var(--btn-shine), var(--btn-shine-low) 29%, color-mix(in srgb, var(--btn-shine-low) 35%, transparent) 43%, transparent 60%);
   pointer-events: none;
 }
 
@@ -373,7 +372,7 @@ kbd i[data-down] {
   text-shadow: none;
 }
 
-.button-ghost::before { background: linear-gradient(180deg, var(--ghost-shine), var(--ghost-shine-low) 85%); }
+.button-ghost::before { background: linear-gradient(180deg, var(--ghost-shine), var(--ghost-shine-low) 40%, transparent 72%); }
 .button-ghost::after { display: none; }
 .button-ghost:active { box-shadow: 0 4px 10px -6px var(--ghost-glow), 0 0 0 var(--ghost-edge), inset 0 0 0 1px var(--ghost-stroke), inset 0 1px 0 var(--ghost-rim); }
 
