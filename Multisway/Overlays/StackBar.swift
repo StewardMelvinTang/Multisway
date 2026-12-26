@@ -567,9 +567,11 @@ private final class StackPill: NSObject {
     private var pillFrame = CGRect.zero
     private var fadeStarted: TimeInterval?
     /// Room around the pill for its shadow. The one macOS draws around lit glass (`StackPanel.litGlass`)
-    /// reaches further, most of all below a docked pill. With a touch screen there is no shadow (`StackBarModel.shadowless`),
-    /// and while an open pill moves, its panel takes a finger's taps in this room, so it stays small.
-    private var shadowMargin: CGFloat { model.surface == .glass && !TouchScreens.connected ? 46 : 14 }
+    /// reaches further, most of all below a docked pill. With a touch screen, while an open pill moves, its panel takes
+    /// a finger's taps in this room, so it stays small: only the pill's own shadow (`PillShadow`) fits.
+    private var shadowMargin: CGFloat { model.surface == .glass && !TouchScreens.connected ? 46 : PillShadow.reach }
+    /// With a touch screen: the pill's shadow, in a panel under the pill's.
+    private var shadow: PillShadow?
 
     var isVisible: Bool { panel?.isVisible == true }
     /// The window this panel was last ordered directly above: the stack's selected window.
@@ -584,6 +586,7 @@ private final class StackPill: NSObject {
         guard covered != hidden, let panel else { return }
         covered = hidden
         panel.alphaValue = hidden ? 0 : 1
+        shadow?.alpha = panel.alphaValue
         if !hidden { fadeStarted = nil }
         updateMousePassThrough()
         #if DEBUG
@@ -756,7 +759,10 @@ private final class StackPill: NSObject {
         if showing {
             if !MotionPreference.reduce {
                 fadeStarted = CACurrentMediaTime()
-                if !covered { window.alphaValue = 0.70 }
+                if !covered {
+                    window.alphaValue = 0.70
+                    shadow?.alpha = 0.70
+                }
                 #if DEBUG
                 StackPanelTrace.note("fade-in from 0.70")
                 #endif
@@ -769,6 +775,7 @@ private final class StackPill: NSObject {
         } else if !picking {
             order(above: snapshot.anchor, showing: showing)
         }
+        orderShadow()
         startMotion()
         updateProximity(at: NSEvent.mouseLocation)
     }
@@ -822,6 +829,7 @@ private final class StackPill: NSObject {
         }
         if panel.level.rawValue < NSWindow.Level.floating.rawValue {
             panel.level = .floating
+            orderShadow()
             #if DEBUG
             StackPanelTrace.note("float through the switch")
             #endif
@@ -859,6 +867,7 @@ private final class StackPill: NSObject {
         } else if showing {
             panel.orderFrontRegardless()
         }
+        orderShadow()
     }
 
     /// Moves the highlight to `id` straight away, before the app has confirmed the switch.
@@ -911,6 +920,7 @@ private final class StackPill: NSObject {
         if panel?.isVisible == true { StackPanelTrace.note("hide (order out)") }
         #endif
         panel?.orderOut(nil)
+        shadow?.hide()
         finishFade()
         if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
@@ -926,6 +936,8 @@ private final class StackPill: NSObject {
         hide()
         panel?.close()
         panel = nil
+        shadow?.close()
+        shadow = nil
     }
 
     func restoreDismissed() {
@@ -972,9 +984,10 @@ private final class StackPill: NSObject {
 
     // MARK: Files dragged onto the tabs
 
-    /// One drag of files over this pill or tab bar.
+    /// One drag of files, or of something that only passes through (`TabStrip.DragContent`), over this pill or tab bar.
     private struct DropSession {
         let sequence: Int
+        /// The dragged files. Empty for a drag that passes through.
         let urls: [URL]
         /// Whether each app (by process) can open every dragged file, worked out once per drag.
         var opens: [pid_t: Bool] = [:]
@@ -1051,6 +1064,29 @@ private final class StackPill: NSObject {
         guard let panel else { return }
         let level: NSWindow.Level = floatsOverCatcher ? TouchCatcher.pillLevel : picking || switchHold != nil ? .floating : .normal
         if panel.level != level { panel.level = level }
+        orderShadow()
+    }
+
+    /// Keeps the shadow's panel directly under the pill's, whatever ordered or raised that one.
+    private func orderShadow() {
+        guard let shadow, let panel else { return }
+        if panel.isVisible, !tabBar, TouchScreens.connected { shadow.order(below: panel) } else { shadow.hide() }
+    }
+
+    /// Draws the shadow under the pill as `layoutPanel` has just placed it, in a panel that covers `room`.
+    private func layoutShadow(in room: CGRect) {
+        guard TouchScreens.connected else {
+            shadow?.close()
+            shadow = nil
+            return
+        }
+        let isNew = shadow == nil
+        let shadow = shadow ?? PillShadow()
+        self.shadow = shadow
+        shadow.draw(RoundedRectangle(cornerRadius: model.pillRadius), at: pillFrame, in: room, opacity: model.castShadow)
+        guard isNew else { return }
+        shadow.alpha = panel?.alphaValue ?? 1
+        orderShadow()
     }
 
     /// A tap, click or scroll landed somewhere else while a finger had this pill open (`TouchCatcher`).
@@ -1465,7 +1501,7 @@ private final class StackPill: NSObject {
 
     /// True when the app of the tab's window can open every dragged file.
     private func opens(_ index: Int) -> Bool {
-        guard var session = dropSession, let choice = model.snapshot?.choices[safe: index] else { return false }
+        guard var session = dropSession, !session.urls.isEmpty, let choice = model.snapshot?.choices[safe: index] else { return false }
         if let known = session.opens[choice.pid] { return known }
         var result = false
         if let app = NSRunningApplication(processIdentifier: choice.pid)?.bundleURL?.resolvingSymlinksInPath().path {
@@ -1483,7 +1519,10 @@ private final class StackPill: NSObject {
         if dropSession?.sequence != info.draggingSequenceNumber {
             let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
                                                            options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-            guard !urls.isEmpty else { dragEnded(); return [] }
+            guard TabStrip.content(files: urls.count, types: info.draggingPasteboard.types?.map(\.rawValue) ?? []) != .nothing else {
+                dragEnded()
+                return []
+            }
             springWork?.cancel()
             dropSession = DropSession(sequence: info.draggingSequenceNumber, urls: urls)
             if !tabBar { setExpanded(true) }
@@ -1664,6 +1703,7 @@ private final class StackPill: NSObject {
         }
         suppressClick = true
         model.lifted = choice.id
+        model.pulledOut = true
         lift.begin(.init(zone: snapshot.zone, window: choice.id, title: choice.title, icon: model.icons[choice.pid],
                          home: press, byFinger: pressByFinger), at: pointer) { [weak self] in
             guard let self else { return }
@@ -1679,6 +1719,7 @@ private final class StackPill: NSObject {
         let release = gesture.release
         let lifted = pressedChoice?.id
         pressedChoice = nil
+        model.pulledOut = false
         switch release {
         case .drop:
             // The dropped window is focused in its new zone: the pill's own doing.
@@ -1709,6 +1750,7 @@ private final class StackPill: NSObject {
         gesture = nil
         pressedChoice = nil
         model.lifted = nil
+        model.pulledOut = false
         removePressMonitor()
     }
 
@@ -1732,6 +1774,7 @@ private final class StackPill: NSObject {
         panel.allowsKey = true
         // A non-activating panel can take the keyboard without bringing Multisway forward.
         panel.makeKeyAndOrderFront(nil)
+        orderShadow()
         pickMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.picking, event.window === self.panel else { return event }
             self.handlePickerKey(event)
@@ -1760,6 +1803,7 @@ private final class StackPill: NSObject {
                 // Give the keyboard back to the app the user was in, and keep the pill on screen.
                 panel.orderOut(nil)
                 panel.orderFrontRegardless()
+                orderShadow()
             }
         }
         onNeedsOrder?()
@@ -1906,9 +1950,10 @@ private final class StackPill: NSObject {
         }))
         // The panel owns geometry. Don't let SwiftUI's changing ideal size also resize it.
         host.sizingOptions = []
-        // Files dragged from Finder or any app: spring-loading and drops on a tab.
+        // Files dragged from Finder or any app: spring-loading and drops on a tab. Pictures out of a web page and
+        // promised files: spring-loading only.
         host.drops = self
-        host.registerForDraggedTypes([.fileURL])
+        host.registerForDraggedTypes([.fileURL] + TabStrip.passingTypes.map { NSPasteboard.PasteboardType($0) })
         window.contentView = host
         panel = window
         return window
@@ -2168,7 +2213,10 @@ private final class StackPill: NSObject {
         model.docking = abs(dockProgress)
         if let fadeStarted {
             let t = min(max((time - fadeStarted) / 0.20, 0), 1)
-            if !covered { panel?.alphaValue = 0.70 + 0.30 * t * t * (3 - 2 * t) }
+            if !covered {
+                panel?.alphaValue = 0.70 + 0.30 * t * t * (3 - 2 * t)
+                shadow?.alpha = panel?.alphaValue ?? 1
+            }
             if t == 1 { finishFade() }
         }
         if previousExpansion != model.expansion || previousDock != dockProgress || previousTouch != model.touch { layoutPanel() }
@@ -2183,7 +2231,10 @@ private final class StackPill: NSObject {
 
     private func finishFade() {
         fadeStarted = nil
-        if !covered { panel?.alphaValue = 1 }
+        if !covered {
+            panel?.alphaValue = 1
+            shadow?.alpha = 1
+        }
     }
 
     private func stopMotion() {
@@ -2274,8 +2325,8 @@ private final class StackPill: NSObject {
         // that window. Moving, it takes the larger panel again.
         let compact = TouchScreens.connected && isStill
         if model.shadowless != TouchScreens.connected { model.shadowless = TouchScreens.connected }
-        let canvas = compact ? aligned
-            : CGRect(x: envelope.minX, y: envelope.minY, width: right - envelope.minX, height: top - envelope.minY)
+        let room = CGRect(x: envelope.minX, y: envelope.minY, width: right - envelope.minX, height: top - envelope.minY)
+        let canvas = compact ? aligned : room
         pillFrame = aligned
         model.size = aligned.size
         model.canvas = canvas.size
@@ -2290,6 +2341,7 @@ private final class StackPill: NSObject {
             }
         }
         compactPanel = compact
+        layoutShadow(in: room)
         updateMousePassThrough()
     }
 }
@@ -2418,6 +2470,9 @@ private final class StackBarModel {
     var dropTarget: DropTarget?
     /// The tab whose window is being dragged to another zone: dimmed.
     var lifted: WindowID?
+    /// A tab was dragged out during this press, and the button is still down. The tab may be back over its own
+    /// place, where nothing is lifted: still no × comes up under the pointer.
+    var pulledOut = false
     /// When each tab shows its ×, and the tab whose × is under the pointer.
     var closeButtons = CloseButtonsPreference.Mode.hover
     var hoveringClose: WindowID?
@@ -2442,11 +2497,9 @@ private final class StackBarModel {
     }
 
     func showsClose(_ id: WindowID, hovered: WindowID?) -> Bool {
-        switch closeButtons {
-        case .off: false
-        case .hover: hovered == id || hoveringClose == id
-        case .always: true
-        }
+        closeButtons != .off && TabStrip.showsClose(always: touchOpen || closeButtons == .always,
+                                                    hovered: hovered == id || hoveringClose == id,
+                                                    isLifted: lifted == id, anyLifted: lifted != nil || pulledOut)
     }
 
     struct DropTarget: Equatable {
@@ -2480,9 +2533,11 @@ private final class StackBarModel {
     var buttonDisc: CGFloat { min(close - 6 * scale, 22 * scale) }
     var titleOpacity: Double { Double(min(max((expansion - 0.25) / 0.55, 0), 1)) }
     /// The pill's own shadow; a plain pill gets a fainter one the clearer it is. (macOS adds one around lit
-    /// glass.) None while a touch screen is connected (`shadowless`): the panel is then the pill's own size
-    /// at rest and would cut it off, and the glass is cut to its shape for the same reason.
-    var shadowOpacity: Double { shadowless ? 0 : 0.22 * (surface == .plain ? tint : 1) }
+    /// glass.) While a touch screen is connected the panel is the pill's own size at rest and would cut it off, so
+    /// the pill's panel draws none (`shadowless`) and a panel under it does (`PillShadow`). The glass is cut to its
+    /// shape for the same reason.
+    var castShadow: Double { 0.22 * (surface == .plain ? tint : 1) }
+    var shadowOpacity: Double { shadowless ? 0 : castShadow }
     /// Glass is a capsule, like the system's own controls; the others keep small corners.
     var pillRadius: CGFloat { surface == .glass ? horizontal.height / 2 : 9 * scale }
     /// The corners of what lies in the pill, 3 pt inside it.
@@ -2502,7 +2557,7 @@ private struct StackBarContent: View {
     var onTouchMenu: (WindowID) -> Void = { _ in }
     @State private var hovered: WindowID?
     @Environment(\.displayScale) private var displayScale
-    private static let shadowReach: CGFloat = 14
+    private static let shadowReach = PillShadow.reach
 
     var body: some View {
         Group {
@@ -2565,7 +2620,7 @@ private struct StackBarContent: View {
             if model.shadowOpacity > 0 {
                 // Only the shadow: the shape itself is cut out, so the translucent pill shows what is behind it.
                 shape.fill(Color.black)
-                    .shadow(color: .black.opacity(model.shadowOpacity), radius: 7, y: 2)
+                    .shadow(color: .black.opacity(model.shadowOpacity), radius: PillShadow.radius, y: PillShadow.down)
                     .mask {
                         Rectangle().padding(-Self.shadowReach)
                             .overlay { shape.blendMode(.destinationOut) }
@@ -2704,7 +2759,7 @@ private struct StackBarContent: View {
         let touchOpen = model.touchOpen && model.closeButtons != .off
         let touchTarget = touchOpen ? TouchPill.closeTarget(in: CGSize(width: width, height: rowHeight), scale: scale) : nil
         let closeShown = model.expansion >= 0.75
-            && (touchOpen ? touchTarget != nil : model.showsClose(choice.id, hovered: model.pointerTab ?? hovered))
+            && (!touchOpen || touchTarget != nil) && model.showsClose(choice.id, hovered: model.pointerTab ?? hovered)
         let closeOrigin = StackBarModel.pillCloseOrigin(rowHeight: rowHeight, scale: scale, expansion: model.expansion)
         return Button {
             onSelect(choice.id)
@@ -2916,7 +2971,7 @@ private struct TabBarContent: View {
         let dividerOpacity = hasNext ? 1 - max(weight, emphasis(index + 1, selected: false)) : 0
         // After a touch, every tab shows its ×, with a target as large as the bar allows (`TouchPill`).
         let touchOpen = model.touchOpen && model.closeButtons != .off
-        let closeShown = width >= 70 && (touchOpen || model.showsClose(choice.id, hovered: hovered))
+        let closeShown = width >= 70 && model.showsClose(choice.id, hovered: hovered)
         return Button {
             onSelect(choice.id)
         } label: {

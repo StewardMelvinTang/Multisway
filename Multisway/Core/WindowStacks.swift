@@ -520,6 +520,28 @@ enum StackCover {
         return window(of: placed).map { TabAnchor(number: $0, isSelection: false) }
     }
 
+    /// The member that is seen in a stack once `leaving` is dragged out of it: the front-most other one on screen
+    /// (`onScreen`: front to back, read before the window leaves). One window that looks like `leaving` (its app, its
+    /// frame) is passed over: that is the one going. Two windows of one app at one frame look the same here, so that
+    /// app is asked which one it has in front (`inFront`). Without an answer `next`, the tab after it, wins when it is
+    /// one of them. Also `next` when no other member is on screen.
+    static func memberBehind(_ leaving: WindowID, in stack: Stack, onScreen: [(pid: Int32, frame: CGRect)],
+                             next: WindowID?, inFront: (Int32) -> WindowID? = { _ in nil }) -> WindowID? {
+        let going = stack.members.first { $0.id == leaving }
+        var passedOver = false
+        for window in onScreen {
+            func shows(_ member: Member) -> Bool {
+                member.pid == window.pid && member.frame.matchesWindowFrame(window.frame, tolerance: 4)
+            }
+            if !passedOver, going.map(shows) == true { passedOver = true; continue }
+            let seen = stack.members.filter { $0.id != leaving && !$0.isResized && shows($0) }
+            guard let first = seen.first else { continue }
+            if seen.count > 1, let front = inFront(window.pid), seen.contains(where: { $0.id == front }) { return front }
+            return seen.contains { $0.id == next } ? next : first.id
+        }
+        return next
+    }
+
     /// The window server number of the window a stack's tabs sit just above, and whether it is the stack's
     /// selected window (a switch waits for that one to land before the tabs go back to the normal level).
     struct TabAnchor: Equatable, Sendable {

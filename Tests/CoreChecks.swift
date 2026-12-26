@@ -21,6 +21,7 @@ struct CoreChecks {
         checkZoneSplit()
         checkCombineZones()
         checkStackCover()
+        checkMemberBehind()
         checkTabAnchor()
         checkMergeRejoin()
         checkPressTarget()
@@ -1667,6 +1668,38 @@ struct CoreChecks {
         precondition(!ZoneSplitSide.below.blocks(minimum: CGSize(width: 0, height: 508), in: upperHalf))
     }
 
+    /// The selected window is dragged out of its stack: the tab of the window that shows then is marked, not
+    /// simply the next tab.
+    static func checkMemberBehind() {
+        let zone = CGRect(x: 0, y: 30, width: 700, height: 800), full = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let safari = WindowID(), notes = WindowID(), mail = WindowID(), mail2 = WindowID()
+        func stack(_ members: [StackCover.Member]) -> StackCover.Stack { .init(selected: safari, members: members) }
+        let all: [StackCover.Member] = [.init(id: safari, pid: 1, frame: zone), .init(id: notes, pid: 2, frame: zone), .init(id: mail, pid: 3, frame: zone)]
+        // Mail was used before Safari, so it lies behind it, though Notes is the next tab.
+        precondition(StackCover.memberBehind(safari, in: stack(all), onScreen: [(1, zone), (3, zone), (2, zone)], next: notes) == mail)
+        precondition(StackCover.memberBehind(safari, in: stack(all), onScreen: [(1, zone), (2, zone), (3, zone)], next: notes) == notes)
+        // Other windows in front don't count, nor does a member that was maximized or taken elsewhere.
+        precondition(StackCover.memberBehind(safari, in: stack(all), onScreen: [(9, full), (1, zone), (9, zone), (3, zone)], next: notes) == mail)
+        var away = all
+        away[2].isResized = true
+        precondition(StackCover.memberBehind(safari, in: stack(away), onScreen: [(1, zone), (3, zone), (2, zone)], next: notes) == notes)
+        // Another window of the same app at the same frame is not the one leaving.
+        let twins: [StackCover.Member] = [.init(id: safari, pid: 1, frame: zone), .init(id: notes, pid: 2, frame: zone), .init(id: mail, pid: 1, frame: zone)]
+        precondition(StackCover.memberBehind(safari, in: stack(twins), onScreen: [(1, zone), (1, zone), (2, zone)], next: notes) == mail)
+        // Two windows of one app behind it look the same: that app says which one is in front. Without an answer it is
+        // the next tab if it is one of them.
+        let pair: [StackCover.Member] = [.init(id: safari, pid: 1, frame: zone), .init(id: mail, pid: 3, frame: zone), .init(id: mail2, pid: 3, frame: zone)]
+        let behind: [(pid: Int32, frame: CGRect)] = [(1, zone), (3, zone), (3, zone)]
+        precondition(StackCover.memberBehind(safari, in: stack(pair), onScreen: behind, next: mail2) == mail2)
+        precondition(StackCover.memberBehind(safari, in: stack(pair), onScreen: behind, next: mail2) { $0 == 3 ? mail : nil } == mail)
+        precondition(StackCover.memberBehind(safari, in: stack(pair), onScreen: behind, next: mail2) { _ in notes } == mail2)
+        // It is asked only then.
+        precondition(StackCover.memberBehind(safari, in: stack(all), onScreen: [(1, zone), (3, zone)], next: notes) { _ in preconditionFailure() } == mail)
+        // Nothing else on screen (another Space, hidden), or nothing else in the stack.
+        precondition(StackCover.memberBehind(safari, in: stack(all), onScreen: [(1, zone)], next: notes) == notes)
+        precondition(StackCover.memberBehind(safari, in: stack([all[0]]), onScreen: [(1, zone)], next: nil) == nil)
+    }
+
     static func checkStackCover() {
         // Zone A: Notes (selected, pid 1) in front of a hidden Finder window (pid 2). Zone B: another Finder.
         let zoneA = CGRect(x: 0, y: 30, width: 1504, height: 1604), zoneB = CGRect(x: 1504, y: 30, width: 1504, height: 1604)
@@ -1941,6 +1974,23 @@ struct CoreChecks {
     }
 
     static func checkTabStrip() {
+        // Files can be dropped on a tab. A picture out of a web page (a promise, an address and the picture, as Safari and
+        // Chrome send it) or a promised file only passes through. Links and text do nothing.
+        let picture = ["com.apple.pasteboard.promised-file-url", "com.apple.pasteboard.promised-file-content-type", "public.url", "public.tiff"]
+        precondition(TabStrip.content(files: 2, types: ["public.file-url"]) == .files)
+        precondition(TabStrip.content(files: 1, types: ["public.file-url", "public.tiff"]) == .files)
+        precondition(TabStrip.content(files: 0, types: picture) == .passingThrough)
+        precondition(TabStrip.content(files: 0, types: ["public.png"]) == .passingThrough)
+        precondition(TabStrip.content(files: 0, types: ["com.apple.NSFilePromiseItemMetaData"]) == .passingThrough)
+        precondition(TabStrip.content(files: 0, types: ["public.url", "public.url-name", "public.utf8-plain-text"]) == .nothing)
+        precondition(TabStrip.content(files: 0, types: []) == .nothing)
+        // The × of a tab: gone from the one being dragged out, whatever the setting, and none comes up on the way.
+        precondition(TabStrip.showsClose(always: false, hovered: true, isLifted: false, anyLifted: false))
+        precondition(!TabStrip.showsClose(always: false, hovered: false, isLifted: false, anyLifted: false))
+        precondition(!TabStrip.showsClose(always: false, hovered: true, isLifted: true, anyLifted: true))
+        precondition(!TabStrip.showsClose(always: true, hovered: true, isLifted: true, anyLifted: true))
+        precondition(!TabStrip.showsClose(always: false, hovered: true, isLifted: false, anyLifted: true))
+        precondition(TabStrip.showsClose(always: true, hovered: false, isLifted: false, anyLifted: true))
         // Three tabs of 100 pt starting at 10.
         precondition(TabStrip.index(at: 9.9, start: 10, step: 100, count: 3) == nil)
         precondition(TabStrip.index(at: 10, start: 10, step: 100, count: 3) == 0)

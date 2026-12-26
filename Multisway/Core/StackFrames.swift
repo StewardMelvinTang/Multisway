@@ -305,6 +305,35 @@ enum TabStrip {
         return index < count ? index : nil
     }
 
+    /// What a drag over the tabs carries.
+    enum DragContent: Equatable, Sendable {
+        /// Files on disk: a tab whose app can open them takes them.
+        case files
+        /// A picture out of a web page, or a file its app writes only where it is dropped (a file promise). There is
+        /// nothing a tab could open, so none takes it. Resting on a tab still brings its window forward, and the drag
+        /// goes on into that window.
+        case passingThrough
+        case nothing
+    }
+
+    /// The pasteboard types of drags that only pass through. Browsers put the picture itself and a file promise on the
+    /// pasteboard, never a file. Links and text carry none of these, so the tabs don't react to them.
+    static let passingTypes = ["public.tiff", "public.png", "public.jpeg",
+                               "com.apple.pasteboard.promised-file-url", "com.apple.pasteboard.promised-file-content-type",
+                               "com.apple.NSFilePromiseItemMetaData", "Apple files promise pasteboard type"]
+
+    static func content(files: Int, types: [String]) -> DragContent {
+        if files > 0 { return .files }
+        return types.contains(where: passingTypes.contains) ? .passingThrough : .nothing
+    }
+
+    /// Whether a tab shows its ×. The tab being dragged out has none, and while one is dragged none comes up under
+    /// the pointer. `always` is the setting Close buttons: Always; a finger's touch shows every one as well.
+    static func showsClose(always: Bool, hovered: Bool, isLifted: Bool, anyLifted: Bool) -> Bool {
+        if isLifted { return false }
+        return always || (hovered && !anyLifted)
+    }
+
     /// How long a drag rests on a tab before its window is raised: the system's spring-loading delay
     /// (`com.apple.springing.delay`, set in System Settings → Accessibility → Pointer Control) when it
     /// is set, else half a second, kept between 0.2 and 1.5 s.
