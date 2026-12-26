@@ -136,6 +136,8 @@ Switching while Settings is open (`feature/version-1.0`, December 23, 2026): mac
 
 Docked pill (`feature/version-1.0`, December 24, 2026): its tabs started at the pill's left edge and left 8 pt free on the right (times the size setting). `TouchPill.tabs` now gives them the same room on both sides; drawing, clicks, file drops and each tab's × all go by it.
 
+Closing by touch (`feature/version-1.0`, December 24, 2026): on a pill opened by a finger each app's × took 36 pt at the end of its cell, however narrow the cell. With many apps in a narrow zone (8 in 504 pt, 5 in 341 pt) it lay over the icon, and a tap meant for the app closed its window. On a docked pill with rows lower than 36 pt it reached into the next row and closed that app's window. `TouchPill.closeTarget` leaves the × out unless the app keeps 36 pt beside it (**Close Window** stays in the app's menu) and makes it no higher than its row. After the tap that opened the pill, or showed the tabs' ×, a × takes no tap for 0.5 s (`TouchPill.State.takesClose`): the second tap of a double tap landed on one that had only just appeared. Checked with simulated taps on every third point of every app, not yet with a finger.
+
 Displays without a layout of their own use Equal Halves (`LayoutLibrary.unassigned`, December 14, 2026); `LayoutLibrary.selectedID` is no longer a display fallback and is kept only for the one-time pin (`WorkspaceLibrary.pinUnassigned`, flag `unassignedDisplaysPinned`).
 
 The November 12 change set (brand icons, file split of `WindowController` and `MultiswayApp`, open at login, auto-joining stacks) is described in [HANDOFF-2026-11-12.md](HANDOFF-2026-11-12.md).

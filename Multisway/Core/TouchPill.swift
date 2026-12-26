@@ -20,6 +20,8 @@ enum TouchPill {
     /// A touch on an app's button this soon after the touch that opened the pill is that same tap
     /// (the pill's background and the app's button can both see it).
     static let sameTap: Double = 0.35
+    /// Two taps this close together are a double tap (macOS's own default for a double click).
+    static let doubleTap: Double = 0.5
     /// A finger held still this long on an app opens its menu.
     static let longPress: Double = 0.5
     /// A finger moving this far is a drag, as with the mouse (the pill moves from 4 pt).
@@ -75,6 +77,14 @@ enum TouchPill {
         let along = max(0, (vertical ? size.height : size.width) - 2 * metrics.control - 2 * inset)
         return Tabs(start: inset, step: min(vertical ? metrics.row : metrics.tab, along / CGFloat(max(1, count))),
                     side: vertical ? inset : 0, across: vertical ? size.width - 2 * inset : metrics.row)
+    }
+
+    /// The side of an app's × target on the open pill, at the end of the app's `cell`, or nil without room for it. The
+    /// app keeps as wide a target beside its ×, its icon included: over the icon, a tap meant for the app closed its
+    /// window. Where many apps make a docked pill's rows low, the × is no higher than its row: over the next row, it
+    /// closed that app's window.
+    static func closeTarget(in cell: CGSize, scale: CGFloat) -> CGFloat? {
+        cell.width >= 2 * target + 2 * scale ? min(target, cell.height) : nil
     }
 
     /// Whether a pill opened by a finger stays open. Times are seconds on one clock (uptime).
@@ -153,6 +163,13 @@ enum TouchPill {
         func isOpeningTap(at time: Double) -> Bool {
             guard isOpen, let openedAt else { return false }
             return time - openedAt < sameTap
+        }
+
+        /// Whether a × takes a finger's tap yet. The first tap of a double tap opened the pill, or showed the tabs' ×,
+        /// and the second one can land on a × that has only just appeared there: it would close a window.
+        func takesClose(at time: Double) -> Bool {
+            guard isOpen, let openedAt else { return true }
+            return time - openedAt >= doubleTap
         }
 
         /// When it shrinks unless touched again; nil while closed or while a finger is down.

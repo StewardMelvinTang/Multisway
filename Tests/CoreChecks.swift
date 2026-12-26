@@ -709,6 +709,30 @@ struct CoreChecks {
                                      metrics: TouchPill.metrics(scale: 1, expansion: 0, touch: 0), scale: 1)
         precondition(crowded == TouchPill.Tabs(start: 4, step: 20, side: 0, across: 30))
 
+        // An app's × by touch: only where the app keeps as wide a target beside it. (With 8 apps in a 504 pt zone, or 5 in
+        // 341 pt, it lay over the icon, and a tap on the icon closed the window.)
+        precondition(TouchPill.closeTarget(in: CGSize(width: 176, height: 44), scale: 1) == 36)
+        precondition(TouchPill.closeTarget(in: CGSize(width: 82.4, height: 44), scale: 1) == 36)
+        for cell in [34.3, 49.8, 51.5, 68.2, 73.9] as [CGFloat] {
+            precondition(TouchPill.closeTarget(in: CGSize(width: cell, height: 44), scale: 1) == nil)
+        }
+        for scale in [0.8, 0.9, 1, 1.35] as [CGFloat] {
+            for width in stride(from: 30 as CGFloat, through: 180, by: 0.5) {
+                guard let target = TouchPill.closeTarget(in: CGSize(width: width, height: 44), scale: scale) else { continue }
+                let left = width - 2 * scale - target
+                precondition(target == TouchPill.target && left >= TouchPill.target && left >= 25 * scale) // the icon ends at 25
+            }
+        }
+        // On a docked pill's low rows it is no higher than its row. (It reached into the next one and closed that app's window.)
+        precondition(TouchPill.closeTarget(in: CGSize(width: 176, height: 27.5), scale: 1) == 27.5)
+        // A double tap on the closed pill, or on a tab: the × that has just appeared under the finger takes no tap yet.
+        var twice = TouchPill.State()
+        precondition(twice.takesClose(at: 5))
+        twice.open(at: 10)
+        precondition(!twice.takesClose(at: 10.12) && !twice.takesClose(at: 10.45) && twice.takesClose(at: 10.6))
+        twice.close()
+        precondition(twice.takesClose(at: 10.3))
+
         // Opened at 10: it shrinks after 4 s with no touch; each touch starts that over.
         var state = TouchPill.State()
         precondition(state.deadline == nil && !state.shouldClose(at: 100))

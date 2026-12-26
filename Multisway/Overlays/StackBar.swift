@@ -1583,9 +1583,9 @@ private final class StackPill: NSObject {
         let along = tabs.start + tabs.step * CGFloat(index)
         let cell = CGPoint(x: model.origin.x + (vertical ? tabs.side : along), y: model.origin.y + (vertical ? along : tabs.side))
         if model.touchOpen {
-            // At the cell's end, a finger's size (`TabContent`).
+            // At the cell's end, a finger's size, where there is room for it (`TabContent`).
             let width = vertical ? tabs.across : tabs.step
-            let target = TouchPill.target
+            guard let target = TouchPill.closeTarget(in: CGSize(width: width, height: rowHeight), scale: model.scale) else { return nil }
             return CGRect(x: cell.x + width - 2 * model.scale - target, y: cell.y + (rowHeight - target) / 2,
                           width: target, height: target)
         }
@@ -1862,12 +1862,16 @@ private final class StackPill: NSObject {
             }
         }, onClose: { [weak self] id in
             guard let self else { return }
-            if TouchScreens.connected {
-                self.touchLog.notice("\(Self.input, privacy: .public): × on an app on the \(self.styleName, privacy: .public): closes its window")
-            }
             if Self.inputIsTouch {
                 self.fingerOn()
                 self.touched()
+                guard self.touchState.takesClose(at: self.now) else {
+                    self.touchLog.notice("touch: × on an app right after the tap that opened the \(self.styleName, privacy: .public): ignored")
+                    return
+                }
+            }
+            if TouchScreens.connected {
+                self.touchLog.notice("\(Self.input, privacy: .public): × on an app on the \(self.styleName, privacy: .public): closes its window")
             }
             self.close(id)
         }, onDismiss: { [weak self] in
@@ -2696,10 +2700,11 @@ private struct StackBarContent: View {
         let index = CGFloat(model.snapshot?.choices.firstIndex { $0.id == choice.id } ?? 0)
         let emphasis = model.selectionPosition.map { max(0, 1 - abs($0 - index)) } ?? (selected ? 1 : 0)
         // Only on the expanded pill: collapsed, the icons are too small to share with a button. Opened by a
-        // finger, every × shows, at the end of its app's cell, a finger's size.
+        // finger, every × shows, at the end of its app's cell, a finger's size, or none where there is no room for it.
         let touchOpen = model.touchOpen && model.closeButtons != .off
+        let touchTarget = touchOpen ? TouchPill.closeTarget(in: CGSize(width: width, height: rowHeight), scale: scale) : nil
         let closeShown = model.expansion >= 0.75
-            && (touchOpen || model.showsClose(choice.id, hovered: model.pointerTab ?? hovered))
+            && (touchOpen ? touchTarget != nil : model.showsClose(choice.id, hovered: model.pointerTab ?? hovered))
         let closeOrigin = StackBarModel.pillCloseOrigin(rowHeight: rowHeight, scale: scale, expansion: model.expansion)
         return Button {
             onSelect(choice.id)
@@ -2708,7 +2713,7 @@ private struct StackBarContent: View {
                 TabTitle(text: choice.title, size: 12 * scale, emphasis: emphasis)
                     .modifier(LegibleTitle(tint: model.tint))
                     .padding(.leading, 28 * scale)
-                    .padding(.trailing, touchOpen ? TouchPill.target : 6 * scale)
+                    .padding(.trailing, touchTarget ?? 6 * scale)
                     .opacity(model.titleOpacity)
 
                 Group {
@@ -2768,9 +2773,9 @@ private struct StackBarContent: View {
             // Beside the tab's button, not inside it, at the icon's top-right corner. It shows from three
             // quarters of the pill's expansion and fades in over the rest of it, rather than popping.
             FadingClose(shown: closeShown, animated: model.closeButtons == .hover || touchOpen) {
-                if touchOpen {
+                if let touchTarget {
                     CloseButton(model: model, id: choice.id, title: choice.title, size: 16 * scale,
-                                target: TouchPill.target) {
+                                target: touchTarget) {
                         onClose(choice.id)
                     }
                     .opacity(min(1, max(0, (model.expansion - 0.75) / 0.25)))
