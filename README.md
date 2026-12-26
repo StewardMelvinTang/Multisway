@@ -1,12 +1,12 @@
 <p align="center">
-  <a href="https://multisway.com"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/title-dark.svg"><img src=".github/assets/title-light.svg" alt="Stack windows from any app. Switch with a tab." width="100%"></picture></a>
+  <a href="https://multisway.com"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/title-dark.svg"><img src=".github/assets/title-light.svg" alt="Multitasking on your Mac, now with tabs" width="100%"></picture></a>
 </p>
 
 <p align="center">
   <picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/name-dark.svg"><img src=".github/assets/name-light.svg" alt="Multisway" height="66"></picture>
 </p>
 
-<p align="center">A free, open-source window manager for multitasking on macOS</p>
+<p align="center">A free, open-source window manager for macOS</p>
 
 <p align="center">
   <a href="https://multisway.com/#waitlist"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/button-beta-dark.svg"><img src=".github/assets/button-beta-light.svg" alt="Join the beta waitlist" height="80" align="middle"></picture></a>
