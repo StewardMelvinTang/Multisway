@@ -1,9 +1,10 @@
-# Multisway launch cut, promo and loops
+# Multisway film, page clips and earlier cuts
 
 This folder is a [Remotion](https://www.remotion.dev) project. It renders:
 
-- the 69-second launch cut, with music and its own sound effects (composition `launch`): the trailer on the landing page in `../Website`;
-- the landing page's four feature loops (composition `page-loop`, `src/launch/page.tsx`): chapters of the launch cut on the page's light or dark background, looping without a fade;
+- the film, 90.6 seconds in 4K with music and sound effects (composition `v5`, `src/v5/`): the trailer on the landing page in `../Website`;
+- the landing page's four clips (compositions `v5-clip-*`, `src/v5/clips.tsx`): three chapters of the film that loop without a cut or a fade, and `stack`, which has a scene of its own (`src/v5/stackclip.tsx`);
+- the 69-second launch cut (composition `launch`) and its four feature loops on a light or dark background (`page-loop`, `src/launch/page.tsx`), which the page showed until December 2026;
 - the 80-second promo, with the same music (composition `promo`), an earlier and longer take that is no longer on the page;
 - five older looping clips (compositions under "Loops"), which the page used before and no longer does.
 
@@ -31,8 +32,9 @@ The repository is on an exFAT SSD, where `node_modules` is slow and about 15 tim
 npx remotion studio
 ```
 
-The Studio opens at http://localhost:3000 and has two entries:
+The Studio opens at http://localhost:3000. Its main entries:
 
+- `v5` and `v5-clip-*`: the film and the page's clips at 60 fps. They need the pictures of the devices (`public/studio/`, about 2 GB of PNGs made in Blender) and the film's sound, which are not in Git (`.gitignore` says why).
 - `launch`: the 69-second launch cut at 60 fps, with music and sound effects.
 - `promo`: the 80-second video at 60 fps, with music.
 - **Loops**: five older clips at 30 fps, no longer on the page.
@@ -65,19 +67,21 @@ It writes `out/launch-4k-master.mp4` (a near-lossless master, about 300 MB), `ou
 
 To look at single frames without rendering the film, `node scripts/stills.mjs <folder> <scale> <T> [<T> ...]` renders stills of the launch cut at the given times (in 30 fps units, as in `src/launch/timeline.ts`) with one bundle and one browser.
 
-`scripts/render-launch.sh` writes the 1080p launch cut to `out/launch.mp4` (plus a master and a poster). Neither script touches `../Website/media`. The page's files are all cut from the 4K master, so to put a new render on the page, run this after `scripts/render-launch-4k.sh`:
+`scripts/render-launch.sh` writes the 1080p launch cut to `out/launch.mp4` (plus a master and a poster). Neither script touches `../Website/media`: the page shows the film of `src/v5/` now, not the launch cut.
+
+The film (compositions `v5` and `v5-clip-*`, `src/v5/`) is rendered by `scripts/render-v5.sh`, whose head explains its options. For the page, its two files and posters are made from the finished 4K film (about half an hour, most of it the two HEVC passes):
 
 ```bash
-scripts/render-page-media.sh
+FILM=out/v5/film-4k60.mp4 scripts/render-page-media.sh
 ```
 
-It cuts the page's trailer and its posters from the 4K master, as a small H.264 file and a 4K HEVC file (`../Website/CLIPS.md`). The two HEVC passes over the trailer are the slow part. The four feature loops are rendered on their own:
+The page's four clips have no headline and no hint chips. Three are chapters of the film, rendered again; `stack` has its own scene and begins on an ordinary desktop with two free windows (about two hours for all four in 4K on a 16 GB Mac):
 
 ```bash
 scripts/render-page-loops.sh
 ```
 
-Each loop is one chapter of the launch cut drawn on the page's background (light and dark), without the chapter header or the coloured light round the display. It plays the chapter, holds while the camera eases back to its first framing, then dissolves the windows back to the first frame, so it loops without a fade. Each stretch starts and ends while nothing on screen moves, so the loop never freezes a moving picture or starts into one; check a new stretch with `scripts/smoothness.mjs` and by comparing the activity just before and after its ends. Each frame of the dissolve is drawn on its own (`isolation: isolate`): windows and the hint chip carry z-indexes, and without it the outgoing frame's would stay on top until the loop wrapped. The chapter stretches are in `src/launch/page.tsx`. `LOOP=stack THEME=dark node scripts/stills.mjs <folder> 1 <T>` renders a still of one.
+They loop without a cut or a fade: each ends in something one does in the app that leads back to its first picture (`src/v5/clips.tsx`). To check a new ending, compare the last frame with the first; only single letters may differ, by less than a pixel.
 
 High-quality masters go to `out/`, which Git ignores. All five loops render in about 40 seconds on the development Mac, and the promo in about 4 minutes.
 
@@ -183,7 +187,7 @@ The launch cut is a second take on the promo, made after the 80-second version w
 - So the launch cut shows the problem without explaining it (windows pile up on the first one, and the camera swings round to show how deep the pile is), asks one question ("Where did that window go?"), and answers on the music's first lift with the title ("This is Multisway.") while the same windows come round in two stacks.
 - Web search results on launch videos were skimmed as well; they agree on a short hook and showing the product early, but they are agency and vendor posts, so they count as opinion ([CREDITS.md](CREDITS.md)).
 
-**How the opening was tested.** Not on people. Two fresh Claude subagents, given stills and no other context, were asked what the product is and what problem it solves:
+**How the opening was tested.** Not on people. Two fresh AI reviewers, given stills and no other context, were asked what the product is and what problem it solves:
 
 - From seven stills of the first seven seconds (an earlier version with seven windows in the pile), the reviewer named the problem and the product correctly and asked how the windows got there. The first chapter was moved up to answer that.
 - From sixteen stills across the whole film, the reviewer described the three-chapter structure and each feature, read the fanned stack as an illustration (after wondering for a moment whether it was a real 3D switcher), and called the pile "tame". The pile was then enlarged to nine windows that arrive faster and faster.
@@ -204,7 +208,7 @@ The launch cut is a second take on the promo, made after the 80-second version w
 
 **Fourth pass (2026-11-27).** The product owner watched that cut with sound, liked it, and asked for small changes: clicks, pops and keys 13 % louder; the header's changes made consistent (it now stays put and changes one way only); "multisway.com" on the end card, small under the button and then, after the click, as the button's own label; and the credit line a second later.
 
-One fresh Claude subagent then read sixteen stills of the new first eight seconds, with no other context. It named the product as a window organiser (medium confidence), could not tell which window "that window" was (3 out of 5 for the line), rated the mess 2 out of 5 ("a staged, neat cascade") and said the change from mess to order is hidden behind the title. In answer, the first window is now outlined from the first frame so it can be followed into the pile, several windows hang off the display's edges, and the title holds the frame for 1.2 s instead of 1.5 s with a lighter blur. Those answers were checked by eye only. The title still covers the moment the display comes round; that was the product owner's request, and the Stack chapter right after it shows how windows get into a stack.
+One fresh AI reviewer then read sixteen stills of the new first eight seconds, with no other context. It named the product as a window organiser (medium confidence), could not tell which window "that window" was (3 out of 5 for the line), rated the mess 2 out of 5 ("a staged, neat cascade") and said the change from mess to order is hidden behind the title. In answer, the first window is now outlined from the first frame so it can be followed into the pile, several windows hang off the display's edges, and the title holds the frame for 1.2 s instead of 1.5 s with a lighter blur. Those answers were checked by eye only. The title still covers the moment the display comes round; that was the product owner's request, and the Stack chapter right after it shows how windows get into a stack.
 
 The track starts two bars (4 s) in, so its lifts land at 0:04, 0:20 and 0:52: the flip, the Switch chapter, and the monitor's windows snapping in. Until 2026-12-01 the cut was 57 s and the click on the waitlist button sat on the third lift; the Move and Touch sections were added then, at the product owner's request, and tightened after they watched the first version (Move to three bars, Touch to three with a drag added, a longer pill demonstration in Stack). The track has no lift after bar 27, so the end card arrives on its next four-bar phrase (bar 31) and the click two bars later. Bars below are the cut's own.
 
@@ -251,7 +255,7 @@ Every effect is generated by `scripts/make-sfx.mjs` into `public/sfx/` (52 short
 
 Added with the Move and Touch sections (2026-12-01):
 
-- **Touch is drawn from the README, not from a device.** The touch section follows "By touch" in the app's README as it stood on the `claude/touch` branch, which was not yet merged into `main`. The product owner had tried it with an iPad over Sidecar, not on a touchscreen Mac. The touch is drawn as a disc, not a hand: the product owner chose it from ten options on 2026-12-01. The nine hand drawings are still in `touch.tsx` (`LOOKS`), and the `hand` prop of `launch` picks one, for example `--props='{"hand":"skin-light"}'`. The laptop's camera housing is a plain black capsule, shaped after a close-up photo the product owner supplied.
+- **Touch is drawn from the README, not from a device.** The touch section follows "By touch" in the app's README as it stood on the touch branch, which was not yet merged into `main`. The product owner had tried it with an iPad over Sidecar, not on a touchscreen Mac. The touch is drawn as a disc, not a hand: the product owner chose it from ten options on 2026-12-01. The nine hand drawings are still in `touch.tsx` (`LOOKS`), and the `hand` prop of `launch` picks one, for example `--props='{"hand":"skin-light"}'`. The laptop's camera housing is a plain black capsule, shaped after a close-up photo the product owner supplied.
 - **The menu bar is clear.** In the launch cut the menu bar has no tinted strip: the wallpaper runs to the top of the screen and only the text is drawn, with a soft shadow (`MenuBar`'s `clear`). The product owner asked for the darker band to go on 2026-12-01. The promo and the loops keep the tinted bar.
 - **Brighter look (2026-12-01).** At the product owner's request the wallpaper (`Dusk` in `space.tsx`) is brighter and has a sun, three lit ridges, cloud streaks and a few stars, and the backdrop (`Backdrop` in `kit.tsx`) is a deeper blue with stronger pools of colour and a lighter vignette. The floating display has a warm and a cool bloom round it. Windows cover the wallpaper in most scenes, so most of the lift comes from the backdrop.
 - **The lifted app rides just above the fingertip** in the touch drag, so the finger does not hide it. In the app it is centred on the touch.

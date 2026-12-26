@@ -165,3 +165,6 @@ export const SwitchScene: React.FC<{ t: number; zoom: number }> = ({ t, zoom }) 
     </>
   );
 };
+
+/** The pointer path, for the style exploration's cameras (src/explore/film/focus.ts). */
+export const switchPointer = (t: number) => glide2(t, PTR);

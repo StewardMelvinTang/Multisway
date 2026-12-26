@@ -1,10 +1,12 @@
 import React from "react";
+import { useLook } from "../explore/real/look";
+import { AppSign } from "./appicons";
 
 // Generic stand-in apps. The icons are original glyphs drawn for these scenes: no Apple app
 // icons, SF Symbols or third-party artwork.
 
 // The stand-ins after "terminal" appear only in the launch cut (src/launch).
-export type Kind = "pdf" | "browser" | "notes" | "terminal" | "mail" | "sheet" | "chat" | "calendar" | "code" | "gallery" | "player" | "map" | "design";
+export type Kind = "pdf" | "browser" | "notes" | "terminal" | "mail" | "sheet" | "chat" | "calendar" | "code" | "gallery" | "player" | "map" | "design" | "assistant";
 
 export const APPS: Record<Kind, { title: string; app: string }> = {
   pdf: { title: "Reference.pdf", app: "Viewer" },
@@ -20,6 +22,7 @@ export const APPS: Record<Kind, { title: string; app: string }> = {
   player: { title: "Now playing", app: "Player" },
   map: { title: "Route", app: "Atlas" },
   design: { title: "Poster", app: "Canvas" },
+  assistant: { title: "Assistant", app: "Assistant" },
 };
 
 const BG: Record<Kind, [string, string]> = {
@@ -36,11 +39,14 @@ const BG: Record<Kind, [string, string]> = {
   player: ["#F06FA7", "#C63C7C"],
   map: ["#6FD0A8", "#2F9C7A"],
   design: ["#5FB4F0", "#2E78D0"],
+  assistant: ["#A9507F", "#74285A"],
 };
 
 export const AppIcon: React.FC<{ kind: Kind; size: number; style?: React.CSSProperties }> = ({ kind, size, style }) => {
   const [a, b] = BG[kind];
   const id = `g-${kind}`;
+  // The realistic desktop has a set of its own (appicons.tsx).
+  if (useLook() !== null) return <AppSign kind={kind} size={size} style={style} />;
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" style={{ display: "block", flexShrink: 0, ...style }}>
       <defs>
@@ -132,6 +138,14 @@ export const AppIcon: React.FC<{ kind: Kind; size: number; style?: React.CSSProp
           <rect x="8" y="8" width="16" height="16" rx="2.4" fill="#F2F8FF" />
           <circle cx="13.2" cy="13.6" r="3" fill="#F2A65A" />
           <path d="M14 22l5.5-9 4 9z" fill="#3E86DA" />
+        </g>
+      )}
+      {/* A speech bubble with a text cursor in it: one asks in writing. */}
+      {kind === "assistant" && (
+        <g>
+          <path d="M12.2 8h7.6a5.2 5.2 0 0 1 5.2 5.2v2.9a5.2 5.2 0 0 1-5.2 5.2h-3.1l-4.3 3.5v-3.5h-.2A5.2 5.2 0 0 1 7 16.1v-2.9A5.2 5.2 0 0 1 12.2 8z" fill="#FFF3F9" />
+          <rect x="11.2" y="11.2" width="1.9" height="6.9" rx="0.95" fill="#8E386C" />
+          <rect x="15" y="13.9" width="6" height="1.6" rx="0.8" fill="#D9A3C2" />
         </g>
       )}
       {kind === "calendar" && (

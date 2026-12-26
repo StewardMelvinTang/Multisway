@@ -11,3 +11,16 @@ out
 
 # Music is fetched by scripts/fetch-music.sh (Mixkit terms: not redistributed on its own)
 public/music/*.mp3
+
+# v5: the photographed devices (about 2 GB, made locally in Blender) and the film's music and mix (the music's licence
+# does not cover passing it on). Their .json files stay in git: the film's code imports them.
+public/studio/**/*.png
+!public/studio/wallpaper/*.png
+public/studio/audio/
+
+# Style experiments of December 2026 that were not used (src/explore/real, the stand-in apps' windows, is part of the film)
+src/explore/*
+!src/explore/real/
+public/explore/
+scripts/render-explore.sh
+scripts/explore-clip-posters.sh

@@ -2,10 +2,16 @@ import React from "react";
 import { ACCENT, FONT, UI } from "../theme";
 import { STRIP, type Rect } from "../lib/layout";
 import { APPS, AppIcon, type Kind } from "./apps";
+import { useLook } from "../explore/real/look";
+import { GlassDisc } from "./appglass";
+// (Each uses the other, but only while drawing, never as the files are loaded.)
+import { barTabs, StackBar } from "../v5/bars";
 
 // The two stack styles, drawn to the measurements in Multisway/Overlays/StackBar.swift:
 // - Pill: 30 pt row, 30 pt per icon collapsed; 34 pt row and 130 pt tabs expanded, plus the style
 //   button and × (24 pt each); corner radius 9; 7 pt below the zone's top, centred.
+// With a Look (the realistic Mac, version 5) both are drawn by the film's one bar, v5/bars.tsx, in the app's glass. The geometry below
+// holds for both looks: the app kept its sizes when it got its glass.
 // - Tab bar: a 30 pt strip along the zone's top with rounded top corners; tabs share the width;
 //   the selected tab is filled and marked with a 16 × 2 accent bar; × at the right end of a tab.
 
@@ -31,7 +37,15 @@ const TabTitle: React.FC<{ text: string; size: number; e: number; color?: string
   </span>
 );
 
-export const CloseGlyph: React.FC<{ size: number; opacity: number }> = ({ size, opacity }) => (
+export const CloseGlyph: React.FC<{ size: number; opacity: number }> = ({ size, opacity }) => {
+  // On glass: a disc of 13 pt in the middle of the 16 pt box it had.
+  if (useLook())
+    return (
+      <div style={{ position: "relative", width: size, height: size }}>
+        <GlassDisc x={size / 2} y={size / 2} d={(size * 13) / 16} sign="close" size={size * 0.38} show={opacity} />
+      </div>
+    );
+  return (
   <div
     style={{
       width: size,
@@ -45,18 +59,19 @@ export const CloseGlyph: React.FC<{ size: number; opacity: number }> = ({ size, 
     }}
   >
     <svg width={size * 0.5} height={size * 0.5} viewBox="0 0 10 10">
-      <path d="M2.2 2.2l5.6 5.6M7.8 2.2l-5.6 5.6" stroke={UI.primary(0.85)} strokeWidth="1.5" strokeLinecap="round" />
+      <path d="M2.2 2.2l5.6 5.6M7.8 2.2l-5.6 5.6" style={{ stroke: UI.primary(0.85) }} strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   </div>
-);
+  );
+};
 
 /** The style switch glyph: a pill on the tab bar, a strip on the pill. */
 const StyleGlyph: React.FC<{ to: "pill" | "strip"; opacity?: number }> = ({ to, opacity = 1 }) => (
   <svg width="13" height="11" viewBox="0 0 13 11" style={{ opacity }}>
     {to === "pill" ? (
-      <rect x="1" y="3" width="11" height="5" rx="2.5" fill="none" stroke={UI.primary(0.6)} strokeWidth="1.4" />
+      <rect x="1" y="3" width="11" height="5" rx="2.5" fill="none" style={{ stroke: UI.primary(0.6) }} strokeWidth="1.4" />
     ) : (
-      <g fill="none" stroke={UI.primary(0.6)} strokeWidth="1.4">
+      <g fill="none" style={{ stroke: UI.primary(0.6) }} strokeWidth="1.4">
         <rect x="1" y="1" width="11" height="9" rx="2" />
         <path d="M1 4.2h11" />
       </g>
@@ -77,9 +92,15 @@ export type TabBarProps = {
   picker?: { index: number; filter: string } | null;
   /** Pointer over the style button. */
   styleHover?: boolean;
+  /** With a Look only: how far the hovered tab is lit, and the tab under a pressed button (v5/bars.tsx). */
+  hoverShow?: number;
+  pressed?: { index: number; amount: number } | null;
+  corners?: number;
 };
 
-export const TabBar: React.FC<TabBarProps> = ({ zone, tabs, selected, z, opacity = 1, hover = null, closeOpacity = 0, lifted = null, picker = null, styleHover = false }) => {
+export const TabBar: React.FC<TabBarProps> = ({ zone, tabs, selected, z, opacity = 1, hover = null, closeOpacity = 0, lifted = null, picker = null, styleHover = false, hoverShow, pressed, corners }) => {
+  const look = useLook();
+  if (look) return <StackBar zone={zone} tabs={barTabs(tabs)} selected={selected} style={0} corners={corners} z={z} opacity={opacity} hover={hover} hoverShow={hoverShow} closeOpacity={closeOpacity} lifted={lifted} picker={picker} styleHover={styleHover} pressed={pressed} />;
   const side = 9.6;
   const control = 30;
   const tabW = Math.max(0, zone.w - control - side - 4) / Math.max(1, tabs.length);
@@ -219,6 +240,12 @@ export function pillGeometry(zone: Rect, count: number, expansion: number, touch
 }
 
 export const Pill: React.FC<PillProps> = ({ zone, tabs, selected, expansion, z, opacity = 1, hover = null, closeOpacity = 0, lifted = null, count, lastTabOpacity = 1, styleHover = false, touch = 0 }) => {
+  const look = useLook();
+  if (look) {
+    const last = tabs.length - 1;
+    const weights = count !== undefined ? { [last]: clamp01(count - last) } : {};
+    return <StackBar zone={zone} tabs={barTabs(tabs, weights)} selected={selected} style={1} expansion={expansion} touch={touch} z={z} opacity={opacity} hover={hover} closeOpacity={closeOpacity} lifted={lifted} styleHover={styleHover} />;
+  }
   const e = clamp01(expansion);
   const n = count ?? tabs.length;
   const g = pillGeometry(zone, n, e, touch);

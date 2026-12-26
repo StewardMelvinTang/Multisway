@@ -1,4 +1,5 @@
 import React from "react";
+import { realStage, useLook } from "../explore/real/look";
 import { clamp, ease, envelope, glide2, mixRect, S, spr, tween, type K2 } from "../lib/motion";
 import { stackFrame } from "../lib/layout";
 import { Window } from "../stage/Window";
@@ -93,9 +94,10 @@ const Ripple: React.FC<{ t: number; at: number; x: number; y: number }> = ({ t, 
   const s = t - at;
   if (s < 0 || s > 36) return null;
   const flash = tween(s, 0, 12, ease.outCubic);
+  const mac = realStage(useLook());
   return (
     <>
-      <div style={{ position: "absolute", left: x - 44, top: y - 44, width: 88, height: 88, borderRadius: "50%", scale: String(0.5 + 0.7 * flash), background: "radial-gradient(circle, rgba(170,205,255,0.55) 0%, rgba(141,182,250,0.25) 55%, rgba(141,182,250,0) 72%)", opacity: 1 - flash, zIndex: 2700 }} />
+      <div style={{ position: "absolute", left: x - 44, top: y - 44, width: 88, height: 88, borderRadius: "50%", scale: String(0.5 + 0.7 * flash), background: mac ? "rgba(128,128,128,0.32)" : "radial-gradient(circle, rgba(170,205,255,0.55) 0%, rgba(141,182,250,0.25) 55%, rgba(141,182,250,0) 72%)", opacity: 1 - flash, zIndex: 2700 }} />
       {[0, 7].map((delay) => {
         const p = tween(s, delay, delay + 28, ease.outCubic);
         if (p <= 0 || p >= 1) return null;
@@ -120,6 +122,7 @@ export const TouchScene: React.FC<{ t: number }> = ({ t }) => {
   const lift = t >= UK.lift ? spr(t, UK.lift, S.ui) : 0;
   const swap = tween(t, UK.drop, UK.drop + 6);
   const held = touching(t, UK.press, UK.drop);
+  const mac = realStage(useLook());
   const tip = tipAt(t);
   return (
     <>
@@ -161,7 +164,7 @@ export const TouchScene: React.FC<{ t: number }> = ({ t }) => {
         <Ripple t={t} at={UK.press} x={P3.x} y={P3.y} />
         <Ripple t={t} at={UK.drop} x={DROP.x} y={DROP.y} />
         {/* While the finger stays down, a soft disc travels with it. */}
-        {held > 0.01 && <div style={{ position: "absolute", left: tip.x - 30, top: tip.y - 30, width: 60, height: 60, borderRadius: "50%", background: "radial-gradient(circle, rgba(170,205,255,0.4) 0%, rgba(141,182,250,0.16) 60%, rgba(141,182,250,0) 74%)", boxShadow: "inset 0 0 0 1.2px rgba(205,224,255,0.55)", opacity: held, zIndex: 2700 }} />}
+        {held > 0.01 && <div style={{ position: "absolute", left: tip.x - 30, top: tip.y - 30, width: 60, height: 60, borderRadius: "50%", background: mac ? "rgba(128,128,128,0.30)" : "radial-gradient(circle, rgba(170,205,255,0.4) 0%, rgba(141,182,250,0.16) 60%, rgba(141,182,250,0) 74%)", boxShadow: mac ? "inset 0 0 0 1px rgba(255,255,255,0.5)" : "inset 0 0 0 1.2px rgba(205,224,255,0.55)", opacity: held, zIndex: 2700 }} />}
       </Layer>
       {t >= UK.lift && t < UK.drop + 8 && (
         <Layer z={depth(7, 0) + 14 * clamp(lift)}>

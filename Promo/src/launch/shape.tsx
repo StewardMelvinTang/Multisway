@@ -257,3 +257,6 @@ export const SecondDisplay: React.FC<{ t: number }> = ({ t }) => (
     })}
   </>
 );
+
+/** The pointer path, for the style exploration's cameras (src/explore/film/focus.ts). */
+export const shapePointer = ptr;

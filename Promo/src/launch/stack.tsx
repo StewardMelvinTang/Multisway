@@ -173,3 +173,6 @@ export const StackScene: React.FC<{ t: number; zoom: number }> = ({ t, zoom }) =
     </>
   );
 };
+
+/** The pointer path, for the style exploration's cameras (src/explore/film/focus.ts). */
+export const stackPointer = ptr;

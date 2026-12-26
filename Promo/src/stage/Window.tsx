@@ -3,6 +3,8 @@ import { useT } from "../lib/time";
 import { FONT, MONO, UI, C, ACCENT } from "../theme";
 import { WINDOW_RADIUS, type Rect } from "../lib/layout";
 import { APPS, type Kind } from "./apps";
+import { useLook } from "../explore/real/look";
+import { RealWindow } from "../explore/real/RealWindow";
 
 /**
  * Extra detail inside the stand-in apps: small, low-contrast things a real window has (a status
@@ -61,7 +63,12 @@ export type WinProps = {
 
 const TITLE_BAR = 30;
 
-export const Window: React.FC<WinProps> = ({
+export const Window: React.FC<WinProps> = (props) => {
+  // The style exploration's realistic desktop (src/explore/real) draws its own windows.
+  return useLook() ? <RealWindow {...props} /> : <StandInWindow {...props} />;
+};
+
+const StandInWindow: React.FC<WinProps> = ({
   kind,
   rect,
   z,

@@ -11,6 +11,7 @@ import { DESK, depth, Layer } from "./space";
 import { LEFT, RIGHT, WL, WR, ZL, ZR } from "./desk";
 import { Glint } from "./kit";
 import { T } from "./timeline";
+import { realStage, useLook } from "../explore/real/look";
 
 // 0:00–0:08 — the pile, and the flip.
 // One window sits alone; eight more land on it on the beats while the camera pulls back and swings
@@ -40,6 +41,8 @@ export function explodeAt(t: number): number {
 
 export const PileLayers: React.FC<{ t: number }> = ({ t }) => {
   const e = explodeAt(t);
+  // The realistic desktop leaves marking the first window to each style's own overlay.
+  const mac = realStage(useLook());
   const n = PILE.length;
   // The window the line asks about is the first one. It is outlined from the start, so the outline
   // can be followed while the others bury it, and it glows at the bottom of the pile.
@@ -66,7 +69,7 @@ export const PileLayers: React.FC<{ t: number }> = ({ t }) => {
                 blur={far * 0.6 * e * (i === 0 ? 1 - found : 1)}
                 shade={clamp((n - 1 - i) * 0.05 * e, 0, 0.4) * (i === 0 ? 1 - found : 1)}
               />
-              {i === 0 && marked > 0 && (
+              {i === 0 && marked > 0 && !mac && (
                 <div style={{ position: "absolute", left: w.rect.x - 5, top: w.rect.y - 5, width: w.rect.w + 10, height: w.rect.h + 10, borderRadius: 21, zIndex: 40, opacity: marked, boxShadow: `inset 0 0 0 ${3 + found}px rgba(141,182,250,0.95), 0 0 ${26 + 24 * found}px ${2 + 5 * found}px rgba(106,155,242,${0.38 + 0.2 * found})` }} />
               )}
             </div>
@@ -84,6 +87,7 @@ const TABS = [...LEFT.map((_, i) => tabBarTabCenter(ZL, LEFT.length, i)), ...RIG
 /** The tidy desk as it comes round: both stacks, their tab bars landing just after the windows. */
 export const TidyLanding: React.FC<{ t: number }> = ({ t }) => {
   const e = explodeAt(t);
+  const mac = realStage(useLook());
   return (
     <>
       <Layer z={depth(1, e, 70)}>
@@ -100,7 +104,7 @@ export const TidyLanding: React.FC<{ t: number }> = ({ t }) => {
         {TABS.map((tab, i) => {
           const at = COUNT_AT + i * 3.75;
           const glow = Math.min(tween(t, at, at + 3, ease.outCubic), 1 - tween(t, at + 5, at + 16, ease.inOutCubic));
-          if (glow <= 0) return null;
+          if (glow <= 0 || mac) return null;
           return <div key={i} style={{ position: "absolute", left: tab.x - tab.w / 2 + 2, top: tab.y - 12, width: tab.w - 4, height: 24, zIndex: 20, borderRadius: 7, opacity: glow, background: "rgba(141,182,250,0.3)", boxShadow: "inset 0 0 0 1.5px rgba(190,214,255,0.95), inset 0 0 12px rgba(106,155,242,0.7)" }} />;
         })}
       </Layer>

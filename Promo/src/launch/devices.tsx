@@ -1,6 +1,7 @@
 import React from "react";
 import { clamp, lerp } from "../lib/motion";
 import { BASE, DESK, H, PERSPECTIVE, W, type View } from "./space";
+import { realStage, useLook } from "../explore/real/look";
 
 // The laptop's base and the monitor's stand, drawn as flat vector art.
 //
@@ -138,6 +139,8 @@ const ellipse = (cx: number, cy: number, rx: number, ry: number, n = 36): P2[] =
  * the lid's outer rectangle in desk points; `f` unfolds the deck from the hinge (0 to 1).
  */
 export const LaptopBase: React.FC<{ view: View; rect: { x: number; y: number; w: number; h: number }; f: number }> = ({ view, rect, f }) => {
+  // The realistic desktop draws the hardware in flat tones.
+  const flat = realStage(useLook());
   if (f <= 0.001) return null;
   const w = rect.w;
   const depth = rect.h;
@@ -200,9 +203,9 @@ export const LaptopBase: React.FC<{ view: View; rect: { x: number; y: number; w:
       </defs>
       <ContactShadow id="lap-shadow" pts={shadow} blur={26 * k} opacity={0.6 * a} />
       {/* The body's silhouette (its front and side faces), then the top surface over it. */}
-      <path d={path(body)} fill="url(#lap-side)" />
+      <path d={path(body)} fill={flat ? "#AAB1BC" : "url(#lap-side)"} />
       <path d={path(notch)} fill="rgba(58,66,84,0.55)" />
-      <path d={path(top)} fill="url(#lap-top)" stroke="rgba(255,255,255,0.9)" strokeWidth={1.1} />
+      <path d={path(top)} fill={flat ? "#E3E6EB" : "url(#lap-top)"} stroke="rgba(255,255,255,0.9)" strokeWidth={1.1} />
       {/* Hinge */}
       <path d={path(to(roundRect(w * 0.11, 0, w * 0.78, depth * 0.024, [0, 0, 10, 10], 3)))} fill="#1A1B20" />
       {grille(kx * 0.21, "lap-grille-l")}
@@ -211,7 +214,7 @@ export const LaptopBase: React.FC<{ view: View; rect: { x: number; y: number; w:
       <path d={path(to(roundRect(kx - 2, ky - 2, kw + 4, kh + 4, 20, 5)))} fill="rgba(255,255,255,0.7)" />
       <path d={path(to(roundRect(kx, ky, kw, kh, 18, 5)))} fill="#0A0B0E" />
       <path d={keyPath(0, 0)} fill="#131417" />
-      <path d={keyPath(3.5 * f, 1.2)} fill="url(#lap-key)" stroke="rgba(255,255,255,0.06)" strokeWidth={0.6} />
+      <path d={keyPath(3.5 * f, 1.2)} fill={flat ? "#222428" : "url(#lap-key)"} stroke="rgba(255,255,255,0.06)" strokeWidth={0.6} />
       {/* Trackpad */}
       <path d={path(to(roundRect((w - padW) / 2, padY, padW, padH, 20, 5)))} fill="rgba(255,255,255,0.26)" stroke="rgba(88,98,118,0.38)" strokeWidth={1} />
     </Frame>
@@ -224,6 +227,7 @@ export const LaptopBase: React.FC<{ view: View; rect: { x: number; y: number; w:
  * which hides the top of the neck.
  */
 export const MonitorStand: React.FC<{ view: View; bottom: number; f: number }> = ({ view, bottom, f }) => {
+  const flat = realStage(useLook());
   if (f <= 0.001) return null;
   const k = BASE * view.zoom;
   const fw = 470, fd = 250, thick = 13;
@@ -264,10 +268,10 @@ export const MonitorStand: React.FC<{ view: View; bottom: number; f: number }> =
         </linearGradient>
       </defs>
       <ContactShadow id="mon-shadow" pts={to(ellipse(fw / 2, fd * 0.52, fw * 0.66, fd * 0.78), -thick - 4)} blur={22 * k} opacity={0.6} />
-      <path d={path(body)} fill="url(#mon-side)" />
-      <path d={path(top)} fill="url(#mon-top)" stroke="rgba(255,255,255,0.9)" strokeWidth={1.1} />
-      <path d={path(neck)} fill="url(#mon-neck)" />
-      <path d={path(neck)} fill="url(#mon-neck-shade)" />
+      <path d={path(body)} fill={flat ? "#A9B0BB" : "url(#mon-side)"} />
+      <path d={path(top)} fill={flat ? "#E4E7EC" : "url(#mon-top)"} stroke="rgba(255,255,255,0.9)" strokeWidth={1.1} />
+      <path d={path(neck)} fill={flat ? "#C8CDD5" : "url(#mon-neck)"} />
+      {!flat && <path d={path(neck)} fill="url(#mon-neck-shade)" />}
     </Frame>
   );
 };

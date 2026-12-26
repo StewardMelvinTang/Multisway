@@ -1,6 +1,8 @@
 import React from "react";
 import { C, FONT } from "../theme";
 import { MENU_BAR } from "../lib/layout";
+import { useLook } from "../explore/real/look";
+import { RealMenuBar } from "../explore/real/menubar";
 
 /**
  * A logical desktop of `w` × `h` points, scaled to the composition. Everything inside uses points,
@@ -66,7 +68,12 @@ export const Wallpaper: React.FC = () => (
  * The menu bar. `clear` leaves out its tinted, blurred strip, so the wallpaper runs to the top of
  * the screen and only the text is drawn (with a soft shadow to keep it readable).
  */
-export const MenuBar: React.FC<{ app: string; height?: number; clear?: boolean }> = ({ app, height = MENU_BAR, clear = false }) => (
+export const MenuBar: React.FC<{ app: string; height?: number; clear?: boolean }> = (props) => {
+  const look = useLook();
+  return look ? <RealMenuBar look={look} app={props.app} height={props.height ?? MENU_BAR} /> : <StandInMenuBar {...props} />;
+};
+
+const StandInMenuBar: React.FC<{ app: string; height?: number; clear?: boolean }> = ({ app, height = MENU_BAR, clear = false }) => (
   <div
     style={{
       position: "absolute",

@@ -267,7 +267,7 @@ export const SnapPulse: React.FC<{ t: number; at: number; rect: { x: number; y: 
   const grow = tween(u, 0, 20, ease.outCubic);
   const o = (1 - tween(u, 3, 22, ease.inOutCubic)) * tween(u, 0, 2);
   const d = 10 * grow;
-  return <div style={{ position: "absolute", left: rect.x - d, top: rect.y - d, width: rect.w + 2 * d, height: rect.h + 2 * d, borderRadius: radius + d, boxShadow: `inset 0 0 0 ${2.5 - 1.5 * grow}px rgba(190,214,255,0.95)`, opacity: o, zIndex: 2600, pointerEvents: "none" }} />;
+  return <div style={{ position: "absolute", left: rect.x - d, top: rect.y - d, width: rect.w + 2 * d, height: rect.h + 2 * d, borderRadius: radius + d, boxShadow: `inset 0 0 0 ${2.5 - 1.5 * grow}px var(--ms-snap, rgba(190,214,255,0.95))`, opacity: o, zIndex: 2600, pointerEvents: "none" }} />;
 };
 
 // ---------------------------------------------------------------- glint

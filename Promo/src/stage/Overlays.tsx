@@ -5,11 +5,16 @@ import { ACCENT, C, FONT, UI } from "../theme";
 import { inset, type Rect } from "../lib/layout";
 import { easeOut, ramp } from "../lib/anim";
 import { APPS, AppIcon, type Kind } from "./apps";
+import { useLook } from "../explore/real/look";
+import { DEEP, NameCapsule } from "./appglass";
+import { CarriedIcon } from "./TabLift";
 
 /** A generic arrow pointer with an optional click ring. */
 export const Pointer: React.FC<{ x: number; y: number; clicks?: number[]; pressed?: number; opacity?: number; size?: number }> = ({ x, y, clicks = [], pressed = 0, opacity = 1, size = 1 }) => {
   const frame = useT();
-  const last = clicks.filter((c) => c <= frame).pop();
+  const look = useLook();
+  const mac = look !== null;
+  const last = mac && !look.clickRing ? undefined : clicks.filter((c) => c <= frame).pop();
   const ring = last === undefined ? 1 : ramp(frame, last, last + 12, easeOut);
   return (
     <div style={{ position: "absolute", left: x, top: y, zIndex: 3000, opacity, pointerEvents: "none", scale: size === 1 ? undefined : String(size), transformOrigin: "0 0" }}>
@@ -28,7 +33,7 @@ export const Pointer: React.FC<{ x: number; y: number; clicks?: number[]; presse
         />
       )}
       <svg width="26" height="34" viewBox="0 0 13 17" style={{ position: "absolute", left: -2, top: -1, scale: String(1 - 0.08 * pressed), transformOrigin: "2px 1px", filter: "drop-shadow(0 2px 3px rgba(0,0,0,0.45))" }}>
-        <path d="M1.2 0.9v13.2l3.2-3.1 2.3 5.2 2.1-0.9-2.2-5.1h4.5z" fill="#FFFFFF" stroke="#0A111E" strokeWidth="0.9" strokeLinejoin="round" />
+        <path d="M1.2 0.9v13.2l3.2-3.1 2.3 5.2 2.1-0.9-2.2-5.1h4.5z" fill={mac ? "#000000" : "#FFFFFF"} stroke={mac ? "#FFFFFF" : "#0A111E"} strokeWidth={mac ? 1 : 0.9} strokeLinejoin="round" />
       </svg>
     </div>
   );
@@ -98,8 +103,17 @@ export const Keycaps: React.FC<{ events: KeyEvent[]; bottom?: number }> = ({ eve
 
 /** The zone picker shown during a Shift drag or a tab drag (Overlays/ZonePreview.swift). */
 export const ZoneHighlight: React.FC<{ rect: Rect; opacity: number; label?: string; z?: number }> = ({ rect, opacity, label, z = 2500 }) => {
+  const look = useLook();
   if (opacity <= 0) return null;
   const r = inset(rect, 4); // ZonePreview insets the zone frame by 4 pt.
+  // The zone as the app draws it now, its name on glass: each part fades for itself (appglass.tsx).
+  if (look)
+    return (
+      <div style={{ ...DEEP, position: "absolute", left: r.x, top: r.y, width: r.w, height: r.h, zIndex: z }}>
+        <div style={{ position: "absolute", inset: 0, opacity, borderRadius: 14, background: `color-mix(in srgb, ${ACCENT} 14%, transparent)`, boxShadow: `inset 0 0 0 2px ${ACCENT}` }} />
+        {label && <NameCapsule x={r.w / 2} y={r.h / 2} text={label} show={Math.min(1, opacity)} centred />}
+      </div>
+    );
   return (
     <div
       style={{
@@ -128,7 +142,7 @@ export const ZoneHighlight: React.FC<{ rect: Rect; opacity: number; label?: stri
             backdropFilter: "blur(20px)",
             WebkitBackdropFilter: "blur(20px)",
             boxShadow: `inset 0 0 0 0.5px ${UI.materialStroke}`,
-            color: C.mist50,
+            color: UI.primary(1),
             fontSize: 15,
             fontWeight: 650,
           }}
@@ -142,7 +156,9 @@ export const ZoneHighlight: React.FC<{ rect: Rect; opacity: number; label?: stri
 
 /** A lifted tab: the app's icon and a short title follow the pointer (Overlays/TabLift.swift). */
 export const Ghost: React.FC<{ x: number; y: number; kind: Kind; lift: number; titleOpacity: number; opacity?: number }> = ({ x, y, kind, lift, titleOpacity, opacity = 1 }) => {
+  const look = useLook();
   if (opacity <= 0) return null;
+  if (look) return <div style={{ ...DEEP, position: "absolute", left: 0, top: 0, zIndex: 2900 }}><CarriedIcon x={x} y={y} kind={kind} lift={lift} name={titleOpacity} opacity={opacity} /></div>;
   return (
     <div style={{ position: "absolute", left: x - 110, top: y - 28, width: 220, zIndex: 2900, opacity, display: "flex", flexDirection: "column", alignItems: "center", gap: 4, fontFamily: FONT }}>
       <div style={{ scale: String(0.7 + 0.3 * lift), filter: "drop-shadow(0 3px 8px rgba(0,0,0,0.4))" }}>
@@ -157,7 +173,7 @@ export const Ghost: React.FC<{ x: number; y: number; kind: Kind; lift: number; t
           backdropFilter: "blur(20px)",
           WebkitBackdropFilter: "blur(20px)",
           boxShadow: `inset 0 0 0 0.5px ${UI.materialStroke}`,
-          color: C.mist50,
+          color: UI.primary(1),
           fontSize: 11,
           fontWeight: 550,
           whiteSpace: "nowrap",
@@ -169,10 +185,46 @@ export const Ghost: React.FC<{ x: number; y: number; kind: Kind; lift: number; t
   );
 };
 
+/**
+ * The divider in the light appearance (Overlays/ZoneDividers.swift): a 2 pt line in the accent colour at 70 %, and the grip, an 18 x 62 pt
+ * plate in the window's own white with a grey mark. `held` 0..1: the pointer has hold of it: the grip grows a little, its mark gets darker.
+ */
+export const LightDivider: React.FC<{ x: number; top: number; bottom: number; opacity: number; grip: number; gripY: number; held?: number }> = ({ x, top, bottom, opacity, grip, gripY, held = 0 }) => {
+  if (opacity <= 0.002) return null;
+  const h = Math.min(1, Math.max(0, held));
+  return (
+    <>
+      <div style={{ position: "absolute", left: x - 10, top, width: 20, height: bottom - top, zIndex: 2400, opacity, background: `color-mix(in srgb, ${ACCENT} 2.5%, transparent)` }} />
+      <div style={{ position: "absolute", left: x - 1, top, width: 2, height: bottom - top, zIndex: 2401, opacity, borderRadius: 1, background: `color-mix(in srgb, ${ACCENT} ${70 + 30 * h}%, transparent)` }} />
+      {grip > 0.002 && (
+        <div
+          style={{
+            position: "absolute",
+            left: x - 9,
+            top: gripY - 31,
+            width: 18,
+            height: 62,
+            zIndex: 2402,
+            opacity: Math.min(1, grip) * opacity,
+            scale: String((0.85 + 0.15 * Math.min(1.05, grip)) * (1 + 0.07 * held)),
+            borderRadius: 8,
+            background: "#FFFFFF",
+            boxShadow: "0 0 0 0.75px rgba(0,0,0,0.13), 0 3px 10px rgba(0,0,0,0.16)",
+          }}
+        >
+          <div style={{ position: "absolute", left: 7.5, top: 20, width: 3, height: 22, borderRadius: 1.5, background: `rgba(0,0,0,${0.5 + 0.25 * h})` }} />
+        </div>
+      )}
+    </>
+  );
+};
+
 /** The line where two snapped windows meet, and its grip while dragging (Overlays/ZoneDividers.swift). */
 export const Divider: React.FC<{ x: number; top: number; bottom: number; opacity: number; grip: number }> = ({ x, top, bottom, opacity, grip }) => {
+  const look = useLook();
   if (opacity <= 0) return null;
   const mid = (top + bottom) / 2;
+  if (look) return <LightDivider x={x} top={top} bottom={bottom} opacity={opacity} grip={grip} gripY={mid} />;
   return (
     <>
       <div style={{ position: "absolute", left: x - 6, top, width: 12, height: bottom - top, zIndex: 2400, opacity, background: "rgba(106,155,242,0.05)" }} />
@@ -222,7 +274,7 @@ export const LAYOUTS: { name: string; zones: U[] }[] = [
 export const LayoutDiagram: React.FC<{ zones: U[]; w: number; h: number; color: string }> = ({ zones, w, h, color }) => (
   <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ display: "block", flexShrink: 0 }}>
     {zones.map(([x, y, zw, zh], i) => (
-      <rect key={i} x={x * w + 1} y={y * h + 1} width={zw * w - 2} height={zh * h - 2} rx={1.5} fill="none" stroke={color} strokeWidth={1.2} />
+      <rect key={i} x={x * w + 1} y={y * h + 1} width={zw * w - 2} height={zh * h - 2} rx={1.5} fill="none" style={{ stroke: color }} strokeWidth={1.2} />
     ))}
   </svg>
 );

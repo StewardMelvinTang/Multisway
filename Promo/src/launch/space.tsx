@@ -4,6 +4,7 @@ import { clamp, lerp } from "../lib/motion";
 import { MENU_BAR } from "../lib/layout";
 import { MenuBar } from "../stage/Screen";
 import { LaptopBase, MonitorStand } from "./devices";
+import { realStage, useLook, varsOf } from "../explore/real/look";
 
 // A desktop in 3D space. The display is a plane; windows and overlays sit on layers above it, so the
 // camera can tilt and orbit and the layers can be pulled apart in depth (the "exploded" views).
@@ -211,8 +212,12 @@ export const Space: React.FC<{
 }) => {
   const k = BASE * view.zoom;
   const f = clamp(frame);
+  const look = useLook();
+  // The realistic stage round the screen, unless the launch cut's own stage is kept (launchStage).
+  const real = realStage(look) ? look : null;
+  const plain = real?.frame === "plain";
   // The dark bezel, and around it the silver shell of the lid.
-  const b = lerp(9, device === "monitor" ? 17 : 14, f);
+  const b = lerp(plain ? 0 : 9, device === "monitor" ? 17 : 14, f);
   const rim = 6 * f;
   const outer = { x: -b, y: -b, w: DESK.w + 2 * b, h: DESK.h + 2 * b };
   const shell = {
@@ -223,7 +228,8 @@ export const Space: React.FC<{
   };
   const thick = device === "monitor" ? 30 : 12;
   const laptop = device === "laptop";
-  const blooms = React.useContext(PageLook) ? 0 : 1 - f;
+  // The realistic desktop has no coloured light round the display.
+  const blooms = React.useContext(PageLook) || real ? 0 : 1 - f;
   const menu = laptop ? LAPTOP_MENU : MENU_BAR;
   const camera = `translate3d(${view.sx}px, ${view.sy}px, 0) rotateX(${view.rx}deg) rotateY(${view.ry}deg) scale3d(${k}, ${k}, ${k}) translate3d(${-view.x}px, ${-view.y}px, ${-(view.z ?? 0)}px)`;
   return (
@@ -235,6 +241,8 @@ export const Space: React.FC<{
         perspectiveOrigin: `${view.sx}px ${view.sy}px`,
         opacity: opacity < 1 ? opacity : undefined,
         filter: blur > 0.05 ? `blur(${blur}px)` : undefined,
+        // The realistic interface's fonts and colours, for everything on this display.
+        ...(look ? varsOf(look) : {}),
       }}
     >
       {/* The monitor's stand is drawn first: the screen hides the top of its neck. */}
@@ -277,7 +285,7 @@ export const Space: React.FC<{
                 height: shell.h,
                 transform: "translateZ(-3px)",
                 borderRadius: 14 + b * 0.9 + rim,
-                background: SILVER,
+                background: real ? "#CDD0D5" : SILVER,
                 boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.9)",
               }}
             />
@@ -293,13 +301,13 @@ export const Space: React.FC<{
             height: outer.h,
             transform: "translateZ(-1.5px)",
             borderRadius: 14 + b * 0.9,
-            background: "linear-gradient(180deg, #2A2E3A 0%, #12141B 100%)",
+            background: real ? "#0B0B0C" : "linear-gradient(180deg, #2A2E3A 0%, #12141B 100%)",
             // The floating display's drop shadows fade out as it becomes a device: a device stands on
             // its own contact shadows, and a large shadow in the lid's plane would be drawn across
             // the deck in front of it.
-            boxShadow: [
-              "inset 0 0 0 1.5px rgba(255,255,255,0.2)",
-              "inset 0 2px 0 rgba(255,255,255,0.16)",
+            boxShadow: plain && f < 0.001 ? (look?.screenShadow ?? "0 30px 90px rgba(0,0,0,0.28), 0 8px 24px rgba(0,0,0,0.14)") : [
+              `inset 0 0 0 1.5px rgba(255,255,255,${plain ? 0.2 * f : 0.2})`,
+              `inset 0 2px 0 rgba(255,255,255,${plain ? 0.16 * f : 0.16})`,
               `0 60px 150px rgba(0,0,0,${0.62 * (1 - f)})`,
               `0 16px 46px rgba(0,0,0,${0.45 * (1 - f)})`,
               `0 0 150px 10px rgba(168,150,255,${0.3 * blooms})`,
@@ -317,11 +325,11 @@ export const Space: React.FC<{
             height: DESK.h,
             borderRadius: 14,
             overflow: "hidden",
-            background: "#1A2168",
+            background: real ? real.wallpaper : "#1A2168",
             fontFamily: FONT,
           }}
         >
-          <Dusk mirror={mirror} />
+          {!real && <Dusk mirror={mirror} />}
           <MenuBar app={app} height={menu} clear />
         </div>
         {/* Under the laptop's taller menu bar everything on the desktop moves down with the usable area. */}
@@ -345,7 +353,7 @@ export const Space: React.FC<{
         )}
         {/* The laptop's camera housing: a plain black capsule in the middle of the menu bar, drawn over
             everything on the desktop, as the hardware is. */}
-        {laptop && (
+        {laptop && !(plain && f < 0.3) && (
           <Layer z={CAPSULE_Z}>
             <div style={{ position: "absolute", left: 0, top: 0, width: 0, height: 0, transformOrigin: "0 0", transform: onScreenAt(view, k, CAPSULE_Z) }}>
               <div
@@ -357,6 +365,7 @@ export const Space: React.FC<{
                   height: CAPSULE.h,
                   borderRadius: CAPSULE.h / 2,
                   background: "#000",
+                  opacity: plain ? clamp((f - 0.3) / 0.3) : undefined,
                 }}
               />
             </div>
