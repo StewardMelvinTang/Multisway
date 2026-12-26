@@ -1,6 +1,5 @@
 import AppKit
 import Carbon
-import OSLog
 
 /// Resize from anywhere: with the move-from-anywhere keys held (`PointerMoveChord`), a right-button
 /// drag inside a window resizes it from the edge or corner nearest the grab (`PointerResize`).
@@ -19,11 +18,9 @@ final class PointerResizeMonitor {
     }
 
     private static let replayTag: Int64 = 0x4d535741595253
-    private let log = Logger(subsystem: "com.multisway.app", category: "PointerResize")
     private let windows: WindowController
     private let onEnd: () -> Void
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
+    private var tap: FilterTap?
     private var chord = PointerMoveChord.defaultChord
     private var allowed = false
     private var pending: Pending? { didSet { listenForKeys() } }
@@ -51,7 +48,7 @@ final class PointerResizeMonitor {
         if !allowed || newChord != chord { cancel() }
         chord = newChord
         if allowed {
-            if tap.map({ CFMachPortIsValid($0) && CGEvent.tapIsEnabled(tap: $0) }) != true {
+            if tap?.isOn != true {
                 removeTap()
                 install()
             }
@@ -84,49 +81,24 @@ final class PointerResizeMonitor {
     }
 
     private func install() {
-        let types: [CGEventType] = [.rightMouseDown, .rightMouseDragged, .rightMouseUp]
-        let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
-        let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-                                          eventsOfInterest: mask, callback: { _, type, event, context in
-            guard let context else { return Unmanaged.passUnretained(event) }
-            // This callback runs on the main run loop installed below.
-            nonisolated(unsafe) let event = event
-            let consumed = MainActor.assumeIsolated {
-                EventAccess.received("PointerResize", type)
-                EventAccess.answered("PointerResize", type, event)
-                let monitor = Unmanaged<PointerResizeMonitor>.fromOpaque(context).takeUnretainedValue()
-                return monitor.consume(type, event: event)
-            }
-            return consumed ? nil : Unmanaged.passUnretained(event)
-        }, userInfo: Unmanaged.passUnretained(self).toOpaque())
-        EventAccess.tapCreated("PointerResize", listenOnly: false, tap: created)
-        guard let tap = created, let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
-            log.error("Could not install the resize-from-anywhere event tap")
-            return
+        tap = FilterTap("PointerResize", [.rightMouseDown, .rightMouseDragged, .rightMouseUp],
+                        replayTag: Self.replayTag) { [weak self] type, event in
+            self?.consume(type, event: event) ?? false
         }
-        self.tap = tap
-        self.source = source
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
     }
 
     private func removeTap() {
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        if let tap { CFMachPortInvalidate(tap) }
-        source = nil
+        tap?.end()
         tap = nil
     }
 
     private func consume(_ type: CGEventType, event: CGEvent) -> Bool {
-        if event.getIntegerValueField(.eventSourceUserData) == Self.replayTag {
-            EventAccess.postArrived("PointerResize replay", seenBy: "PointerResize", type)
-            return false
-        }
         let point = event.location
         switch type {
         case .tapDisabledByTimeout:
             EventAccess.timedOut("PointerResize")
             cancel()
-            if allowed || ownsButton, let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            if allowed || ownsButton { tap?.turnOn() }
             return false
         case .tapDisabledByUserInput:
             stop()
@@ -197,9 +169,8 @@ final class PointerResizeMonitor {
         // If the button is still down, its remaining events now pass through untouched.
         ownsButton = false
         for event in current.events {
-            event.setIntegerValueField(.eventSourceUserData, value: Self.replayTag)
             EventAccess.posting("PointerResize replay", event.type, to: .cgSessionEventTap)
-            event.post(tap: .cgSessionEventTap)
+            FilterTap.giveBack(event, replayTag: Self.replayTag)
         }
     }
 

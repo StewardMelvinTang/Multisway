@@ -2,20 +2,6 @@ import CoreGraphics
 import Foundation
 import notify
 
-extension CFMachPort {
-    /// Whether an event waits at this tap for Multisway's answer.
-    var hasWaitingEvent: Bool {
-        var status = mach_port_status_t()
-        var count = mach_msg_type_number_t(MemoryLayout<mach_port_status_t>.size / MemoryLayout<natural_t>.size)
-        let result = withUnsafeMutablePointer(to: &status) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                mach_port_get_attributes(mach_task_self_, CFMachPortGetPort(self), MACH_PORT_RECEIVE_STATUS, $0, &count)
-            }
-        }
-        return result == KERN_SUCCESS && status.mps_msgcount > 0
-    }
-}
-
 /// Tells when any app adds an event tap (CoreGraphics' own notification, nothing polls), and reads the taps in the
 /// order macOS hands them events, for `EventTapOrder`.
 @MainActor

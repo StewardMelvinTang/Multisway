@@ -364,16 +364,19 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // First, because a click waits for these taps, and the rest can take a moment. A press that the monitors give back
+        // has to reach the apps, so the taps go before them.
+        FilterTap.removeAll()
+        pointerMove.stop()
+        pointerResize.stop()
+        titleBarClicks.stop()
         if layoutSavePending { persistLayouts() }
         windows.saveStacksNow()
         windows.stopDisplayObservation()
         shortcuts.stop()
         drag.stop()
-        pointerMove.stop()
         dividers.setAutomaticEnabled(false)
         dividers.hide()
-        pointerResize.stop()
-        titleBarClicks.stop()
     }
 
     func menuWillOpen(_ menu: NSMenu) {

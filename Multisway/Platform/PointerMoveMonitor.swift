@@ -1,6 +1,5 @@
 import AppKit
 import Carbon
-import OSLog
 
 /// The window a press at `point` (Quartz coordinates) lands on, asked of macOS: overlays that let clicks through are
 /// looked through, whatever their layer; menus and panels that take clicks are not. Asked at the press, while a menu
@@ -37,7 +36,6 @@ final class PointerMoveMonitor {
     }
 
     private static let replayTag: Int64 = 0x4d535741595052
-    private let log = Logger(subsystem: "com.multisway.app", category: "PointerMove")
     private var pendingGrab: PendingGrab? { didSet { listenForKeys() } }
     private var failedMoves = 0
     private let windows: WindowController
@@ -45,8 +43,7 @@ final class PointerMoveMonitor {
     private let preview: (SnapRegion?) -> Void
     private let onGrab: () -> Void
     private let onEnd: () -> Void
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
+    private var tap: FilterTap?
     private var chord = PointerMoveChord.defaultChord
     private var allowed = false
     private var gesture: Gesture? { didSet { listenForKeys() } }
@@ -80,7 +77,7 @@ final class PointerMoveMonitor {
         if !allowed || newChord != chord { cancel() }
         chord = newChord
         if allowed {
-            if tap.map({ CFMachPortIsValid($0) && CGEvent.tapIsEnabled(tap: $0) }) != true {
+            if tap?.isOn != true {
                 removeTap()
                 install()
             }
@@ -123,43 +120,21 @@ final class PointerMoveMonitor {
     }
 
     private func install() {
-        let types: [CGEventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
-        let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
-        let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-                                          eventsOfInterest: mask, callback: { _, type, event, context in
-            guard let context else { return Unmanaged.passUnretained(event) }
-            // This callback runs on the main run loop installed below.
-            nonisolated(unsafe) let event = event
-            let consumed = MainActor.assumeIsolated {
-                EventAccess.received("PointerMove", type)
-                EventAccess.answered("PointerMove", type, event)
-                let monitor = Unmanaged<PointerMoveMonitor>.fromOpaque(context).takeUnretainedValue()
-                return monitor.consume(type, event: event)
-            }
-            return consumed ? nil : Unmanaged.passUnretained(event)
-        }, userInfo: Unmanaged.passUnretained(self).toOpaque())
-        EventAccess.tapCreated("PointerMove", listenOnly: false, tap: created)
-        guard let tap = created, let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
-            log.error("Could not install the move-from-anywhere event tap")
-            return
+        tap = FilterTap("PointerMove", [.leftMouseDown, .leftMouseDragged, .leftMouseUp],
+                        replayTag: Self.replayTag) { [weak self] type, event in
+            self?.consume(type, event: event) ?? false
         }
-        self.tap = tap
-        self.source = source
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
     }
 
     private func removeTap() {
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        if let tap { CFMachPortInvalidate(tap) }
-        source = nil
+        tap?.end()
         tap = nil
     }
 
     private func consume(_ type: CGEventType, event: CGEvent) -> Bool {
-        let tag = event.getIntegerValueField(.eventSourceUserData)
-        // Events Multisway posts itself go to the app untouched.
-        if tag == Self.replayTag || tag == TouchReleaseWatcher.releaseTag {
-            EventAccess.postArrived(tag == Self.replayTag ? "PointerMove replay" : "TouchRelease mouse-up", seenBy: "PointerMove", type)
+        // The early release Multisway posts itself goes to the app untouched.
+        if event.getIntegerValueField(.eventSourceUserData) == TouchReleaseWatcher.releaseTag {
+            EventAccess.postArrived("TouchRelease mouse-up", seenBy: "PointerMove", type)
             return false
         }
         let point = event.location
@@ -168,7 +143,7 @@ final class PointerMoveMonitor {
         case .tapDisabledByTimeout:
             EventAccess.timedOut("PointerMove")
             cancel()
-            if allowed || ownsButton, let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            if allowed || ownsButton { tap?.turnOn() }
             return false
         case .tapDisabledByUserInput:
             stop()
@@ -288,9 +263,8 @@ final class PointerMoveMonitor {
     }
 
     private func replay(_ event: CGEvent) {
-        event.setIntegerValueField(.eventSourceUserData, value: Self.replayTag)
         EventAccess.posting("PointerMove replay", event.type, to: .cgSessionEventTap)
-        event.post(tap: .cgSessionEventTap)
+        FilterTap.giveBack(event, replayTag: Self.replayTag)
     }
 
     private func update(at point: CGPoint, flags: CGEventFlags, move: Bool = true) {

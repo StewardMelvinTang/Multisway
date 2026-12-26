@@ -1,5 +1,4 @@
 import AppKit
-import OSLog
 
 /// The keyboard while Multisway itself moves or resizes a window (`PointerMoveMonitor`, `PointerResizeMonitor`).
 ///
@@ -7,15 +6,10 @@ import OSLog
 /// handed every key typed in any app, just to find Escape among them.
 @MainActor
 final class DragKeys {
-    private let log = Logger(subsystem: "com.multisway.app", category: "DragKeys")
     private let name: String
     private let pressed: (_ key: Int, _ flags: CGEventFlags) -> Bool
     private let modifiersChanged: ((CGEventFlags) -> Void)?
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
-    private var ending: DispatchWorkItem?
-    /// A key came since `end` last looked.
-    private var heard = false
+    private var tap: FilterTap?
     /// Keys kept from the app in front. Their repeats and their release are kept from it too, even after the drag.
     private var taken: Set<Int64> = [] { didSet { update() } }
 
@@ -31,76 +25,21 @@ final class DragKeys {
     }
 
     private func update() {
-        ending?.cancel()
-        ending = nil
-        guard isOn || !taken.isEmpty else { end(); return }
-        if let tap, CFMachPortIsValid(tap) {
-            CGEvent.tapEnable(tap: tap, enable: true)
-        } else {
-            remove()
-            install()
+        guard isOn || !taken.isEmpty else { tap?.end(); return }
+        guard tap?.turnOn() != true else { return }
+        tap = FilterTap(name, [.keyDown, .keyUp] + (modifiersChanged == nil ? [] : [.flagsChanged])) { [weak self] type, event in
+            self?.receive(type, event) ?? false
         }
-    }
-
-    /// Switches the tap off, then removes it, each in a quiet moment: no key for 10 ms and none waiting. macOS passes
-    /// keys through a tap one by one. Switched off too early, the next key overtakes one that still waits in it.
-    /// Removed too early, the waiting key is lost.
-    private func end() {
-        guard let tap else { return }
-        heard = false
-        let look = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            if !self.heard, !tap.hasWaitingEvent {
-                guard CGEvent.tapIsEnabled(tap: tap) else { self.remove(); return }
-                CGEvent.tapEnable(tap: tap, enable: false)
-            }
-            self.end()
-        }
-        ending = look
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(10), execute: look)
-    }
-
-    private func install() {
-        let types: [CGEventType] = [.keyDown, .keyUp] + (modifiersChanged == nil ? [] : [.flagsChanged])
-        let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
-        let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-                                        eventsOfInterest: mask, callback: { _, type, event, context in
-            guard let context else { return Unmanaged.passUnretained(event) }
-            // This callback runs on the main run loop installed below.
-            nonisolated(unsafe) let event = event
-            let consumed = MainActor.assumeIsolated {
-                Unmanaged<DragKeys>.fromOpaque(context).takeUnretainedValue().receive(type, event)
-            }
-            return consumed ? nil : Unmanaged.passUnretained(event)
-        }, userInfo: Unmanaged.passUnretained(self).toOpaque())
-        EventAccess.tapCreated(name, listenOnly: false, tap: created)
-        guard let tap = created, let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
-            log.error("Could not listen for Escape during a drag")
-            return
-        }
-        self.tap = tap
-        self.source = source
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-    }
-
-    private func remove() {
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        if let tap { CFMachPortInvalidate(tap) }
-        source = nil
-        tap = nil
     }
 
     /// True to keep the event from the app in front.
     private func receive(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            // Turned off by macOS, or by `end`. If it is still needed, this turns it on again.
             if type == .tapDisabledByTimeout { EventAccess.timedOut(name) }
+            // Switched on again by this, if it is still needed.
             forgetReleased()
             return false
         }
-        heard = true
-        EventAccess.received(name, type)
-        EventAccess.answered(name, type, event)
         guard type != .flagsChanged else {
             if isOn { modifiersChanged?(event.flags) }
             return false

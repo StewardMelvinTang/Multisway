@@ -309,7 +309,7 @@ CI (`.github/workflows/ci.yml`) runs these checks and an unsigned Release build 
 
 ## Releasing
 
-Multisway is a direct download: a disk image on GitHub, signed with Developer ID and checked by Apple (notarized). Sparkle installs later versions. Releases are made on one Mac, with two scripts:
+Each release is a direct download: a disk image on GitHub, signed with Developer ID and checked by Apple (notarized). Sparkle installs later versions. Releases are made on one Mac, with two scripts:
 
 ```sh
 Scripts/release.sh 1.0.0 notes.md                  # makes everything, publishes nothing
