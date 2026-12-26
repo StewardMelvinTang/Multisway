@@ -1,6 +1,5 @@
 import AppKit
 import Carbon
-import OSLog
 
 /// The window a press at `point` (Quartz coordinates) lands on, asked of macOS: overlays that let clicks through are
 /// looked through, whatever their layer; menus and panels that take clicks are not. Asked at the press, while a menu
@@ -37,27 +36,26 @@ final class PointerMoveMonitor {
     }
 
     private static let replayTag: Int64 = 0x4d535741595052
-    private let log = Logger(subsystem: "com.multisway.app", category: "PointerMove")
-    private var pendingGrab: PendingGrab?
+    private var pendingGrab: PendingGrab? { didSet { listenForKeys() } }
     private var failedMoves = 0
     private let windows: WindowController
     private let layout: () -> DisplayLayouts
     private let preview: (SnapRegion?) -> Void
     private let onGrab: () -> Void
     private let onEnd: () -> Void
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
+    private var tap: FilterTap?
     private var chord = PointerMoveChord.defaultChord
     private var allowed = false
-    private var gesture: Gesture?
+    private var gesture: Gesture? { didSet { listenForKeys() } }
     private var ownsButton = false
-    private var ownsReturn = false
     private var forwardsMouseUp = false
     private var firstDragOrigin: (point: CGPoint, window: CGWindowID?)?
     private var sawDrag = false
     private var latestPoint: CGPoint?
     private var moveInFlight = false
     private let touches = TouchReleaseWatcher()
+    private lazy var keys = DragKeys("PointerMove keys", modifiersChanged: { [weak self] in self?.modifiersChanged($0) },
+                                     pressed: { [weak self] in self?.pressed($0, flags: $1) ?? false })
 
     init(windows: WindowController, layout: @escaping () -> DisplayLayouts,
          preview: @escaping (SnapRegion?) -> Void, onGrab: @escaping () -> Void,
@@ -79,11 +77,11 @@ final class PointerMoveMonitor {
         if !allowed || newChord != chord { cancel() }
         chord = newChord
         if allowed {
-            if tap.map({ CFMachPortIsValid($0) && CGEvent.tapIsEnabled(tap: $0) }) != true {
+            if tap?.isOn != true {
                 removeTap()
                 install()
             }
-        } else if !ownsButton && !ownsReturn {
+        } else if !ownsButton {
             removeTap()
         }
     }
@@ -104,8 +102,12 @@ final class PointerMoveMonitor {
         allowed = false
         cancel()
         ownsButton = false
-        ownsReturn = false
         removeTap()
+    }
+
+    /// The keyboard matters only while a window is grabbed.
+    private func listenForKeys() {
+        keys.isOn = pendingGrab != nil || gesture != nil
     }
 
     private func clearGesture() {
@@ -118,43 +120,21 @@ final class PointerMoveMonitor {
     }
 
     private func install() {
-        let types: [CGEventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .flagsChanged, .keyDown, .keyUp]
-        let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
-        let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-                                          eventsOfInterest: mask, callback: { _, type, event, context in
-            guard let context else { return Unmanaged.passUnretained(event) }
-            // This callback runs on the main run loop installed below.
-            nonisolated(unsafe) let event = event
-            let consumed = MainActor.assumeIsolated {
-                EventAccess.received("PointerMove", type)
-                EventAccess.answered("PointerMove", type, event)
-                let monitor = Unmanaged<PointerMoveMonitor>.fromOpaque(context).takeUnretainedValue()
-                return monitor.consume(type, event: event)
-            }
-            return consumed ? nil : Unmanaged.passUnretained(event)
-        }, userInfo: Unmanaged.passUnretained(self).toOpaque())
-        EventAccess.tapCreated("PointerMove", listenOnly: false, tap: created)
-        guard let tap = created, let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
-            log.error("Could not install the move-from-anywhere event tap")
-            return
+        tap = FilterTap("PointerMove", [.leftMouseDown, .leftMouseDragged, .leftMouseUp],
+                        replayTag: Self.replayTag) { [weak self] type, event in
+            self?.consume(type, event: event) ?? false
         }
-        self.tap = tap
-        self.source = source
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
     }
 
     private func removeTap() {
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        if let tap { CFMachPortInvalidate(tap) }
-        source = nil
+        tap?.end()
         tap = nil
     }
 
     private func consume(_ type: CGEventType, event: CGEvent) -> Bool {
-        let tag = event.getIntegerValueField(.eventSourceUserData)
-        // Events Multisway posts itself go to the app untouched.
-        if tag == Self.replayTag || tag == TouchReleaseWatcher.releaseTag {
-            EventAccess.postArrived(tag == Self.replayTag ? "PointerMove replay" : "TouchRelease mouse-up", seenBy: "PointerMove", type)
+        // The early release Multisway posts itself goes to the app untouched.
+        if event.getIntegerValueField(.eventSourceUserData) == TouchReleaseWatcher.releaseTag {
+            EventAccess.postArrived("TouchRelease mouse-up", seenBy: "PointerMove", type)
             return false
         }
         let point = event.location
@@ -163,7 +143,7 @@ final class PointerMoveMonitor {
         case .tapDisabledByTimeout:
             EventAccess.timedOut("PointerMove")
             cancel()
-            if (allowed || ownsButton || ownsReturn), let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            if allowed || ownsButton { tap?.turnOn() }
             return false
         case .tapDisabledByUserInput:
             stop()
@@ -174,7 +154,7 @@ final class PointerMoveMonitor {
             sawDrag = false
             firstDragOrigin = (point, pressedWindow(at: point))
             guard allowed else {
-                if !ownsReturn { removeTap() }
+                removeTap()
                 return false
             }
             guard chord.matches(flags) else { return false }
@@ -214,35 +194,30 @@ final class PointerMoveMonitor {
             finish(at: point, flags: releaseFlags)
             ownsButton = false
             forwardsMouseUp = false
-            if !allowed && !ownsReturn { removeTap() }
+            if !allowed { removeTap() }
             return consumed
-        case .flagsChanged:
-            pendingGrab?.flags = flags
-            if let pointer = gesture?.pointer { update(at: pointer, flags: flags, move: false) }
-            return false
-        case .keyDown:
-            switch event.getIntegerValueField(.keyboardEventKeycode) {
-            case Int64(kVK_Escape):
-                guard gesture != nil || pendingGrab != nil else { return false }
-                cancel()
-            case Int64(kVK_Return):
-                if ownsReturn { return true }
-                guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0,
-                      let pointer = gesture?.pointer,
-                      finish(at: pointer, flags: flags, confirmingPreview: true) else { return false }
-                // Finish clears the gesture. The tap still owns the mouse sequence
-                // until macOS sends its real mouse-up.
-                ownsReturn = true
-            default: return false
-            }
-            return true
-        case .keyUp:
-            guard ownsReturn, event.getIntegerValueField(.keyboardEventKeycode) == kVK_Return else { return false }
-            ownsReturn = false
-            if !allowed && !ownsButton { removeTap() }
-            return true
         default: return false
         }
+    }
+
+    /// Escape puts the window back. Return snaps it before the button is released, which then still belongs to
+    /// this tap (`ownsButton`).
+    private func pressed(_ key: Int, flags: CGEventFlags) -> Bool {
+        switch key {
+        case kVK_Escape:
+            cancel()
+            return true
+        case kVK_Return:
+            guard let pointer = gesture?.pointer else { return false }
+            return finish(at: pointer, flags: flags, confirmingPreview: true)
+        default:
+            return false
+        }
+    }
+
+    private func modifiersChanged(_ flags: CGEventFlags) {
+        pendingGrab?.flags = flags
+        if let pointer = gesture?.pointer { update(at: pointer, flags: flags, move: false) }
     }
 
     private func beginGrab(_ event: CGEvent, at point: CGPoint, windowNumber: CGWindowID?,
@@ -258,10 +233,11 @@ final class PointerMoveMonitor {
         windows.beginPointerMove(token, at: point, windowNumber: windowNumber) { [weak self] accepted in
             guard let self, let pending = self.pendingGrab, pending.token == token else { return }
             guard accepted else { self.rejectGrab(token); return }
-            self.pendingGrab = nil
             self.failedMoves = 0
+            // Before `pendingGrab` goes, so the keys stay on.
             self.gesture = Gesture(token: token, start: point, displays: displays,
                                    layout: self.layout(), pointer: point)
+            self.pendingGrab = nil
             self.onGrab()
             if let drag = pending.drag { self.update(at: drag.location, flags: pending.flags) }
             if let up = pending.up {
@@ -287,9 +263,8 @@ final class PointerMoveMonitor {
     }
 
     private func replay(_ event: CGEvent) {
-        event.setIntegerValueField(.eventSourceUserData, value: Self.replayTag)
         EventAccess.posting("PointerMove replay", event.type, to: .cgSessionEventTap)
-        event.post(tap: .cgSessionEventTap)
+        FilterTap.giveBack(event, replayTag: Self.replayTag)
     }
 
     private func update(at point: CGPoint, flags: CGEventFlags, move: Bool = true) {

@@ -9,14 +9,26 @@
 //
 //     CODE_SIGN_IDENTITY = Multisway Local Signing
 //
-// See README.md, "Keep Accessibility access across rebuilds".
+// See docs/GUIDE.md, "Keep Accessibility access across rebuilds".
 
 CODE_SIGN_IDENTITY = -
 
-// Hardened runtime: required for Developer ID notarisation. Multisway needs no exceptions: it uses
-// Accessibility, an event tap and Carbon hot keys, none of which need an entitlement.
+// Hardened runtime: required for Developer ID notarisation. Multisway's own code needs no exceptions: it
+// uses Accessibility, an event tap and Carbon hot keys, none of which need an entitlement. (Local builds
+// need one for Sparkle; see below.)
 // Release only: hardened runtime turns on library validation, which refuses Xcode's Debug-only
 // Multisway.debug.dylib when the signing certificate has no Team ID (ad hoc or the local certificate).
 ENABLE_HARDENED_RUNTIME[config=Release] = YES
+
+// Library validation also refuses the embedded Sparkle.framework when the build has no Team ID (ad hoc
+// or the local certificate), so such Release builds would quit at launch. Until a team is set they carry
+// Config/LocalSigning.entitlements, which turns library validation off. With DEVELOPMENT_TEAM set (the
+// Developer ID release build), the name below resolves to an undefined setting and the entitlement goes.
+LOCAL_SIGNING_ENTITLEMENTS_ = Config/LocalSigning.entitlements
+CODE_SIGN_ENTITLEMENTS[config=Release] = $(LOCAL_SIGNING_ENTITLEMENTS_$(DEVELOPMENT_TEAM))
+
+// No get-task-allow in Release, so a debugger can't attach to an installed copy (install-local.sh) and a
+// Developer ID build passes notarization. Debug keeps it. The AppStore configuration sets the same.
+CODE_SIGN_INJECT_BASE_ENTITLEMENTS[config=Release] = NO
 
 #include? "Local.xcconfig"

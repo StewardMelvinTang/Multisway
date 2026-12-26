@@ -4,8 +4,8 @@
 #   Scripts/install-local.sh            build, install and open
 #   Scripts/install-local.sh --no-open  build and install only
 #
-# Sign with the local certificate (Config/Local.xcconfig, see README) so the installed app keeps its
-# Accessibility permission across reinstalls. With ad hoc signing every install counts as a new app.
+# Sign with the local certificate (Config/Local.xcconfig, see docs/GUIDE.md) so the installed app keeps its
+# permission across reinstalls. With ad hoc signing every install counts as a new app.
 set -euo pipefail
 
 project_dir="${0:A:h:h}"
@@ -20,8 +20,8 @@ xcodebuild -project "$project_dir/Multisway.xcodeproj" -scheme Multisway -config
 
 requirement=$(codesign -d -r- "$built" 2>&1 | grep designated || true)
 if [[ "$requirement" == *cdhash* ]]; then
-  echo "Note: this build is signed ad hoc, so macOS will ask for Accessibility again after each install."
-  echo "      See README, \"Keep Accessibility access across rebuilds\"."
+  echo "Note: this build is signed ad hoc, so Multisway needs its permission again after each install."
+  echo "      See docs/GUIDE.md, \"Keep Accessibility access across rebuilds\"."
 fi
 
 # Quit a running copy (installed or launched from Xcode) so the new one can take over.

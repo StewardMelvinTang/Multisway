@@ -237,7 +237,7 @@ extension WindowController {
         // window that has no room to grow in place is moved first. Hidden members come last.
         let writes = growing + shrinking + hiddenShrinks
         for (index, change) in writes.enumerated() {
-            guard displaysAreCurrent, AXIsProcessTrusted() else { return failed("displays changed or permission lost while writing") }
+            guard displaysAreCurrent, permissionAvailable() else { return failed("displays changed or permission lost while writing") }
             let grows = index < growing.count
             let moves = abs(change.original.minX - change.target.minX) > 0.5 || abs(change.original.minY - change.target.minY) > 0.5
             let resizes = abs(change.original.width - change.target.width) > 0.5 || abs(change.original.height - change.target.height) > 0.5

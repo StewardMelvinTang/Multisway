@@ -93,21 +93,21 @@
     <td width="33%" valign="top">
       <img src=".github/assets/icon-native.svg" alt="" height="42">
       <h4>Native and light&shy;weight</h4>
-      <p>Built in Swift and SwiftUI, with no third-party depen&shy;dencies.</p><p></p>
+      <p>Built in Swift and SwiftUI. The only third-party part is Sparkle, which installs updates.</p><p></p>
     </td>
   </tr>
 </table>
 
 ## Try it
 
-Multisway isn’t out yet. [Join the waitlist](https://multisway.com/#waitlist) and I’ll email you when there’s a spot in the private beta. If you have Xcode 27 or later, you don’t have to wait: build it yourself.
+Multisway isn’t out yet. [Join the waitlist](https://multisway.com/#waitlist) and I’ll email you when there’s a spot in the private beta. If you have Xcode 27.3 or later, you don’t have to wait: build it yourself.
 
 ### Build it yourself
 
-You need a Mac with Xcode 27 or later.
+You need a Mac with Xcode 27.3 or later.
 
 1. Open `Multisway.xcodeproj`, choose the **Multisway** scheme and **My Mac**, and press <kbd>⌘R</kbd>.
-2. Multisway appears in the menu bar. Open **Settings → Permissions** and allow Accessibility access, which it needs to move windows.
+2. Multisway appears in the menu bar. Open **Settings → Permissions**, click **Open System Settings** and follow the small guide. macOS needs your OK before an app can move other windows.
 
 Or from Terminal:
 
@@ -117,7 +117,7 @@ xcodebuild -project Multisway.xcodeproj -scheme Multisway -configuration Debug \
   -derivedDataPath .build/Multisway-Local build
 ```
 
-`Scripts/install-local.sh` builds a Release copy into `/Applications`. The [guide](docs/GUIDE.md) covers signing so the permission survives rebuilds, every feature in detail, and the Core checks.
+`Scripts/install-local.sh` builds a Release copy into `/Applications`. The first build fetches Sparkle through Swift Package Manager, so it needs a network connection. The [guide](docs/GUIDE.md) covers signing so the permission survives rebuilds, every feature in detail, the Core checks, and [releasing](docs/GUIDE.md#releasing) (versions, the disk image and updates).
 
 ## Documentation
 

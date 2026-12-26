@@ -10,7 +10,7 @@ extension WindowController {
     }
 
     func permissionAvailable() -> Bool {
-        AXIsProcessTrusted()
+        WindowAccess.current == .all
     }
 
     func focusedWindow(pid: pid_t?) -> Window? {
@@ -181,7 +181,7 @@ extension WindowController {
         let actual = setFrame(target, of: window, from: current,
                               canMove: canMove.boolValue, canResize: canResize.boolValue, interactive: interactive)
         if displaysAreCurrent, actual.matchesWindowFrame(target) { return actual }
-        if rollback, displaysAreCurrent, AXIsProcessTrusted() {
+        if rollback, displaysAreCurrent, permissionAvailable() {
             let observed = interactive ? readFrame(of: window, timeout: 0.065) ?? actual : actual
             _ = setFrame(original, of: window, from: observed,
                          canMove: canMove.boolValue, canResize: canResize.boolValue, interactive: interactive)
@@ -361,7 +361,7 @@ extension WindowController {
         // macOS can clamp a position until the window has resized. Correct any
         // remaining difference using the measured frame rather than repeating every write.
         for _ in 0..<2 {
-            guard displaysAreCurrent, AXIsProcessTrusted(), !actual.matchesWindowFrame(target) else { break }
+            guard displaysAreCurrent, permissionAvailable(), !actual.matchesWindowFrame(target) else { break }
             let updated: CGRect?
             if interactive {
                 updated = writeInteractiveFrame(target, of: window, from: actual, canMove: canMove, canResize: canResize)

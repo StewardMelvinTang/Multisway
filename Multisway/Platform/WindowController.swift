@@ -293,6 +293,8 @@ final class WindowController: @unchecked Sendable {
     /// Multisway's own switch, under way or just confirmed (`FocusIntent`): the app's focus on another of its
     /// windows meanwhile is not the user choosing that window.
     var switchIntent: FocusIntent?
+    /// Switches whose window came to the front while another one kept the focus, by zone (`markedInsteadOf`).
+    var unconfirmedSwitches: [ZoneID: UnconfirmedSwitch] = [:]
     /// A stacked window that got the focus while its app came forward for another of its windows, waiting to
     /// see whether that focus lasts (`considerSiblingFocus`).
     var pendingSiblingFocus: (id: WindowID, token: UUID)?
@@ -519,6 +521,7 @@ final class WindowController: @unchecked Sendable {
     /// After an app is activated (⌘-Tab, the Dock, a click), selects its focused window in its stack.
     func followFocus(pid: pid_t?) {
         queue.async {
+            if let pid, pid == self.switchIntent?.pid { self.switchIntent?.appCameForward() }
             guard let pid, self.displaysAreReady, self.windows.values.contains(where: { $0.pid == pid }),
                   self.permissionAvailable() else { return }
             guard let focused = self.focusedWindow(pid: pid),
@@ -603,17 +606,15 @@ final class WindowController: @unchecked Sendable {
                      completion: @escaping @MainActor @Sendable (StackSnapshot?) -> Void) {
         queue.async {
             var snapshot: StackSnapshot?
-            // While the app's focus is in a popup of its own (an address bar's suggestions), its focused
-            // window isn't a standard window; its main window still is the stacked one.
             if self.displaysAreReady, let pid, self.windows.values.contains(where: { $0.pid == pid }),
                self.permissionAvailable(),
                // The window Multisway is switching to counts before whatever the app focuses on the way.
                let id = self.switchIntent?.switchTarget(pid: pid, at: ProcessInfo.processInfo.systemUptime)
                    .flatMap({ self.stacks.zone(of: $0) != nil ? $0 : nil })
-                   ?? [self.focusedWindow(pid: pid), self.mainWindow(pid: pid)].lazy.compactMap({ $0 })
-                   .compactMap({ self.id(for: $0) }).first(where: { self.stacks.zone(of: $0) != nil }),
+                   ?? self.focusedMember(pid: pid),
                let zone = self.stacks.zone(of: id) {
-                snapshot = self.stackSnapshot(in: zone, focusedID: id, layout: layout, displays: displays)
+                snapshot = self.stackSnapshot(in: zone, focusedID: self.markedInsteadOf(id, in: zone) ?? id,
+                                              layout: layout, displays: displays)
                 if snapshot?.choices.contains(where: { $0.id == id }) != true { snapshot = nil }
                 snapshot?.anchor = self.tabAnchors()[zone]
             }
@@ -745,10 +746,7 @@ final class WindowController: @unchecked Sendable {
             self.commandDisplayRevision = revision
             self.report(nil)
             guard self.displaysAreCurrent, self.displaysAreReady else { return }
-            guard self.permissionAvailable() else {
-                self.report("Enable Accessibility in Settings to control windows.")
-                return
-            }
+            guard self.permissionAvailable() else { return }
 
             // Authorization may arrive after the initial display recovery ran.
             // Seed geometry before the first snap even if no reflow was possible at launch.
@@ -776,7 +774,7 @@ final class WindowController: @unchecked Sendable {
             case .snapSlot(let index):
                 self.snap(focused, toSlot: index, layout: layout, displays: displays, motionRevision: motionRevision)
             case .cycle(let direction):
-                self.cycle(focused, direction: direction, displays: displays, origin: pid, started: started)
+                self.cycle(focused, direction: direction, displays: displays, started: started)
             case .move(let direction):
                 self.move(focused, toward: direction, layout: layout, displays: displays, motionRevision: motionRevision)
             case .maximize:
@@ -791,7 +789,7 @@ final class WindowController: @unchecked Sendable {
         }
     }
 
-    func selectStackWindow(_ id: WindowID, in zone: ZoneID, origin: pid_t?) {
+    func selectStackWindow(_ id: WindowID, in zone: ZoneID) {
         let started = DispatchTime.now()
         let revision = displayState.withLock {
             $0.inputRevision += 1
@@ -802,7 +800,8 @@ final class WindowController: @unchecked Sendable {
             self.commandDisplayRevision = revision
             guard self.displaysAreCurrent, self.displaysAreReady else { return }
             guard self.permissionAvailable() else {
-                self.report("Enable Accessibility in Settings to control windows.")
+                // Taken away while the tabs were showing: they go.
+                self.notifyStackChanged()
                 return
             }
             _ = self.reconcile(id)
@@ -813,8 +812,7 @@ final class WindowController: @unchecked Sendable {
                 self.report("That window is no longer available in this stack.")
                 return
             }
-            self.focus(window, id: id, in: zone, generation: self.focusGeneration, origin: origin, attempt: 0,
-                       started: started)
+            self.focus(window, id: id, in: zone, generation: self.focusGeneration, started: started)
         }
     }
 }

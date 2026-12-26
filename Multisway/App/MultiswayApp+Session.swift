@@ -21,6 +21,7 @@ extension MultiswayApp {
             screensWoke()
         }
         if sessionActive && screensAwake {
+            noticePermission()
             drag.refreshPermission()
             refreshPointerMove()
             let displays = WindowDisplay.connected
@@ -267,6 +268,7 @@ extension MultiswayApp {
             }
             self.displayRecoveryRequest = nil
             self.lastDisplaySnapshot = displays
+            self.hadPermission = AccessibilityPermission.isGranted
             self.refreshPointerMove()
             self.rebuildLayoutMenus()
             let resumedSession = self.sessionNeedsRecovery
@@ -279,9 +281,9 @@ extension MultiswayApp {
             let sessionIsSettling = ProcessInfo.processInfo.systemUptime < self.sessionRecoveryDeadline
             self.windows.recoverDisplays(displays, layout: self.displayLayouts, revision: revision,
                                          resumedSession: sessionIsSettling)
-            // Once, at launch: rebuild the stacks saved when Multisway last quit, before auto-join
-            // picks up windows on its own (both run in order on the window queue).
-            if !self.stacksRestoreRequested {
+            // Once, at launch or when the permission arrives: rebuild the stacks saved when Multisway last quit,
+            // before auto-join picks up windows on its own (both run in order on the window queue).
+            if !self.stacksRestoreRequested, AccessibilityPermission.isGranted {
                 self.stacksRestoreRequested = true
                 self.windows.restoreSavedStacks(self.savedStacks(), layout: self.displayLayouts, displays: displays)
             }

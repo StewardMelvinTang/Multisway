@@ -21,11 +21,14 @@ struct CoreChecks {
         checkZoneSplit()
         checkCombineZones()
         checkStackCover()
+        checkMemberBehind()
         checkTabAnchor()
         checkMergeRejoin()
         checkPressTarget()
         checkSplitBlocks()
         checkFocusIntent()
+        checkUnconfirmedSwitch()
+        checkAbandonedSwitch()
         checkTabLift()
         checkStackReliability()
         checkDockOverlap()
@@ -52,7 +55,124 @@ struct CoreChecks {
         checkFrameAnimation()
         checkUnassignedDisplays()
         checkZoneShapes()
-        print("Multisway geometry, stack, tab bar, drag, resize, hold key, stack memory, split, combine, screen lock and display recovery, maximized window and title-bar click checks passed.")
+        checkUpdateConfiguration()
+        checkWindowAccess()
+        checkPermissionGuide()
+        print("Multisway geometry, stack, tab bar, drag, resize, hold key, stack memory, split, combine, screen lock and display recovery, maximized window, title-bar click, update configuration and permission checks passed.")
+    }
+
+    /// The permission: macOS 27.3 calls an app trusted that may control only one other app, and each of the three
+    /// names of its page in System Settings belongs to its own systems.
+    static func checkWindowAccess() {
+        precondition(WindowAccess(everyApp: nil, trusted: true) == .all)
+        precondition(WindowAccess(everyApp: nil, trusted: false) == .none)
+        precondition(WindowAccess(everyApp: true, trusted: true) == .all)
+        precondition(WindowAccess(everyApp: false, trusted: true) == .someApps)
+        precondition(WindowAccess(everyApp: false, trusted: false) == .none)
+        for (major, minor, page) in [(14, 0, "Accessibility"), (15, 7, "Accessibility"), (26, 5, "Accessibility"),
+                                     (27, 0, "Device Control and Data Access"), (27, 2, "Device Control and Data Access"),
+                                     (27, 3, "System & App Protection Override"), (28, 0, "System & App Protection Override")] {
+            let text = PermissionText(major: major, minor: minor)
+            precondition(text.page == page && text.addsApps == ((major, minor) >= (27, 3)))
+        }
+    }
+
+    /// The guide beside System Settings: the step follows its windows, and the guide its place.
+    static func checkPermissionGuide() {
+        typealias Scene = PermissionGuide.Scene
+        let window = CGRect(x: 400, y: 100, width: 740, height: 810)
+        let page = Scene(window: window), menu = Scene(window: window, menu: true)
+        func sheet(_ width: CGFloat, _ height: CGFloat) -> Scene {
+            Scene(window: window, sheet: CGRect(x: window.midX - width / 2, y: 150, width: width, height: height))
+        }
+        let password = Scene(window: window, password: true)
+
+        // macOS 27.3, the usual way.
+        var guide = PermissionGuide(addsApps: true, access: .none)
+        var now = 0.0
+        func then(_ scene: Scene, _ access: WindowAccess = .none, after seconds: Double = 0.2) -> PermissionGuide.Step {
+            now += seconds
+            guide.update(scene, access: access, now: now)
+            return guide.step
+        }
+        precondition(guide.clicks == [.add, .choose, .override, .confirm] && guide.next == 0)
+        precondition(then(page) == .add)
+        precondition(then(menu) == .choose && guide.next == 1)
+        precondition(then(sheet(540, 338)) == .override && guide.next == 2)
+        precondition(then(sheet(540, 795)) == .confirm && guide.next == 3)
+        // Between two windows there is a moment without any: the step doesn't jump back.
+        precondition(then(page) == .confirm)
+        precondition(then(password) == .password && guide.next == 3)
+        // The yes can take a while. If it never comes, a restart helps.
+        precondition(then(page, after: 4) == .password)
+        precondition(then(page, after: 4) == .restart && then(page) == .restart && guide.next == 4)
+        precondition(then(page, .all) == .done && guide.next == 4)
+        // The sheet is seen once more while it closes: that isn't the start of a new round.
+        guide = PermissionGuide(addsApps: true, access: .none)
+        precondition(then(sheet(540, 795)) == .confirm && then(password) == .password && then(sheet(540, 795)) == .confirm)
+        precondition(then(page, after: 3) == .confirm && then(page, after: 3) == .restart)
+        precondition(then(menu) == .choose && then(page, after: 2) == .add)
+
+        // Cancelled: back to the start after a moment.
+        guide = PermissionGuide(addsApps: true, access: .none)
+        precondition(then(menu) == .choose && then(page) == .choose)
+        precondition(then(sheet(540, 338)) == .override && then(page) == .override)
+        precondition(then(page, after: PermissionGuide.pause) == .add)
+        // The app is chosen as a file, or Choose Apps was clicked.
+        precondition(then(Scene(window: window, files: CGRect(x: 300, y: 200, width: 880, height: 448))) == .file && guide.next == 1)
+        precondition(then(sheet(460, 343)) == .back && guide.next == 2)
+        // That way ends with some apps only. Then the entry goes first, for which macOS asks for the password.
+        precondition(then(page, .someApps, after: 2) == .remove && guide.clicks.count == 5 && guide.next == 0)
+        precondition(then(sheet(460, 343), .someApps) == .back && guide.next == 0)
+        precondition(then(page, .someApps, after: 2) == .remove)
+        precondition(then(password, .someApps) == .password && guide.next == 0)
+        precondition(then(page, after: 2) == .add && guide.next == 1)
+        // A small window is the question for the password only after a click that needs it.
+        let alert = Scene(window: window, alert: true)
+        precondition(then(alert) == .add)
+        precondition(then(sheet(540, 795)) == .confirm && then(alert) == .password)
+
+        // Up to macOS 27.2 there is one switch.
+        guide = PermissionGuide(addsApps: false, access: .none)
+        precondition(guide.clicks == [.turnOn] && then(menu) == .turnOn && then(sheet(540, 338)) == .turnOn)
+        precondition(then(password) == .password && then(page, after: 2) == .password && then(page, .all) == .done)
+        // The password is cancelled, or was for taking an old entry out: the switch is still the next click.
+        guide = PermissionGuide(addsApps: false, access: .none)
+        precondition(then(password) == .password && then(page, after: 6) == .turnOn && then(alert) == .password && then(page, after: 6) == .turnOn)
+
+        // Its place: right of the window, else left, else at the screen's edge. Always on the window's screen.
+        let size = CGSize(width: 262, height: 330), large = CGRect(x: 0, y: 25, width: 1512, height: 900)
+        precondition(PermissionGuide.place(size, beside: window, screens: [large]) == CGPoint(x: 1152, y: 152))
+        let atRight = window.offsetBy(dx: 372, dy: 0)
+        precondition(PermissionGuide.place(size, beside: atRight, screens: [large]) == CGPoint(x: 498, y: 152))
+        let small = CGRect(x: 0, y: 25, width: 1024, height: 700)
+        precondition(PermissionGuide.place(size, beside: CGRect(x: 140, y: 60, width: 740, height: 600), screens: [small]) == CGPoint(x: 750, y: 383))
+        let second = CGRect(x: -1800, y: 451, width: 1800, height: 1130)
+        precondition(PermissionGuide.place(size, beside: window.offsetBy(dx: -1700, dy: 600), screens: [large, second]).x == -548)
+        // Never off the bottom or the top.
+        precondition(PermissionGuide.place(size, beside: window.offsetBy(dx: 0, dy: 700), screens: [large]).y == 583)
+        precondition(PermissionGuide.place(size, beside: window.offsetBy(dx: 0, dy: -400), screens: [large]).y == 37)
+    }
+
+    static func checkUpdateConfiguration() {
+        let key = Data(repeating: 7, count: 32).base64EncodedString()
+        func problem(_ feed: String?, _ key: String?) -> UpdateConfiguration.Problem? {
+            if case .failure(let problem) = UpdateConfiguration.validate(feedURL: feed, publicKey: key) { return problem }
+            return nil
+        }
+        // A build that isn't a release has no feed address, which keeps the updater off.
+        precondition(problem("", key) == .missingFeed)
+        precondition(problem(nil, key) == .missingFeed)
+        precondition(problem("$(SPARKLE_FEED_URL)", key) == .missingFeed)
+        precondition(problem("http://multisway.com/appcast.xml", key) == .insecureFeed)
+        precondition(problem("https://multisway.com/appcast.xml", "") == .missingKey)
+        precondition(problem("https://multisway.com/appcast.xml", "$(SPARKLE_PUBLIC_ED_KEY)") == .missingKey)
+        precondition(problem("https://multisway.com/appcast.xml", "not base64!") == .malformedKey)
+        precondition(problem("https://multisway.com/appcast.xml", Data(count: 16).base64EncodedString()) == .malformedKey)
+        guard case .success(let configuration) = UpdateConfiguration.validate(
+            feedURL: " https://multisway.com/appcast.xml ", publicKey: key) else { preconditionFailure() }
+        precondition(configuration.feedURL.absoluteString == "https://multisway.com/appcast.xml")
+        precondition(configuration.publicKey == key)
     }
 
     static func checkLayouts() {
@@ -685,6 +805,52 @@ struct CoreChecks {
         precondition(large.row == 51 && large.tab == 195 && large.control == 36)
         precondition(TouchPill.target >= 36 && TouchPill.rowHeight >= 44)
 
+        // The tabs have the same room before and after them at every size (on an open pill the two buttons follow) and,
+        // docked, on both sides. (A docked pill's tabs started at its left edge, with an empty strip on the right.)
+        for scale in [0.8, 0.9, 1, 1.35] as [CGFloat] {
+            for (expansion, touch) in [(0, 0), (0.5, 0), (1, 0), (0.5, 1), (1, 1)] as [(CGFloat, CGFloat)] {
+                let metrics = TouchPill.metrics(scale: scale, expansion: expansion, touch: touch)
+                let ends = 2 * metrics.control + 8 * scale
+                for vertical in [false, true] {
+                    let size = vertical ? CGSize(width: metrics.tab + 8 * scale, height: 3 * metrics.row + ends)
+                        : CGSize(width: 3 * metrics.tab + ends, height: metrics.row)
+                    let tabs = TouchPill.tabs(in: size, vertical: vertical, count: 3, metrics: metrics, scale: scale)
+                    let along = vertical ? size.height : size.width, across = vertical ? size.width : size.height
+                    precondition(abs(2 * tabs.side + tabs.across - across) < 0.001)
+                    precondition(abs(2 * tabs.start + 3 * tabs.step + 2 * metrics.control - along) < 0.001)
+                    precondition(abs(tabs.across - (vertical ? metrics.tab : metrics.row)) < 0.001)
+                }
+            }
+        }
+        // Too many for the zone: narrower tabs, still between the same ends.
+        let crowded = TouchPill.tabs(in: CGSize(width: 208, height: 30), vertical: false, count: 10,
+                                     metrics: TouchPill.metrics(scale: 1, expansion: 0, touch: 0), scale: 1)
+        precondition(crowded == TouchPill.Tabs(start: 4, step: 20, side: 0, across: 30))
+
+        // An app's × by touch: only where the app keeps as wide a target beside it. (With 8 apps in a 504 pt zone, or 5 in
+        // 341 pt, it lay over the icon, and a tap on the icon closed the window.)
+        precondition(TouchPill.closeTarget(in: CGSize(width: 176, height: 44), scale: 1) == 36)
+        precondition(TouchPill.closeTarget(in: CGSize(width: 82.4, height: 44), scale: 1) == 36)
+        for cell in [34.3, 49.8, 51.5, 68.2, 73.9] as [CGFloat] {
+            precondition(TouchPill.closeTarget(in: CGSize(width: cell, height: 44), scale: 1) == nil)
+        }
+        for scale in [0.8, 0.9, 1, 1.35] as [CGFloat] {
+            for width in stride(from: 30 as CGFloat, through: 180, by: 0.5) {
+                guard let target = TouchPill.closeTarget(in: CGSize(width: width, height: 44), scale: scale) else { continue }
+                let left = width - 2 * scale - target
+                precondition(target == TouchPill.target && left >= TouchPill.target && left >= 25 * scale) // the icon ends at 25
+            }
+        }
+        // On a docked pill's low rows it is no higher than its row. (It reached into the next one and closed that app's window.)
+        precondition(TouchPill.closeTarget(in: CGSize(width: 176, height: 27.5), scale: 1) == 27.5)
+        // A double tap on the closed pill, or on a tab: the × that has just appeared under the finger takes no tap yet.
+        var twice = TouchPill.State()
+        precondition(twice.takesClose(at: 5))
+        twice.open(at: 10)
+        precondition(!twice.takesClose(at: 10.12) && !twice.takesClose(at: 10.45) && twice.takesClose(at: 10.6))
+        twice.close()
+        precondition(twice.takesClose(at: 10.3))
+
         // Opened at 10: it shrinks after 4 s with no touch; each touch starts that over.
         var state = TouchPill.State()
         precondition(state.deadline == nil && !state.shouldClose(at: 100))
@@ -1046,28 +1212,31 @@ struct CoreChecks {
 
     /// Multisway's click tap stays ahead of taps that could keep a click, without a chase.
     static func checkEventTapOrder() {
-        func tap(_ pid: Int32, keeps: Bool = true, ours: Bool = false) -> EventTapOrder.Tap { .init(pid: pid, canKeepClicks: keeps, isOurs: ours) }
-        let ours = tap(1, ours: true)
-        precondition(EventTapOrder.ahead([ours, tap(2)]).isEmpty)
-        precondition(EventTapOrder.ahead([tap(3, keeps: false), ours, tap(2)]).isEmpty)
-        precondition(EventTapOrder.ahead([tap(2), tap(2), tap(3, keeps: false), tap(4), ours]) == [2, 4])
-        precondition(EventTapOrder.ahead([tap(2)]).isEmpty)
+        func tap(_ pid: Int32, keeps: Bool = true, id: UInt32 = 0) -> EventTapOrder.Tap { .init(id: id, pid: pid, canKeepClicks: keeps) }
+        let ours = tap(1, id: 5)
+        precondition(EventTapOrder.ahead([ours, tap(2)], of: 5).isEmpty)
+        precondition(EventTapOrder.ahead([tap(3, keeps: false), ours, tap(2)], of: 5).isEmpty)
+        precondition(EventTapOrder.ahead([tap(2), tap(2), tap(3, keeps: false), tap(4), ours], of: 5) == [2, 4])
+        precondition(EventTapOrder.ahead([tap(2)], of: 5).isEmpty)
         var order = EventTapOrder()
-        precondition(order.decide([ours, tap(2)], at: 0) == .none)
+        precondition(order.decide([ours, tap(2)], ours: 5, at: 0) == .none)
         // A tool that always answers at once: three moves, a minute's pause, then again.
-        for time in [1.0, 1.6, 2.2] { precondition(order.decide([tap(2), ours], at: time) == .move(ahead: [2])) }
-        precondition(order.decide([tap(2), ours], at: 2.8) == .standDown(ahead: [2]))
-        precondition(order.decide([tap(2), ours], at: 62) == .none)
-        precondition(order.decide([tap(2), ours], at: 63) == .move(ahead: [2]))
+        for time in [1.0, 1.6, 2.2] { precondition(order.decide([tap(2), ours], ours: 5, at: time) == .move(ahead: [2])) }
+        precondition(order.decide([tap(2), ours], ours: 5, at: 2.8) == .standDown(ahead: [2]))
+        precondition(order.decide([tap(2), ours], ours: 5, at: 62) == .none)
+        precondition(order.decide([tap(2), ours], ours: 5, at: 63) == .move(ahead: [2]))
         // Skydive on December 22 (19:08:06, :18, :33), and the same every few seconds for hours: never a pause.
         order = EventTapOrder()
         for time in [6.0, 18, 33] + (1...500).map({ 33 + 4 * Double($0) }) {
-            precondition(order.decide([tap(2), ours], at: time) == .move(ahead: [2]))
+            precondition(order.decide([tap(2), ours], ours: 5, at: time) == .move(ahead: [2]))
         }
-        // Multisway's own move-from-anywhere tap ahead: moved, and never counted.
+        // Multisway's own move-from-anywhere tap ahead, which sees the same clicks: moved, and never counted.
         order = EventTapOrder()
-        for index in 0..<10 { precondition(order.decide([tap(1), ours], at: Double(index) * 0.5) == .move(ahead: [1])) }
-        precondition(order.decide([tap(2), ours], at: 5) == .move(ahead: [2]))
+        for index in 0..<10 { precondition(order.decide([tap(1, id: 7), ours], ours: 5, at: Double(index) * 0.5) == .move(ahead: [1])) }
+        precondition(order.decide([tap(2), ours], ours: 5, at: 5) == .move(ahead: [2]))
+        // Another tool between the two, and ours turned off by macOS.
+        precondition(EventTapOrder.ahead([tap(1, id: 7), tap(2), ours], of: 5) == [1, 2])
+        precondition(EventTapOrder.ahead([tap(2), tap(1, keeps: false, id: 5)], of: 5).isEmpty)
     }
 
     static func checkShrinkLeaves() {
@@ -1619,6 +1788,38 @@ struct CoreChecks {
         precondition(!ZoneSplitSide.below.blocks(minimum: CGSize(width: 0, height: 508), in: upperHalf))
     }
 
+    /// The selected window is dragged out of its stack: the tab of the window that shows then is marked, not
+    /// simply the next tab.
+    static func checkMemberBehind() {
+        let zone = CGRect(x: 0, y: 30, width: 700, height: 800), full = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let safari = WindowID(), notes = WindowID(), mail = WindowID(), mail2 = WindowID()
+        func stack(_ members: [StackCover.Member]) -> StackCover.Stack { .init(selected: safari, members: members) }
+        let all: [StackCover.Member] = [.init(id: safari, pid: 1, frame: zone), .init(id: notes, pid: 2, frame: zone), .init(id: mail, pid: 3, frame: zone)]
+        // Mail was used before Safari, so it lies behind it, though Notes is the next tab.
+        precondition(StackCover.memberBehind(safari, in: stack(all), onScreen: [(1, zone), (3, zone), (2, zone)], next: notes) == mail)
+        precondition(StackCover.memberBehind(safari, in: stack(all), onScreen: [(1, zone), (2, zone), (3, zone)], next: notes) == notes)
+        // Other windows in front don't count, nor does a member that was maximized or taken elsewhere.
+        precondition(StackCover.memberBehind(safari, in: stack(all), onScreen: [(9, full), (1, zone), (9, zone), (3, zone)], next: notes) == mail)
+        var away = all
+        away[2].isResized = true
+        precondition(StackCover.memberBehind(safari, in: stack(away), onScreen: [(1, zone), (3, zone), (2, zone)], next: notes) == notes)
+        // Another window of the same app at the same frame is not the one leaving.
+        let twins: [StackCover.Member] = [.init(id: safari, pid: 1, frame: zone), .init(id: notes, pid: 2, frame: zone), .init(id: mail, pid: 1, frame: zone)]
+        precondition(StackCover.memberBehind(safari, in: stack(twins), onScreen: [(1, zone), (1, zone), (2, zone)], next: notes) == mail)
+        // Two windows of one app behind it look the same: that app says which one is in front. Without an answer it is
+        // the next tab if it is one of them.
+        let pair: [StackCover.Member] = [.init(id: safari, pid: 1, frame: zone), .init(id: mail, pid: 3, frame: zone), .init(id: mail2, pid: 3, frame: zone)]
+        let behind: [(pid: Int32, frame: CGRect)] = [(1, zone), (3, zone), (3, zone)]
+        precondition(StackCover.memberBehind(safari, in: stack(pair), onScreen: behind, next: mail2) == mail2)
+        precondition(StackCover.memberBehind(safari, in: stack(pair), onScreen: behind, next: mail2) { $0 == 3 ? mail : nil } == mail)
+        precondition(StackCover.memberBehind(safari, in: stack(pair), onScreen: behind, next: mail2) { _ in notes } == mail2)
+        // It is asked only then.
+        precondition(StackCover.memberBehind(safari, in: stack(all), onScreen: [(1, zone), (3, zone)], next: notes) { _ in preconditionFailure() } == mail)
+        // Nothing else on screen (another Space, hidden), or nothing else in the stack.
+        precondition(StackCover.memberBehind(safari, in: stack(all), onScreen: [(1, zone)], next: notes) == notes)
+        precondition(StackCover.memberBehind(safari, in: stack([all[0]]), onScreen: [(1, zone)], next: nil) == nil)
+    }
+
     static func checkStackCover() {
         // Zone A: Notes (selected, pid 1) in front of a hidden Finder window (pid 2). Zone B: another Finder.
         let zoneA = CGRect(x: 0, y: 30, width: 1504, height: 1604), zoneB = CGRect(x: 1504, y: 30, width: 1504, height: 1604)
@@ -1670,6 +1871,47 @@ struct CoreChecks {
         precondition(StackCover.selectionToRestore(adoption, current: notes, activated: 2, focused: finderB, now: 100.2) == nil)
         precondition(StackCover.selectionToRestore(adoption, current: hiddenFinder, activated: 2, focused: finderB, now: 101.5) == nil)
         precondition(StackCover.selectionToRestore(nil, current: hiddenFinder, activated: 2, focused: finderB, now: 100.2) == nil)
+    }
+
+    static func checkUnconfirmedSwitch() {
+        let old = WindowID(), chosen = WindowID(), twin = WindowID()
+        // Raised, but the old app kept the focus: the mark must not jump back.
+        precondition(UnconfirmedSwitch.keepsMark(on: chosen, front: [chosen], focused: old))
+        precondition(UnconfirmedSwitch.keepsMark(on: chosen, front: [chosen], focused: nil))
+        // The raise didn't land: the mark follows the focus.
+        precondition(!UnconfirmedSwitch.keepsMark(on: chosen, front: [old], focused: old))
+        precondition(!UnconfirmedSwitch.keepsMark(on: chosen, front: [], focused: old))
+        // Two windows of the chosen app at one frame: the focused one is the one in front.
+        precondition(!UnconfirmedSwitch.keepsMark(on: chosen, front: [chosen, twin], focused: twin))
+        precondition(UnconfirmedSwitch.keepsMark(on: chosen, front: [chosen, twin], focused: old))
+        precondition(UnconfirmedSwitch.keepsMark(on: chosen, front: [chosen, twin], focused: chosen))
+        // A kept mark holds only while the chosen window is selected and in front, and the focus hasn't moved.
+        let kept = UnconfirmedSwitch(chosen: chosen, focused: old)
+        precondition(kept.holds(selected: chosen, front: [chosen], focused: old))
+        precondition(!kept.holds(selected: old, front: [chosen], focused: old))
+        precondition(!kept.holds(selected: chosen, front: [old], focused: old))
+        precondition(!kept.holds(selected: chosen, front: [chosen], focused: twin))
+        precondition(!kept.holds(selected: chosen, front: [chosen], focused: nil))
+    }
+
+    /// Who ends a switch to app 2 that started with app 1 in front.
+    static func checkAbandonedSwitch() {
+        var intent = FocusIntent(pid: 2, window: WindowID(), source: .switching, at: 100)
+        // App 2 is slow: app 1 is still in front, and the switch goes on. App 3 in front is the user's doing.
+        precondition(!intent.isAbandoned(front: 1, origin: 1) && !intent.isAbandoned(front: 2, origin: 1))
+        precondition(intent.isAbandoned(front: 3, origin: 1))
+        // App 2 was in front, and now app 1 is again: the user went back, and must not be pulled away.
+        intent.appCameForward()
+        precondition(intent.isAbandoned(front: 1, origin: 1) && !intent.isAbandoned(front: 2, origin: 1))
+        // A second switch to the same window (a double-click) isn't ended by the first one's last look.
+        let second = FocusIntent(pid: 2, window: intent.window, source: .switching, at: 100.05, generation: 8)
+        precondition(second.isPending(intent.window!, generation: 8) && !second.isPending(intent.window!, generation: 7))
+        precondition(!second.isPending(WindowID(), generation: 8))
+        // Its window has the mark until the switch is confirmed. A click has none to give.
+        precondition(intent.pendingSwitch == intent.window)
+        intent.confirm(at: 100.1)
+        precondition(intent.pendingSwitch == nil)
+        precondition(FocusIntent(pid: 2, window: WindowID(), source: .click, at: 100).pendingSwitch == nil)
     }
 
     static func checkFocusIntent() {
@@ -1852,6 +2094,23 @@ struct CoreChecks {
     }
 
     static func checkTabStrip() {
+        // Files can be dropped on a tab. A picture out of a web page (a promise, an address and the picture, as Safari and
+        // Chrome send it) or a promised file only passes through. Links and text do nothing.
+        let picture = ["com.apple.pasteboard.promised-file-url", "com.apple.pasteboard.promised-file-content-type", "public.url", "public.tiff"]
+        precondition(TabStrip.content(files: 2, types: ["public.file-url"]) == .files)
+        precondition(TabStrip.content(files: 1, types: ["public.file-url", "public.tiff"]) == .files)
+        precondition(TabStrip.content(files: 0, types: picture) == .passingThrough)
+        precondition(TabStrip.content(files: 0, types: ["public.png"]) == .passingThrough)
+        precondition(TabStrip.content(files: 0, types: ["com.apple.NSFilePromiseItemMetaData"]) == .passingThrough)
+        precondition(TabStrip.content(files: 0, types: ["public.url", "public.url-name", "public.utf8-plain-text"]) == .nothing)
+        precondition(TabStrip.content(files: 0, types: []) == .nothing)
+        // The × of a tab: gone from the one being dragged out, whatever the setting, and none comes up on the way.
+        precondition(TabStrip.showsClose(always: false, hovered: true, isLifted: false, anyLifted: false))
+        precondition(!TabStrip.showsClose(always: false, hovered: false, isLifted: false, anyLifted: false))
+        precondition(!TabStrip.showsClose(always: false, hovered: true, isLifted: true, anyLifted: true))
+        precondition(!TabStrip.showsClose(always: true, hovered: true, isLifted: true, anyLifted: true))
+        precondition(!TabStrip.showsClose(always: false, hovered: true, isLifted: false, anyLifted: true))
+        precondition(TabStrip.showsClose(always: true, hovered: false, isLifted: false, anyLifted: true))
         // Three tabs of 100 pt starting at 10.
         precondition(TabStrip.index(at: 9.9, start: 10, step: 100, count: 3) == nil)
         precondition(TabStrip.index(at: 10, start: 10, step: 100, count: 3) == 0)

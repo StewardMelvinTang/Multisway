@@ -94,7 +94,7 @@ final class TitleBarDragMonitor {
     private func installSessionTap() -> Bool {
         // The tail tap sees native drags after the optional move-from-anywhere
         // filter. It never consumes events intended for the app being dragged.
-        let events: [CGEventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .flagsChanged]
+        let events: [CGEventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
         let mask = events.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
         let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap,
                                           options: .listenOnly, eventsOfInterest: mask,
@@ -116,8 +116,6 @@ final class TitleBarDragMonitor {
                 case .leftMouseDown: monitor.mouseDown(at: point, flags: flags, windowNumber: pressedWindow(at: point))
                 case .leftMouseDragged: monitor.dragged(to: point, flags: flags)
                 case .leftMouseUp: monitor.finish(at: point, flags: flags)
-                case .flagsChanged:
-                    if let pointer = monitor.gesture?.pointer { monitor.updatePointer(pointer, flags: flags) }
                 case .tapDisabledByTimeout, .tapDisabledByUserInput:
                     // macOS disables a tap that answers slowly, or during secure input (password fields).
                     // Turn it back on at once instead of waiting for the next menu open.
@@ -163,6 +161,7 @@ final class TitleBarDragMonitor {
             if let release = self.gesture?.release {
                 self.finish(at: release.point, flags: release.flags)
             } else {
+                if accepted == .sharedEdge { self.listenForEscape() }
                 self.confirmMovement()
             }
         }
@@ -172,24 +171,32 @@ final class TitleBarDragMonitor {
     private func startTracking() {
         guard trackingTimer == nil else { return }
         let events: NSEvent.EventTypeMask = sessionTap == nil
-            ? [.leftMouseDragged, .leftMouseUp, .flagsChanged] : [.leftMouseUp, .flagsChanged]
+            ? [.leftMouseDragged, .leftMouseUp] : [.leftMouseUp]
         trackingMonitor = NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] event in
             self?.track(event)
         }
-        escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            self?.track(event)
-        }
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: events.union(.keyDown)) { [weak self] event in
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
             self?.track(event)
             return event
         }
         // Native title-bar tracking can withhold AppKit drag or mouse-up events. Sample the
         // session pointer only while the mouse button is held, and keep event positions when available.
+        // This also asks whether Escape, Shift or ⌘ is down, without listening to the keyboard.
         let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.samplePointer() }
         }
         RunLoop.main.add(timer, forMode: .common)
         trackingTimer = timer
+    }
+
+    /// Only once a window really moves with Shift held, or an edge between two is dragged: every key typed in any app
+    /// comes by here. The timer finds Escape too, but not when it is down for only a few milliseconds. Tools that turn
+    /// Caps Lock into Escape send it like that.
+    private func listenForEscape() {
+        guard escapeMonitor == nil else { return }
+        escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if Int(event.keyCode) == kVK_Escape { self?.cancel() }
+        }
     }
 
     private func pointer(for event: NSEvent? = nil) -> CGPoint {
@@ -302,12 +309,6 @@ final class TitleBarDragMonitor {
     private func track(_ event: NSEvent) {
         guard gesture != nil else { return }
         switch event.type {
-        case .keyDown:
-            if Int(event.keyCode) == kVK_Escape { cancel() }
-        case .flagsChanged:
-            if let point = gesture?.pointer {
-                updatePointer(point, flags: flags(for: event))
-            }
         case .leftMouseDragged:
             dragged(to: pointer(for: event), flags: flags(for: event))
         case .leftMouseUp:
@@ -335,7 +336,10 @@ final class TitleBarDragMonitor {
             guard let self, self.gesture?.token == token else { return }
             self.gesture?.checking = false
             self.gesture?.confirmed = moved
-            if moved { self.log.info("Native title-bar movement confirmed") }
+            if moved {
+                self.log.info("Native title-bar movement confirmed")
+                self.listenForEscape()
+            }
             self.updatePreview()
         }
     }

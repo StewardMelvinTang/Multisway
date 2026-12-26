@@ -60,10 +60,8 @@ extension WindowController {
 
     /// A tab dragged out of its stack and dropped on another zone: the same move as Send to Stack, for
     /// that window rather than the focused one. The window becomes the selection of the stack it joins and
-    /// is focused; if it was its old stack's selection, the next window there takes its place. `origin` is
-    /// the app in front when it was dropped.
-    func sendStackWindow(_ id: WindowID, to zone: ZoneID, layout: DisplayLayouts, displays: [WindowDisplay],
-                         origin: pid_t?) {
+    /// is focused; if it was its old stack's selection, the window behind it takes its place (`memberBehind`).
+    func sendStackWindow(_ id: WindowID, to zone: ZoneID, layout: DisplayLayouts, displays: [WindowDisplay]) {
         let (revision, motionRevision) = displayState.withLock {
             $0.inputRevision += 1
             return ($0.revision, $0.inputRevision)
@@ -74,31 +72,25 @@ extension WindowController {
             self.commandDisplayRevision = revision
             self.report(nil)
             guard self.displaysAreCurrent, self.displaysAreReady else { return }
-            guard self.permissionAvailable() else {
-                self.report("Enable Accessibility in Settings to control windows.")
-                return
-            }
+            guard self.permissionAvailable() else { return }
             guard let window = self.windows[id], let source = self.stacks.zone(of: id), source != zone else {
                 self.report("That window is no longer in this stack.")
                 return
             }
-            let wasSelected = self.stacks.selectedWindow(in: source) == id
+            let behind = self.memberBehind(id, in: source)
             self.send(window, to: zone, layout: layout, displays: displays, motionRevision: motionRevision)
             guard self.displaysAreCurrent, self.stacks.zone(of: id) == zone else { return }
-            if wasSelected, let next = self.stacks.candidate(in: source, from: nil, direction: .next, skipping: []) {
-                self.stacks.select(next, in: source)
-            }
+            if let behind { self.stacks.select(behind, in: source) }
             self.log.notice("Tab drag: window moved to \(zone.keys.joined(separator: "+"), privacy: .public) from \(source.keys.joined(separator: "+"), privacy: .public)")
             self.notifyStackChanged()
-            self.focus(window, id: id, in: zone, generation: self.focusGeneration, origin: origin, attempt: 0,
-                       started: started)
+            self.focus(window, id: id, in: zone, generation: self.focusGeneration, started: started)
         }
     }
 
     /// A tab dragged out of its stack and dropped close to a line between zones (`TabLift`): the window
     /// leaves its stack and every zone, the same way Restore takes it out (`leaveStack`), at its own size
     /// centred where it was dropped (`point`, Quartz coordinates), and is focused. If it was its stack's
-    /// selection, the next window there takes its place, as when a tab is dropped on another zone.
+    /// selection, the window behind it takes its place, as when a tab is dropped on another zone.
     func releaseStackWindow(_ id: WindowID, at point: CGPoint, displays: [WindowDisplay]) {
         let revision = displayState.withLock {
             $0.inputRevision += 1
@@ -109,10 +101,7 @@ extension WindowController {
             self.commandDisplayRevision = revision
             self.report(nil)
             guard self.displaysAreCurrent, self.displaysAreReady else { return }
-            guard self.permissionAvailable() else {
-                self.report("Enable Accessibility in Settings to control windows.")
-                return
-            }
+            guard self.permissionAvailable() else { return }
             guard let window = self.windows[id], let member = self.stacks.member(id), let source = self.stacks.zone(of: id),
                   case .frame(let current) = self.frame(of: window),
                   let display = displays.first(where: { $0.usableBounds.contains(point) })
@@ -120,17 +109,31 @@ extension WindowController {
                 self.report("That window is no longer in this stack.")
                 return
             }
-            let wasSelected = self.stacks.selectedWindow(in: source) == id
+            let behind = self.memberBehind(id, in: source)
             let free = TabLiftGesture.freeFrame(size: self.restoreFrames[id]?.size ?? member.restoreSize,
                                                 at: point, in: display.usableBounds)
             self.leaveStack(window, id: id, from: current, to: free, on: display,
                             reason: "dragged by its tab to a line between zones: a window of its own")
-            if wasSelected, let next = self.stacks.candidate(in: source, from: nil, direction: .next, skipping: []) {
-                self.stacks.select(next, in: source)
-            }
+            if let behind { self.stacks.select(behind, in: source) }
             self.log.notice("Tab drag: window freed from \(source.keys.joined(separator: "+"), privacy: .public) at \(Self.text(free), privacy: .public)")
             self.notifyStackChanged()
             self.focusFreed(window, id: id)
+        }
+    }
+
+    /// The window seen in `zone` once `id`, its selection, is dragged away: the one right behind it on screen, not
+    /// simply the next tab. So the highlight goes to that tab at once instead of to a wrong one first. Nil when `id`
+    /// isn't the selection (the highlight then stays) or no other window is left. Read before the window leaves.
+    func memberBehind(_ id: WindowID, in zone: ZoneID) -> WindowID? {
+        guard stacks.selectedWindow(in: zone) == id, let whole = coverStacks().first(where: { $0.selected == id }) else { return nil }
+        // Minimized and hidden members have no tab for now.
+        let stack = StackCover.Stack(selected: id, members: whole.members.filter { $0.id == id || !pendingRecovery.contains($0.id) })
+        let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []).compactMap(Self.serverWindow).filter { $0.layer == 0 }.map { (pid: $0.pid, frame: $0.frame) }
+        let next = stacks.candidate(in: zone, from: id, direction: .next, skipping: pendingRecovery.union([id]))
+        return StackCover.memberBehind(id, in: stack, onScreen: onScreen, next: next) { pid in
+            guard let front = mainWindow(pid: pid) else { return nil }
+            return stack.members.first { windows[$0.id]?.matches(front) == true }?.id
         }
     }
 
@@ -152,7 +155,8 @@ extension WindowController {
     /// stacked windows is the switch under way (`FocusIntent`), not the user's choice.
     func focusFreed(_ window: Window, id: WindowID) {
         let generation = focusGeneration
-        switchIntent = FocusIntent(pid: window.pid, window: id, source: .switching, at: ProcessInfo.processInfo.systemUptime)
+        switchIntent = FocusIntent(pid: window.pid, window: id, source: .switching, at: ProcessInfo.processInfo.systemUptime,
+                                   generation: generation)
         pendingSiblingFocus = nil
         if NSWorkspace.shared.frontmostApplication?.processIdentifier != window.pid {
             _ = AXUIElementSetMessagingTimeout(window.element, 0.25)
@@ -161,20 +165,20 @@ extension WindowController {
                 _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
             }
             if raised == .success { awaitMain(window) }
-            _ = NSRunningApplication(processIdentifier: window.pid)?.activate(options: [])
+            AppActivation.bringForward(window.pid)
         }
         _ = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
         _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
         _ = AXUIElementSetAttributeValue(window.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         queue.asyncAfter(deadline: .now() + .milliseconds(90)) {
-            guard generation == self.focusGeneration else { self.endSwitch(to: id); return }
+            guard generation == self.focusGeneration else { self.endSwitch(to: id, generation: generation); return }
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid,
                let focused = self.attribute(self.application(window.pid), kAXFocusedWindowAttribute, as: AXUIElement.self),
                CFEqual(focused, window.element) {
                 self.switchIntent?.confirm(at: ProcessInfo.processInfo.systemUptime)
             } else {
                 self.log.notice("Tab drag: pid \(window.pid, privacy: .public) hasn't focused the freed window yet; its focus is taken at its word from here")
-                self.endSwitch(to: id)
+                self.endSwitch(to: id, generation: generation)
             }
         }
     }

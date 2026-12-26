@@ -1,0 +1,70 @@
+<!doctype html>
+<!-- The picture behind the disk image's window, 680 × 400 pt. How to export it: README.md in this folder.
+     Finder draws the names under the icons itself, always in black, 83 pt below the middle of an icon. With all of
+     Finder's bars switched on, only the top 304 pt can be seen. -->
+<html lang="en"><meta charset="utf-8"><title>Multisway disk image</title>
+<style>
+* { margin: 0 } body { width: 680px; height: 400px; overflow: hidden; position: relative; background: #E9E7E5; -webkit-font-smoothing: antialiased }
+svg, canvas { position: absolute; left: 0; top: 0; width: 680px; height: 400px }
+h1 { position: absolute; left: 0; right: 0; top: 22px; text-align: center; font: 650 30px -apple-system, "SF Pro Display", system-ui, sans-serif; line-height: normal; letter-spacing: -.022em; color: #1C1C1E }
+h1 em { font-style: normal; color: #2856B5 }
+</style>
+<svg viewBox="0 0 680 400"></svg><canvas width="1360" height="800"></canvas><h1><em>Drag</em> Multisway into Applications</h1>
+<script>
+const pale = '#D6E3FA', blue = '#2856B5', ink = '#1E3865', line = '#6282BA';
+const rect = (x, y, w, h, more) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" ${more}/>`;
+const dots = (points, r, fill) => points.map(([x, y]) => `<circle cx="${x + .5}" cy="${y + .5}" r="${r}" fill="${fill}"/>`).join('');
+const corners = (x, y, w, h) => dots([[x, y], [x + w, y], [x, y + h], [x + w, y + h]], 3.5, ink);
+const empty = (x, y, w, h) => rect(x + .5, y + .5, w, h, `fill="${pale}" fill-opacity=".5" stroke="${line}" stroke-opacity=".55"`) + dots([[x, y], [x + w, y]], 2.5, line);
+
+// Everything sits on a 20 pt grid: two zones in use, three empty ones below that the window cuts off.
+let grid = '';
+for (let x = 20; x < 680; x += 20) grid += `<path d="M${x + .5} 0V400"/>`;
+for (let y = 20; y < 400; y += 20) grid += `<path d="M0 ${y + .5}H680"/>`;
+const guides = ['M0 100.5H680', 'M0 300.5H680', ...[40, 300, 320, 640].map(x => `M${x + .5} 76V320`)].map(d => `<path d="${d}"/>`).join('');
+document.querySelector('svg').innerHTML = `<g stroke="rgba(97,134,187,.17)">${grid}</g><g stroke="${line}" stroke-opacity=".62">${guides}</g>`
+  + empty(40, 320, 160, 120) + empty(220, 320, 200, 120) + empty(440, 320, 200, 120)
+  + rect(40, 100, 260, 200, `fill="${pale}"`) + rect(320, 100, 320, 200, `fill="${blue}"`)
+  + rect(424, 253.5, 112, 24, `rx="12" fill="${pale}"`)   // under the name "Applications", which is black
+  + corners(40, 100, 260, 200) + corners(320, 100, 320, 200);
+
+// The arrow: thousands of grains of chalk along a hand-drawn path, thicker and thinner, with the board showing through.
+// Blue on the pale zone, white on the blue one. The seed keeps every export the same.
+const canvas = document.querySelector('canvas').getContext('2d'); canvas.scale(2, 2);
+chalk(canvas, 20261226, [
+  { d: 'M238 186 C242 146 286 120 307 151 C322 180 290 207 279 181 C270 152 328 125 368 145 C389 156 402 170 409 187', w: 7.2 },
+  { d: 'M385 181 C394 185 402 188 410 189', w: 6.6 }, { d: 'M410 190 C412 180 413 171 416 161', w: 6.6 },
+], x => x >= 320.5 ? '#FFFFFF' : blue, .78, 322, 172);
+
+function chalk(ctx, seed, strokes, colour, size, cx, cy) {
+  const put = q => ({ x: cx + size * (q.x - cx), y: cy + size * (q.y - cy) });
+  let a = seed;
+  const random = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const hash = (x, y) => { let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + seed | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967296; };
+  const mix = (p, q, k) => p + (q - p) * k * k * (3 - 2 * k);
+  const tooth = (x, y, s) => {
+    x /= s; y /= s; const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j;
+    return mix(mix(hash(i, j), hash(i + 1, j), u), mix(hash(i, j + 1), hash(i + 1, j + 1), u), v);
+  };
+  for (const { d, w: full } of strokes) {
+    const w = full * (.35 + .65 * size), path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    const n = path.getTotalLength(), phase = random() * 9;
+    for (let s = 0; s < n; s += .12) {
+      const q = put(path.getPointAtLength(s)), r = put(path.getPointAtLength(Math.min(n, s + .6))), o = put(path.getPointAtLength(Math.max(0, s - .6)));
+      const l = Math.hypot(r.x - o.x, r.y - o.y) || 1, nx = -(r.y - o.y) / l, ny = (r.x - o.x) / l, t = s / n;
+      const drift = 1.1 * Math.sin(s / 17 + phase) + .5 * Math.sin(s / 6.1 + phase * 2);   // the hand is never quite steady
+      const press = .8 + .2 * Math.sin(s / 23 + phase) + .12 * Math.sin(s / 7 + phase), width = w * press * Math.min(1, .72 + 5 * Math.min(t, 1 - t));
+      for (let k = 0; k < 9; k++) {
+        const e = random() * 2 - 1, x = q.x + nx * (drift + e * width / 2) + (random() - .5) * .7, y = q.y + ny * (drift + e * width / 2) + (random() - .5) * .7;
+        if (.66 * tooth(x, y, .8) + .34 * tooth(x + 40, y, 2.4) < .31 + .24 * Math.abs(e) ** 4 + .10 * (1 - press)) continue;
+        ctx.fillStyle = colour(x); ctx.globalAlpha = .45 + .5 * random(); const z = .3 + .38 * random(); ctx.fillRect(x, y, z, z);
+      }
+      if (random() < .05) {   // dust
+        const e = (random() < .5 ? -1 : 1) * (width / 2 + 1 + 4 * random() ** 2);
+        ctx.fillStyle = colour(q.x); ctx.globalAlpha = .35 * random(); ctx.fillRect(q.x + nx * e, q.y + ny * e, .7, .7);
+      }
+    }
+  }
+}
+</script></html>

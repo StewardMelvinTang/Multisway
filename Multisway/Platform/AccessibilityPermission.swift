@@ -2,22 +2,86 @@ import AppKit
 @preconcurrency import ApplicationServices
 import os
 
+extension WindowAccess {
+    /// macOS's answer at this moment, a few microseconds from any thread. It can change at any time, so it isn't kept.
+    static var current: WindowAccess {
+        var everyApp: Bool?
+        if #available(macOS 27.3, *) {
+            everyApp = AXIsProcessTrustedWithOptions([allApps.key: allApps.value] as CFDictionary)
+        }
+        return WindowAccess(everyApp: everyApp, trusted: AXIsProcessTrusted())
+    }
+
+    /// The option that asks about every app together, instead of whether there is any app at all.
+    @available(macOS 27.3, *)
+    static var allApps: (key: String, value: String) {
+        (kAXTrustedCheckOptionTargetBundleIdentifier as String, kAXTrustedCheckTargetAllApplications as String)
+    }
+}
+
 @MainActor
 enum AccessibilityPermission {
-    static var isGranted: Bool {
-        AXIsProcessTrusted()
-    }
+    static var isGranted: Bool { WindowAccess.current == .all }
 
-    static func request() {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+    /// Asks macOS for access and opens the page in System Settings where it is given (`PermissionText.page`).
+    ///
+    /// Asking comes first. Before macOS 27.3 it puts Multisway in the page's list, with a dialog the first time. Since
+    /// 27.3 it shows nothing and puts Multisway in the menu behind the page's + button.
+    static func askAndOpenSettings() {
+        var options: [String: Any] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+        if #available(macOS 27.3, *) { options[WindowAccess.allApps.key] = WindowAccess.allApps.value }
         _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
-    }
-
-    /// Opens System Settings ▸ Privacy & Security ▸ Accessibility.
-    static func openSystemSettings() {
+        // The address is still the page's old name. On macOS 27.3 it leads to System & App Protection Override, not
+        // to the page now called Accessibility, which is for assistive apps.
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }
+    }
+}
+
+extension PermissionGuide.Scene {
+    static let settings = "com.apple.systempreferences"
+
+    /// What System Settings has on screen now. The window list tells every app the owner, place and layer of each
+    /// window. Titles would need a permission.
+    static var current: Self {
+        var scene = Self()
+        guard let settings = NSRunningApplication.runningApplications(withBundleIdentifier: settings).first?.processIdentifier else { return scene }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let windows = list.compactMap { entry -> (owner: pid_t, name: String, layer: Int, frame: CGRect)? in
+            guard let owner = entry[kCGWindowOwnerPID as String] as? pid_t, let layer = entry[kCGWindowLayer as String] as? Int,
+                  let bounds = entry[kCGWindowBounds as String] as? [String: CGFloat],
+                  let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return nil }
+            return (owner, entry[kCGWindowOwnerName as String] as? String ?? "", layer, frame)
+        }
+        // The main window is wider than any sheet on it.
+        guard let main = windows.filter({ $0.owner == settings && $0.layer == 0 && $0.frame.width >= 650 && $0.frame.height >= 300 })
+            .max(by: { $0.frame.width < $1.frame.width })?.frame else { return scene }
+        scene.window = main
+        for window in windows where window.owner != ProcessInfo.processInfo.processIdentifier {
+            let frame = window.frame
+            if ["SecurityAgent", "coreautha"].contains(window.name) {
+                scene.password = scene.password || frame.width > 100
+            } else if window.layer == NSWindow.Level.popUpMenu.rawValue {
+                scene.menu = scene.menu || frame.intersects(main)
+            } else if frame != main, frame.height > 100, frame.midX > main.minX, frame.midX < main.maxX,
+                      window.owner == settings || isPrivacyPage(window.owner) {
+                if window.layer == NSWindow.Level.modalPanel.rawValue, frame.width >= 650 {
+                    scene.files = frame
+                } else if window.layer == 0, frame.width < 650 {
+                    // The question for the password can be a sheet as well, 260 points wide.
+                    if frame.width < 300 { scene.alert = true } else { scene.sheet = frame }
+                }
+            }
+        }
+        return scene
+    }
+
+    /// Whether a process is the one that draws the Privacy & Security pages inside System Settings.
+    private static func isPrivacyPage(_ process: pid_t) -> Bool {
+        var path = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let length = proc_pidpath(process, &path, UInt32(path.count))
+        return length > 0 && String(decoding: path.prefix(Int(length)), as: UTF8.self).hasSuffix("/SecurityPrivacyExtension")
     }
 }
 
@@ -34,9 +98,12 @@ enum EventAccess {
 
     static var isSandboxed: Bool { ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil }
 
-    /// What this copy is allowed to do, as macOS reports it. None of these calls asks the user anything.
+    /// What this copy is allowed to do, as macOS reports it. None of these calls asks the user anything. Asked before
+    /// the permission is there, the last two would keep their no until Multisway starts again.
     private static var access: String {
-        "accessibility=\(AXIsProcessTrusted()) listen=\(CGPreflightListenEventAccess()) post=\(CGPreflightPostEventAccess())"
+        let windows = WindowAccess.current
+        guard windows == .all else { return "windows=\(windows)" }
+        return "windows=all listen=\(CGPreflightListenEventAccess()) post=\(CGPreflightPostEventAccess())"
     }
 
     static func logLaunch() {

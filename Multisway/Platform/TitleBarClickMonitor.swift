@@ -45,8 +45,8 @@ final class TitleBarClickMonitor {
     private let log = Logger(subsystem: "com.multisway.app", category: "TitleBarClick")
     private let windows: WindowController
     private let layout: () -> DisplayLayouts
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
+    private var tap: FilterTap?
+    private var tapNumber: UInt32?
     private var greenButton = false
     private var pending: Pending?
     private var owned: Owned?
@@ -69,7 +69,7 @@ final class TitleBarClickMonitor {
     func refresh(active: Bool) {
         greenButton = MaximizedWindowsPreference.greenButton
         if active && greenButton && AccessibilityPermission.isGranted {
-            if tap.map({ CFMachPortIsValid($0) && CGEvent.tapIsEnabled(tap: $0) }) != true {
+            if tap?.isOn != true {
                 removeTap()
                 install()
             }
@@ -83,21 +83,20 @@ final class TitleBarClickMonitor {
     /// Creates the tap again at the head when a tap that could keep clicks from it is ahead. Called when an app adds a
     /// tap, and with `refresh` (an app came forward, wake, the menu).
     private func keepInFront() {
-        guard tap != nil else { return }
+        guard tap != nil, let tapNumber else { return }
         guard pending == nil, owned == nil else { orderCheckWaiting = true; return }
         orderCheckWaiting = false
         func names(_ pids: [Int32]) -> String {
             pids.map { NSRunningApplication(processIdentifier: $0)?.localizedName ?? "pid \($0)" }.joined(separator: ", ")
         }
-        switch order.decide(EventTapWatch.taps(mask: Self.mask, clicks: Self.mask), at: ProcessInfo.processInfo.systemUptime) {
+        switch order.decide(EventTapWatch.taps(clicks: Self.mask), ours: tapNumber, at: ProcessInfo.processInfo.systemUptime) {
         case .none:
             break
         case .move(let ahead):
             // The new tap first, then the old one goes: no click falls between them.
-            let previous = (tap, source)
+            let previous = tap
             guard install() else { return }
-            if let source = previous.1 { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-            if let tap = previous.0 { CFMachPortInvalidate(tap) }
+            previous?.end()
             log.notice("Title bar: \(names(ahead), privacy: .public) would see clicks first; Multisway's tap is in front again")
         case .standDown(let ahead):
             log.notice("Title bar: \(names(ahead), privacy: .public) keeps putting its tap in front; looked at again in \(Int(EventTapOrder.pause), privacy: .public) s, and it may keep green-button clicks until then")
@@ -116,34 +115,19 @@ final class TitleBarClickMonitor {
 
     @discardableResult
     private func install() -> Bool {
-        let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-                                        eventsOfInterest: Self.mask, callback: { _, type, event, context in
-            guard let context else { return Unmanaged.passUnretained(event) }
-            nonisolated(unsafe) let event = event
-            let consumed = MainActor.assumeIsolated {
-                EventAccess.received("TitleBarClick", type)
-                EventAccess.answered("TitleBarClick", type, event)
-                let monitor = Unmanaged<TitleBarClickMonitor>.fromOpaque(context).takeUnretainedValue()
-                return monitor.consume(type, event: event)
-            }
-            return consumed ? nil : Unmanaged.passUnretained(event)
-        }, userInfo: Unmanaged.passUnretained(self).toOpaque())
-        EventAccess.tapCreated("TitleBarClick", listenOnly: false, tap: created)
-        guard let tap = created, let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
-            log.error("Could not install the title-bar click event tap")
-            return false
-        }
-        self.tap = tap
-        self.source = source
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        let others = EventTapWatch.own()
+        guard let created = FilterTap("TitleBarClick", Self.types, replayTag: Self.replayTag, keeps: { [weak self] type, event in
+            self?.consume(type, event: event) ?? false
+        }) else { return false }
+        tap = created
+        tapNumber = EventTapWatch.own().subtracting(others).first
         return true
     }
 
     private func removeTap() {
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        if let tap { CFMachPortInvalidate(tap) }
-        source = nil
+        tap?.end()
         tap = nil
+        tapNumber = nil
     }
 
     /// True to keep the event from the app.
@@ -153,15 +137,16 @@ final class TitleBarClickMonitor {
             if type == .tapDisabledByTimeout { EventAccess.timedOut("TitleBarClick") }
             flush()
             owned = nil
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            tap?.turnOn()
             return false
         default:
             break
         }
-        // What this tap gave back, and the mouse-up of an early release, go through untouched. Any other tag is a real
-        // press that came by another tap: Multisway's own move-from-anywhere tap, or another app's, held it first.
-        let tag = event.getIntegerValueField(.eventSourceUserData)
-        if tag == Self.replayTag || tag == TouchReleaseWatcher.releaseTag { return false }
+        // Stopped. The tap still asks for a moment while it ends.
+        guard tap != nil else { return false }
+        // The mouse-up of an early release goes through untouched. Any other tag is a real press that came by another
+        // tap: Multisway's own move-from-anywhere tap, or another app's, held it first.
+        if event.getIntegerValueField(.eventSourceUserData) == TouchReleaseWatcher.releaseTag { return false }
         defer {
             if type == .leftMouseUp, orderCheckWaiting, pending == nil {
                 DispatchQueue.main.async { [weak self] in self?.keepInFront() }
@@ -267,9 +252,6 @@ final class TitleBarClickMonitor {
         guard let held = pending else { return }
         pending = nil
         handedBack = (held.point, ProcessInfo.processInfo.systemUptime)
-        for event in [held.down] + held.following {
-            event.setIntegerValueField(.eventSourceUserData, value: Self.replayTag)
-            event.post(tap: .cgSessionEventTap)
-        }
+        for event in [held.down] + held.following { FilterTap.giveBack(event, replayTag: Self.replayTag) }
     }
 }

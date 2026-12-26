@@ -8,10 +8,10 @@ enum StackAppearance {
     static let sizeKey = "stackPillSize"
     static let opacityKey = "stackPillOpacity"
     static let sizeRange = 0.8...1.35
-    static let opacityRange = 0.20...1.0
+    static let opacityRange = 0.0...1.0
     static let defaultOpacity = 0.85
     /// The tab bar has its own opacity (`tabBarOpacityKey`). Before it had, the tab bar was this much more
-    /// opaque than the pill's setting; its value is seeded from that once, so nothing changes on upgrade.
+    /// opaque than the pill's setting; its value is seeded from that once.
     static let tabBarExtraOpacity = 0.2
     static let tabBarOpacityKey = "tabBarOpacity"
 
@@ -40,6 +40,52 @@ enum StackAppearance {
 
     static func limit(_ value: Double, to range: ClosedRange<Double>) -> Double {
         min(max(value, range.lowerBound), range.upperBound)
+    }
+}
+
+/// What the pill and the tab bar are made of. One choice for both.
+enum StackBackground: String, CaseIterable {
+    /// Liquid Glass: bends what is behind it, with the edge macOS draws around it.
+    case glass
+    /// A matte blur.
+    case frosted
+    /// The background colour alone.
+    case plain
+
+    static let key = "stackBackground"
+
+    /// Liquid Glass needs macOS 26.
+    static var available: [StackBackground] {
+        if #available(macOS 26, *) { allCases } else { [.frosted, .plain] }
+    }
+
+    static var standard: StackBackground { available[0] }
+
+    static var current: StackBackground { effective(UserDefaults.standard.string(forKey: key)) }
+
+    /// The stored choice, or the standard one where it isn't available (settings brought from a newer macOS).
+    static func effective(_ stored: String?) -> StackBackground {
+        stored.flatMap(StackBackground.init(rawValue:)).flatMap { available.contains($0) ? $0 : nil } ?? standard
+    }
+
+    var label: String {
+        switch self {
+        case .glass: "Liquid Glass"
+        case .frosted: "Frosted"
+        case .plain: "Plain"
+        }
+    }
+
+    /// How strongly the background colour covers it at an Opacity setting (0...1). At 0 glass and blur are bare. At 1
+    /// glass is strongly tinted but still clearly glass, and the blur is as dense as a menu. Only the plain one becomes
+    /// solid, and it keeps a trace of colour at 0. `underGlass`: the colour lies under the glass, which takes some of it
+    /// away again, so there is more of it.
+    func tint(opacity: Double, underGlass: Bool) -> Double {
+        switch self {
+        case .glass: underGlass ? 0.88 * opacity * (2 - opacity) : 0.76 * opacity
+        case .frosted: 0.92 * opacity
+        case .plain: 0.2 + 0.8 * opacity
+        }
     }
 }
 

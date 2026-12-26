@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Release builds signed without a team (ad hoc, or the local certificate in Config/Local.xcconfig)
+	     only. Their hardened runtime turns on library validation, which refuses the embedded
+	     Sparkle.framework: neither has a Team ID ("mapping process and mapped file (non-platform) have
+	     different Team IDs"). Config/Signing.xcconfig drops this file as soon as DEVELOPMENT_TEAM is set,
+	     so a Developer ID build keeps full library validation. -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

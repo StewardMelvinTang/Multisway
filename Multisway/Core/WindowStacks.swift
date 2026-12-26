@@ -323,6 +323,26 @@ struct ScreenLockState: Equatable, Sendable {
     }
 }
 
+/// A switch that brought the `chosen` window to the front of its stack while the focus stayed with `focused`. The
+/// stack's mark says what the screen shows, so it stays on the chosen window as long as nothing has changed.
+struct UnconfirmedSwitch: Equatable, Sendable {
+    let chosen: WindowID
+    let focused: WindowID?
+
+    /// Whether the mark is still the chosen window's: it is its stack's selection, in front, and the focus hasn't moved.
+    func holds(selected: WindowID?, front: [WindowID], focused: WindowID?) -> Bool {
+        selected == chosen && focused == self.focused && Self.keepsMark(on: chosen, front: front, focused: focused)
+    }
+
+    /// Whether the mark stays on the `chosen` window: it is in front of its stack on screen, whichever app has the
+    /// focus. `front`: the member in front, or several of one app that share its frame. Then a `focused` one among
+    /// them that isn't the chosen one is what the user sees, and gets the mark.
+    static func keepsMark(on chosen: WindowID, front: [WindowID], focused: WindowID?) -> Bool {
+        guard front.contains(chosen) else { return false }
+        return focused.map { $0 == chosen || !front.contains($0) } ?? true
+    }
+}
+
 /// The window the user is on the way to in an app that is coming forward: the one Multisway is switching
 /// to, or the one just clicked. As an app comes forward it often gives its focus, for a moment, to the window
 /// it used last (AppKit makes that window key again before the one asked for), and that window comes forward
@@ -344,8 +364,12 @@ struct FocusIntent: Equatable, Sendable {
     let frame: CGRect?
     let source: Source
     let at: Double
+    /// The switch it belongs to (`WindowController.focusGeneration`): one that is over ends only its own intent.
+    let generation: Int
     /// When the app reported the window being switched to as its focused one.
     private(set) var confirmed: Double?
+    /// The app has been in front since the switch began. When another one is after that, the user went there.
+    private(set) var cameForward = false
 
     /// How long a switch that is never confirmed still counts. The switch itself gives up well before
     /// (three looks, 90 ms apart) and clears its intent then.
@@ -357,16 +381,33 @@ struct FocusIntent: Equatable, Sendable {
     /// How long focus must stay on that other window to count as chosen.
     static let settle = 0.14
 
-    init(pid: Int32, window: WindowID?, frame: CGRect? = nil, source: Source, at: Double) {
+    init(pid: Int32, window: WindowID?, frame: CGRect? = nil, source: Source, at: Double, generation: Int = 0) {
         self.pid = pid
         self.window = window
         self.frame = frame
         self.source = source
         self.at = at
+        self.generation = generation
     }
 
     mutating func confirm(at time: Double) {
         if confirmed == nil { confirmed = time }
+    }
+
+    mutating func appCameForward() { cameForward = true }
+
+    /// The window of a switch still under way: it has its stack's mark already, whichever app has the focus.
+    var pendingSwitch: WindowID? { source == .switching && confirmed == nil ? window : nil }
+
+    /// Whether this is switch `generation` to `window`, not confirmed yet.
+    func isPending(_ window: WindowID, generation: Int) -> Bool {
+        pendingSwitch == window && self.generation == generation
+    }
+
+    /// Whether a switch that isn't confirmed yet is over because the user went to another app: one that is neither
+    /// the chosen app nor the one the switch started from, or that one again after the chosen app was in front.
+    func isAbandoned(front: Int32?, origin: Int32?) -> Bool {
+        front != pid && (front != origin || cameForward)
     }
 
     enum Verdict: Equatable, Sendable {
@@ -477,6 +518,28 @@ enum StackCover {
             return TabAnchor(number: number, isSelection: true)
         }
         return window(of: placed).map { TabAnchor(number: $0, isSelection: false) }
+    }
+
+    /// The member that is seen in a stack once `leaving` is dragged out of it: the front-most other one on screen
+    /// (`onScreen`: front to back, read before the window leaves). One window that looks like `leaving` (its app, its
+    /// frame) is passed over: that is the one going. Two windows of one app at one frame look the same here, so that
+    /// app is asked which one it has in front (`inFront`). Without an answer `next`, the tab after it, wins when it is
+    /// one of them. Also `next` when no other member is on screen.
+    static func memberBehind(_ leaving: WindowID, in stack: Stack, onScreen: [(pid: Int32, frame: CGRect)],
+                             next: WindowID?, inFront: (Int32) -> WindowID? = { _ in nil }) -> WindowID? {
+        let going = stack.members.first { $0.id == leaving }
+        var passedOver = false
+        for window in onScreen {
+            func shows(_ member: Member) -> Bool {
+                member.pid == window.pid && member.frame.matchesWindowFrame(window.frame, tolerance: 4)
+            }
+            if !passedOver, going.map(shows) == true { passedOver = true; continue }
+            let seen = stack.members.filter { $0.id != leaving && !$0.isResized && shows($0) }
+            guard let first = seen.first else { continue }
+            if seen.count > 1, let front = inFront(window.pid), seen.contains(where: { $0.id == front }) { return front }
+            return seen.contains { $0.id == next } ? next : first.id
+        }
+        return next
     }
 
     /// The window server number of the window a stack's tabs sit just above, and whether it is the stack's

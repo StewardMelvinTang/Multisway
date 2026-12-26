@@ -229,6 +229,7 @@ private struct GeneralPane: View {
                 Toggle("Show in menu bar", isOn: $showMenuBarIcon)
                 Footnote("When hidden, open Multisway again to get back here.")
             }
+            if SoftwareUpdate.shared.isAvailable { UpdatesSection() }
         }
         .formStyle(.grouped)
         .onChange(of: showMenuBarIcon) { _, _ in actions.menuBarChanged() }
@@ -249,6 +250,28 @@ private struct GeneralPane: View {
             loginError = "macOS didn’t accept the change: \(error.localizedDescription)"
         }
         refresh()
+    }
+}
+
+/// Shown only in builds with Sparkle (Debug and Release). Reads and writes through `SoftwareUpdate`,
+/// the same object as the menu bar item's Check for Updates….
+private struct UpdatesSection: View {
+    private let updater = SoftwareUpdate.shared
+    @State private var automaticChecks = SoftwareUpdate.shared.automaticallyChecksForUpdates
+
+    var body: some View {
+        Section("Updates") {
+            Toggle("Automatically check for updates", isOn: Binding(get: { automaticChecks }, set: { enabled in
+                updater.automaticallyChecksForUpdates = enabled
+                automaticChecks = updater.automaticallyChecksForUpdates
+            }))
+            .disabled(!updater.isRunning)
+            LabeledContent("Version \(AppInfo.version) (\(AppInfo.build))") {
+                Button("Check Now") { updater.checkForUpdates(nil) }
+                    .disabled(!updater.canCheckForUpdates)
+            }
+            if let reason = updater.unavailableReason { Footnote(reason) }
+        }
     }
 }
 
@@ -392,6 +415,7 @@ private struct StacksPane: View {
     @AppStorage(RestoreStacksPreference.key) private var restoreStacks = true
     @AppStorage(BadgePreference.key) private var showBadges = true
     @AppStorage(StackAppearance.sizeKey) private var pillSize = 1.0
+    @AppStorage(StackBackground.key) private var background = StackBackground.standard.rawValue
     @AppStorage(StackAppearance.opacityKey) private var pillOpacity = StackAppearance.defaultOpacity
     @AppStorage(StackAppearance.hoverSpeedKey) private var hoverSpeed = 1.0
     @AppStorage(AlwaysShowPillsPreference.key) private var alwaysShow = false
@@ -448,6 +472,7 @@ private struct StacksPane: View {
                     .pickerStyle(.segmented)
                     Footnote("Moves every pill. You can still drag one elsewhere.")
                     percentSlider("Size", value: $pillSize, in: StackAppearance.sizeRange)
+                    backgroundPicker
                     percentSlider("Opacity", value: $pillOpacity, in: StackAppearance.opacityRange)
                     Picker("Hover animation", selection: $hoverSpeed) {
                         Text("Relaxed").tag(1.4)
@@ -462,6 +487,7 @@ private struct StacksPane: View {
                         ForEach(StackPillPlacement.Position.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
                     }
                     .pickerStyle(.segmented)
+                    backgroundPicker
                     percentSlider("Opacity", value: $tabBarOpacity, in: StackAppearance.opacityRange)
                 }
             }
@@ -473,6 +499,7 @@ private struct StacksPane: View {
         .onChange(of: soundBadge) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: closeButtons) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: pillSize) { _, _ in actions.stackAppearanceChanged() }
+        .onChange(of: background) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: pillOpacity) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: tabBarOpacity) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: pillPosition) { _, _ in actions.stackAppearanceChanged() }
@@ -480,6 +507,15 @@ private struct StacksPane: View {
         .onChange(of: hoverSpeed) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: alwaysShow) { _, _ in actions.pillModeChanged() }
         .onChange(of: stackStyle) { _, _ in actions.stackStyleChanged() }
+    }
+
+    /// One choice for the pill and the tab bar.
+    @ViewBuilder private var backgroundPicker: some View {
+        Picker("Background", selection: Binding(get: { StackBackground.effective(background) }, set: { background = $0.rawValue })) {
+            ForEach(StackBackground.available, id: \.self) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        Footnote("Used for pills and tab bars. Plain has no blur and turns solid at 100% opacity.")
     }
 }
 
@@ -842,33 +878,31 @@ private struct ShortcutsPane: View {
 // MARK: - Permissions
 
 private struct PermissionsPane: View {
-    @State private var granted = AccessibilityPermission.isGranted
+    @State private var access = WindowAccess.current
+    private let text = PermissionText.current
 
     var body: some View {
         Form {
-            Section("Accessibility") {
+            Section(text.page) {
                 HStack(spacing: 12) {
-                    Image(systemName: granted ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                    Image(systemName: access == .all ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                         .font(.system(size: 26))
-                        .foregroundStyle(granted ? Color.green : Color.orange)
+                        .foregroundStyle(access == .all ? Color.green : Color.orange)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(granted ? "Multisway can arrange your windows" : "Multisway needs Accessibility access")
+                        Text(text.title(access))
                             .font(.headline)
-                        Text(granted ? "Access is granted." : "Needed to move other apps’ windows.")
+                        Text(text.detail(access))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
                 }
-                if !granted {
+                if access != .all {
                     HStack {
+                        Text("A small guide shows you each click.").foregroundStyle(.secondary)
                         Spacer()
-                        Button("Open Privacy Settings") { AccessibilityPermission.openSystemSettings() }
-                        Button("Request Access") {
-                            AccessibilityPermission.request()
-                            granted = AccessibilityPermission.isGranted
-                        }
-                        .buttonStyle(.borderedProminent)
+                        Button("Open System Settings") { PermissionGuideWindow.shared.open() }
+                            .buttonStyle(.borderedProminent)
                     }
                 }
             }
@@ -876,14 +910,14 @@ private struct PermissionsPane: View {
                 Label("Moving windows into zones", systemImage: "rectangle.split.2x1")
                 Label("Showing the window you pick", systemImage: "square.stack")
                 Label("Reading window titles for tabs", systemImage: "textformat")
-                Footnote("Nothing leaves your Mac.")
+                Footnote("What Multisway reads stays on this Mac.")
             }
         }
         .formStyle(.grouped)
         .task {
             // Cheap status poll while this pane is open, so granting access updates it at once.
             while !Task.isCancelled {
-                granted = AccessibilityPermission.isGranted
+                access = .current
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -909,6 +943,11 @@ private struct AboutPane: View {
             HStack(spacing: 10) {
                 Button("Show Welcome Screen…", action: actions.showWelcome)
                 Link("multisway.com", destination: URL(string: "https://multisway.com")!)
+                // Sparkle's license has to come with every copy. The AppStore build has neither.
+                if let licenses = Bundle.main.url(forResource: "Licenses", withExtension: "txt") {
+                    Button("Licenses") { NSWorkspace.shared.open(licenses) }
+                        .buttonStyle(.link)
+                }
             }
             .padding(.top, 10)
             Spacer()

@@ -833,8 +833,19 @@ private struct DemoWindow: View {
 // MARK: - Permission
 
 private struct PermissionPage: View {
-    @State private var granted = AccessibilityPermission.isGranted
+    @State private var access = WindowAccess.current
     @State private var pulse = false
+    private let text = PermissionText.current
+    private static let privacy = "What Multisway reads stays on this Mac."
+
+    private var granted: Bool { access == .all }
+    private var symbol: String {
+        switch access {
+        case .all: "checkmark"
+        case .someApps: "exclamationmark"
+        case .none: "hand.raised.fill"
+        }
+    }
 
     var body: some View {
         VStack(spacing: 22) {
@@ -844,13 +855,13 @@ private struct PermissionPage: View {
                     .scaleEffect(pulse && !granted ? 1.16 : 1)
                     .opacity(pulse && !granted ? 0 : 1)
                 Circle().fill((granted ? Brand.accent : Color.white).opacity(0.14)).frame(width: 108, height: 108)
-                Image(systemName: granted ? "checkmark" : "accessibility")
-                    .font(.system(size: granted ? 44 : 50, weight: .semibold))
+                Image(systemName: symbol)
+                    .font(.system(size: 44, weight: .semibold))
                     .foregroundStyle(granted ? Brand.accentBright : .white)
                     .contentTransition(.symbolEffect(.replace))
             }
-            PageHeading(title: granted ? "Multisway can arrange your windows" : "Allow Multisway to arrange windows",
-                        subtitle: "macOS asks for Accessibility access before an app can move, resize or focus\nother apps’ windows. Multisway works entirely on this Mac and collects nothing.")
+            PageHeading(title: text.title(access),
+                        subtitle: granted ? Self.privacy : "\(text.detail(access))\n\(Self.privacy)")
             if granted {
                 Label("Access granted", systemImage: "checkmark.seal.fill")
                     .font(.system(size: 14, weight: .semibold))
@@ -860,12 +871,9 @@ private struct PermissionPage: View {
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
             } else {
                 VStack(spacing: 10) {
-                    Button("Grant Accessibility Access") {
-                        AccessibilityPermission.request()
-                        AccessibilityPermission.openSystemSettings()
-                    }
-                    .buttonStyle(PrimaryButtonStyle())
-                    Text("In System Settings, turn on Multisway under Privacy & Security → Accessibility.\nYou can also do this later from Settings → Permissions.")
+                    Button("Open System Settings") { PermissionGuideWindow.shared.open() }
+                        .buttonStyle(PrimaryButtonStyle())
+                    Text("A small guide shows you each click.\nYou can also do this later from Settings → Permissions.")
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.6))
                         .multilineTextAlignment(.center)
@@ -878,9 +886,9 @@ private struct PermissionPage: View {
                 withAnimation(.easeOut(duration: 1.8).repeatForever(autoreverses: false)) { pulse = true }
             }
             while !Task.isCancelled {
-                let now = AccessibilityPermission.isGranted
-                if now != granted {
-                    withAnimation(.spring(response: 0.5, dampingFraction: 0.7)) { granted = now }
+                let now = WindowAccess.current
+                if now != access {
+                    withAnimation(.spring(response: 0.5, dampingFraction: 0.7)) { access = now }
                 }
                 try? await Task.sleep(for: .seconds(1))
             }

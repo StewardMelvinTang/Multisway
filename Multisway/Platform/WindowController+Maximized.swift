@@ -448,7 +448,7 @@ extension WindowController {
                 self.log.notice("Title bar: click on pid \(pid, privacy: .public)'s green button was taken over but nothing was done: \(reason, privacy: .public)")
             }
             guard self.displaysAreCurrent, self.displaysAreReady else { return failed("the displays are changing") }
-            guard self.permissionAvailable() else { return failed("no Accessibility access") }
+            guard self.permissionAvailable() else { return failed("no permission") }
             if self.settledLayouts == nil || self.windows.isEmpty {
                 self.settledDisplays = displays
                 self.settledLayouts = layout
@@ -476,7 +476,7 @@ extension WindowController {
                 defer { self.animation = nil }
                 self.toggleFromTitleBar(window, displays: displays, layout: layout)
                 if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
-                    _ = NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+                    AppActivation.bringForward(pid)
                 }
                 self.log.notice("Title bar: click on pid \(pid, privacy: .public)'s window taken over: maximize or restore")
             case .pass, .swallow:
