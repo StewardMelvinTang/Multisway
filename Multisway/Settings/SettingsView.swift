@@ -229,6 +229,7 @@ private struct GeneralPane: View {
                 Toggle("Show in menu bar", isOn: $showMenuBarIcon)
                 Footnote("When hidden, open Multisway again to get back here.")
             }
+            if SoftwareUpdate.shared.isAvailable { UpdatesSection() }
         }
         .formStyle(.grouped)
         .onChange(of: showMenuBarIcon) { _, _ in actions.menuBarChanged() }
@@ -249,6 +250,28 @@ private struct GeneralPane: View {
             loginError = "macOS didn’t accept the change: \(error.localizedDescription)"
         }
         refresh()
+    }
+}
+
+/// Shown only in builds with Sparkle (Debug and Release). Reads and writes through `SoftwareUpdate`,
+/// the same object as the menu bar item's Check for Updates….
+private struct UpdatesSection: View {
+    private let updater = SoftwareUpdate.shared
+    @State private var automaticChecks = SoftwareUpdate.shared.automaticallyChecksForUpdates
+
+    var body: some View {
+        Section("Updates") {
+            Toggle("Automatically check for updates", isOn: Binding(get: { automaticChecks }, set: { enabled in
+                updater.automaticallyChecksForUpdates = enabled
+                automaticChecks = updater.automaticallyChecksForUpdates
+            }))
+            .disabled(!updater.isRunning)
+            LabeledContent("Version \(AppInfo.version) (\(AppInfo.build))") {
+                Button("Check Now") { updater.checkForUpdates(nil) }
+                    .disabled(!updater.canCheckForUpdates)
+            }
+            if let reason = updater.unavailableReason { Footnote(reason) }
+        }
     }
 }
 
@@ -920,6 +943,11 @@ private struct AboutPane: View {
             HStack(spacing: 10) {
                 Button("Show Welcome Screen…", action: actions.showWelcome)
                 Link("multisway.com", destination: URL(string: "https://multisway.com")!)
+                // Sparkle's license has to come with every copy. The AppStore build has neither.
+                if let licenses = Bundle.main.url(forResource: "Licenses", withExtension: "txt") {
+                    Button("Licenses") { NSWorkspace.shared.open(licenses) }
+                        .buttonStyle(.link)
+                }
             }
             .padding(.top, 10)
             Spacer()

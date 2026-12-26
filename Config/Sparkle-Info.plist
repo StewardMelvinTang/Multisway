@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Merged into the generated Info.plist of the Debug and Release builds (INFOPLIST_FILE), never
+	     the AppStore build. Values come from Config/Distribution.xcconfig. -->
+	<key>SUFeedURL</key>
+	<string>$(SPARKLE_FEED_URL)</string>
+	<key>SUPublicEDKey</key>
+	<string>$(SPARKLE_PUBLIC_ED_KEY)</string>
+	<!-- Check the EdDSA signature of a download before unpacking it, not only before installing it. -->
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+	<!-- Accept only an appcast that is itself signed with the same key (generate_appcast signs it when
+	     the app inside the archives asks for this). -->
+	<key>SURequireSignedFeed</key>
+	<true/>
+</dict>
+</plist>

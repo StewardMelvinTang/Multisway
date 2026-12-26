@@ -1,0 +1,75 @@
+# Core checks and an unsigned Release build for pull requests and pushes to main.
+#
+# One job: the Core checks take seconds, and a second job would pay for its own runner start, checkout
+# and package resolution. Changes to docs, the README or the website don't run it.
+name: CI
+
+on:
+  pull_request:
+    paths:
+      - "Multisway/**"
+      - "Tests/**"
+      - "Multisway.xcodeproj/**"
+      - "Config/**"
+      - "Scripts/**"
+      - ".github/workflows/**"
+  push:
+    branches: [main]
+    paths:
+      - "Multisway/**"
+      - "Tests/**"
+      - "Multisway.xcodeproj/**"
+      - "Config/**"
+      - "Scripts/**"
+      - ".github/workflows/**"
+  workflow_dispatch:
+
+# A newer push to the same pull request or branch cancels the run in progress.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Core checks and Release build
+    # GitHub's image with Xcode 27 (macOS 27, arm64). The app needs Xcode 27.3 or later.
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The image has several versions, and its default can change.
+      - name: Select Xcode 27.3
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.3.app
+          xcodebuild -version
+
+      - name: Core checks
+        run: |
+          xcrun swiftc -swift-version 6 Multisway/Core/*.swift Tests/CoreChecks.swift -o "$RUNNER_TEMP/core-checks"
+          "$RUNNER_TEMP/core-checks"
+
+      # Sparkle, the only package: the git checkout and the binary artifact.
+      - name: Cache Swift packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/spm
+          key: spm-${{ runner.os }}-${{ hashFiles('Multisway.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+
+      - name: Build Release (unsigned)
+        env:
+          SOURCE_PACKAGES: ${{ runner.temp }}/spm
+        run: |
+          xcodebuild -project Multisway.xcodeproj -scheme Multisway -configuration Release \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGNING_ALLOWED=NO \
+            build -quiet
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Release/Multisway.app"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' "$app/Contents/Info.plist"
+          test -d "$app/Contents/Frameworks/Sparkle.framework"

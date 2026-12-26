@@ -55,9 +55,10 @@ struct CoreChecks {
         checkFrameAnimation()
         checkUnassignedDisplays()
         checkZoneShapes()
+        checkUpdateConfiguration()
         checkWindowAccess()
         checkPermissionGuide()
-        print("Multisway geometry, stack, tab bar, drag, resize, hold key, stack memory, split, combine, screen lock and display recovery, maximized window, title-bar click and permission checks passed.")
+        print("Multisway geometry, stack, tab bar, drag, resize, hold key, stack memory, split, combine, screen lock and display recovery, maximized window, title-bar click, update configuration and permission checks passed.")
     }
 
     /// The permission: macOS 27.3 calls an app trusted that may control only one other app, and each of the three
@@ -151,6 +152,27 @@ struct CoreChecks {
         // Never off the bottom or the top.
         precondition(PermissionGuide.place(size, beside: window.offsetBy(dx: 0, dy: 700), screens: [large]).y == 583)
         precondition(PermissionGuide.place(size, beside: window.offsetBy(dx: 0, dy: -400), screens: [large]).y == 37)
+    }
+
+    static func checkUpdateConfiguration() {
+        let key = Data(repeating: 7, count: 32).base64EncodedString()
+        func problem(_ feed: String?, _ key: String?) -> UpdateConfiguration.Problem? {
+            if case .failure(let problem) = UpdateConfiguration.validate(feedURL: feed, publicKey: key) { return problem }
+            return nil
+        }
+        // A build that isn't a release has no feed address, which keeps the updater off.
+        precondition(problem("", key) == .missingFeed)
+        precondition(problem(nil, key) == .missingFeed)
+        precondition(problem("$(SPARKLE_FEED_URL)", key) == .missingFeed)
+        precondition(problem("http://multisway.com/appcast.xml", key) == .insecureFeed)
+        precondition(problem("https://multisway.com/appcast.xml", "") == .missingKey)
+        precondition(problem("https://multisway.com/appcast.xml", "$(SPARKLE_PUBLIC_ED_KEY)") == .missingKey)
+        precondition(problem("https://multisway.com/appcast.xml", "not base64!") == .malformedKey)
+        precondition(problem("https://multisway.com/appcast.xml", Data(count: 16).base64EncodedString()) == .malformedKey)
+        guard case .success(let configuration) = UpdateConfiguration.validate(
+            feedURL: " https://multisway.com/appcast.xml ", publicKey: key) else { preconditionFailure() }
+        precondition(configuration.feedURL.absoluteString == "https://multisway.com/appcast.xml")
+        precondition(configuration.publicKey == key)
     }
 
     static func checkLayouts() {

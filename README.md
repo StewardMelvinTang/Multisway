@@ -93,7 +93,7 @@
     <td width="33%" valign="top">
       <img src=".github/assets/icon-native.svg" alt="" height="42">
       <h4>Native and light&shy;weight</h4>
-      <p>Built in Swift and SwiftUI, with no third-party depen&shy;dencies.</p><p></p>
+      <p>Built in Swift and SwiftUI. The only third-party part is Sparkle, which installs updates.</p><p></p>
     </td>
   </tr>
 </table>
@@ -117,7 +117,7 @@ xcodebuild -project Multisway.xcodeproj -scheme Multisway -configuration Debug \
   -derivedDataPath .build/Multisway-Local build
 ```
 
-`Scripts/install-local.sh` builds a Release copy into `/Applications`. The [guide](docs/GUIDE.md) covers signing so the permission survives rebuilds, every feature in detail, and the Core checks.
+`Scripts/install-local.sh` builds a Release copy into `/Applications`. The first build fetches Sparkle through Swift Package Manager, so it needs a network connection. The [guide](docs/GUIDE.md) covers signing so the permission survives rebuilds, every feature in detail, the Core checks, and [releasing](docs/GUIDE.md#releasing) (versions, the disk image and updates).
 
 ## Documentation
 

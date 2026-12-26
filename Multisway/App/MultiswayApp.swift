@@ -36,6 +36,8 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     var layoutReflowPending = false
     var layoutEditor: NSWindow?
     var snapItems: [NSMenuItem] = []
+    /// Present in builds with Sparkle (Debug and Release); enabled while the updater can check.
+    var checkForUpdatesItem: NSMenuItem?
     let settings = ShortcutSettings()
     let menu = NSMenu()
     let statusMessage = NSMenuItem()
@@ -202,6 +204,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         rememberExternalApp(NSWorkspace.shared.frontmostApplication)
         windows.watchFrontmostApp(NSWorkspace.shared.frontmostApplication?.processIdentifier)
         LaunchAtLogin.claimForThisCopy()
+        SoftwareUpdate.shared.start()
         StackAppearance.seedTabBarOpacity()
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(activated(_:)),
@@ -304,6 +307,13 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         statusMessage.target = self
         statusMessage.action = #selector(showPermissions)
         menu.addItem(statusMessage)
+        if SoftwareUpdate.shared.isAvailable {
+            let item = NSMenuItem(title: "Check for Updates…", action: #selector(SoftwareUpdate.checkForUpdates(_:)),
+                                  keyEquivalent: "")
+            item.target = SoftwareUpdate.shared
+            menu.addItem(item)
+            checkForUpdatesItem = item
+        }
         addMenuItem("Settings…", #selector(showSettings), key: ",")
         addMenuItem("Quit Multisway", #selector(quit), key: "q")
 
@@ -391,6 +401,10 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         statusMessage.title = access == .all ? lastWindowMessage ?? "" : PermissionText.current.menuTitle(access)
         statusMessage.isEnabled = access != .all
         statusMessage.isHidden = statusMessage.title.isEmpty
+        if let checkForUpdatesItem {
+            checkForUpdatesItem.isEnabled = SoftwareUpdate.shared.canCheckForUpdates
+            checkForUpdatesItem.toolTip = SoftwareUpdate.shared.unavailableReason
+        }
         rebuildSendToStackMenu()
         refreshShortcutHints()
     }

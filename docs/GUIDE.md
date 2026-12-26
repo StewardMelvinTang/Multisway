@@ -6,7 +6,7 @@ How to build Multisway and how each feature behaves. For a short introduction, s
 
 Open `Multisway.xcodeproj` in Xcode, select the **Multisway** scheme and **My Mac**, then press **⌘R**. Look for the Multisway glyph (a tall pane beside a stacked window) in the macOS menu bar and open **Settings → Permissions** to see whether macOS allows Multisway to arrange windows. Multisway asks for that only when you press **Open System Settings** there or on the welcome screen; see [The permission](#the-permission). Building needs Xcode 27.3 or later, for the check that macOS 27.3 added.
 
-The project uses Swift 6, SwiftUI, and Apple frameworks, with a provisional macOS 14 deployment target. The checked-in signing default is ad hoc, which needs no certificate; see [Keep Accessibility access across rebuilds](#keep-accessibility-access-across-rebuilds) for a per-machine override. **Debug** and **Release** are both local builds at this stage.
+The project uses Swift 6, SwiftUI, and Apple frameworks, with a provisional macOS 14 deployment target. Its one package is [Sparkle](https://github.com/sparkle-project/Sparkle) 2.10.1 (MIT license), the updater of the direct-download build; Xcode fetches it on the first build, so the first build needs a network connection. The checked-in signing default is ad hoc, which needs no certificate; see [Keep Accessibility access across rebuilds](#keep-accessibility-access-across-rebuilds) for a per-machine override. **Debug** and **Release** are builds for your own Mac. [Releasing](#releasing) is about the public download.
 
 From Terminal, in the repository folder:
 
@@ -70,7 +70,7 @@ macOS ties the Accessibility permission to an app's signed identity. An ad hoc b
 2. Create `Config/Local.xcconfig` containing one line: `CODE_SIGN_IDENTITY = Multisway Local Signing`. The file is ignored by Git. `Config/Signing.xcconfig` includes it when it exists and otherwise signs ad hoc.
 3. Build. The first time, allow `codesign` to use the key (**Always Allow**). Then give the permission once more; the identity has changed from a binary hash to the certificate.
 
-Check a build with `codesign -d -r- path/to/Multisway.app`. A stable identity reads `identifier "com.multisway.app" and certificate root = H"…"`; an ad hoc one reads `cdhash H"…"`. Builds from another checkout need the same `Config/Local.xcconfig`, or `CODE_SIGN_IDENTITY="Multisway Local Signing"` on the `xcodebuild` command line. **Release** builds use the hardened runtime (`ENABLE_HARDENED_RUNTIME` in `Config/Signing.xcconfig`), which notarization requires; Multisway needs no runtime exceptions. **Debug** builds leave it off, because library validation refuses Xcode's `Multisway.debug.dylib` when the certificate has no Team ID, as with ad hoc or the local certificate. Check with `codesign -dv path/to/Multisway.app`: a Release build shows `flags=0x10000(runtime)`. Distribution to other people still needs Developer ID signing and notarization.
+Check a build with `codesign -d -r- path/to/Multisway.app`. A stable identity reads `identifier "com.multisway.app" and certificate root = H"…"`; an ad hoc one reads `cdhash H"…"`. Builds from another checkout need the same `Config/Local.xcconfig`, or `CODE_SIGN_IDENTITY="Multisway Local Signing"` on the `xcodebuild` command line. **Release** builds use the hardened runtime (`ENABLE_HARDENED_RUNTIME` in `Config/Signing.xcconfig`), which notarization requires; Multisway needs no runtime exceptions. **Debug** builds leave it off, because library validation refuses Xcode's `Multisway.debug.dylib` when the certificate has no Team ID, as with ad hoc or the local certificate. Check with `codesign -dv path/to/Multisway.app`: a Release build shows `flags=0x10000(runtime)`. Library validation, part of the hardened runtime, also refuses the embedded Sparkle.framework when the build has no Team ID, so Release builds signed ad hoc or with the local certificate carry one entitlement, `com.apple.security.cs.disable-library-validation` (`Config/LocalSigning.entitlements`). It goes away by itself once `DEVELOPMENT_TEAM` is set, as in the Developer ID release build. Release builds also leave out `get-task-allow`, so a debugger can't attach to an installed copy (Debug keeps it). A Release build signed ad hoc or with the local certificate is for this Mac only. What other people get is made by `Scripts/release.sh` (see [Releasing](#releasing)), which stops if the app has any entitlement or lacks the hardened runtime.
 
 ## Place and switch windows
 
@@ -240,7 +240,7 @@ Another zone manager running at the same time (MacWindowZone, for one) draws its
 
 ## Settings and the welcome screen
 
-**Settings…** opens a window with a sidebar: **General** (open at login, show in menu bar, welcome screen), **Appearance** (theme, zone highlight colour and strength, reduce motion), **Layouts** (pick a layout from thumbnails), **Window Stacks** (including **Maximized Windows**), **Snapping & Movement**, **Shortcuts**, **Permissions** and **About**.
+**Settings…** opens a window with a sidebar: **General** (open at login, show in menu bar, updates), **Appearance** (theme, zone highlight colour and strength, reduce motion), **Layouts** (pick a layout from thumbnails), **Window Stacks** (including **Maximized Windows**), **Snapping & Movement**, **Shortcuts**, **Permissions** and **About** (welcome screen, licenses).
 
 While Settings or the welcome screen is open, Multisway also shows in the Dock and has a menu bar: **Multisway** (About Multisway, Settings… ⌘,, Hide, Hide Others, Show All, Quit), **Edit** (so copy and paste work in text fields) and **Window**. Clicking the Dock icon brings Settings forward. When both windows are closed the Dock icon and the menu bar go, and the app you were using before gets the focus back. The Settings window is 837 × 594 pt (it was 761 × 540).
 
@@ -302,6 +302,44 @@ xcrun swiftc -swift-version 6 Multisway/Core/*.swift Tests/CoreChecks.swift -o "
 ```
 
 See [HANDOFF.md](../HANDOFF.md) for milestone scope and the live acceptance scenario.
+
+CI (`.github/workflows/ci.yml`) runs these checks and an unsigned Release build for every pull request and push to `main` that changes the app, the tests, the project, `Config/`, `Scripts/` or the workflows. It runs on GitHub's hosted `xcode-27` image with Xcode 27.3, as one job, and a newer push cancels a run. Actions are pinned to commit SHAs.
+
+## Releasing
+
+Multisway is a direct download: a disk image on GitHub, signed with Developer ID and checked by Apple (notarized). Sparkle installs later versions. Releases are made on one Mac, with two scripts:
+
+```sh
+Scripts/release.sh 1.0.0 notes.md                  # makes everything, publishes nothing
+Scripts/publish.sh 1.0.0 path/to/website-checkout  # publishes it, asks before each step
+```
+
+`notes.md` is what people read before they update.
+
+**`release.sh`** takes the newest commit on `main`, exactly as it is on GitHub. It runs the Core checks, builds and signs the app, sends it to Apple, makes the disk image, sends that to Apple too, and writes the appcast, the file that tells every copy about the new version. It checks each result and stops when something is wrong. The files end up in `.build/releases/1.0.0`. Keep that folder: the archive in it makes crash reports readable.
+
+`Scripts/release.sh --try 1.0.0 notes.md` is a rehearsal. It takes the files as they are, needs no certificate or key, and sends nothing to Apple.
+
+**`publish.sh`** first puts the disk image on GitHub and checks the download. Then it puts `appcast.xml` on multisway.com. The order matters: copies of Multisway may hear of a version only when it can be downloaded.
+
+### What the Mac needs, once
+
+- The certificate **Developer ID Application** in the login keychain.
+- Access to Apple's check: `xcrun notarytool store-credentials notarization`.
+- Sparkle's private key in the login keychain, and a backup of it. Without this key, updates stop for weeks. Its public half is in `Config/Distribution.xcconfig`.
+- To publish: GitHub's command line tool `gh`, signed in, and a checkout of `feature/marketing-assets`, which the website is made from, with a noreply address as `user.email`. Its `Website/build.sh` needs the line `[ ! -f appcast.xml ] || cp appcast.xml dist/` once.
+
+### Versions
+
+People see `MARKETING_VERSION` in `Config/Distribution.xcconfig`. Change it on `main` before a release. Sparkle compares the build number, which is the number of commits on `main`. So never rewrite the history of `main` to fewer commits.
+
+### Updates in the app
+
+Only a release looks for updates (`UPDATES = YES`, set by `release.sh`). In a copy you build yourself, **Check for Updates…** is off and says why, so the public version never replaces it. The App Store configuration has no Sparkle at all.
+
+Sparkle asks people on the second start whether Multisway may look for updates by itself. If they agree, it does so once a day. **Settings → General → Updates** changes that. If an automatic check fails, no message appears. The app accepts only an appcast and a download signed with the key above.
+
+`Scripts/make-dmg.sh` and `Scripts/make-appcast.sh` do one step each and can be run alone. The picture and the layout of the disk image's window are in [`Scripts/dmg`](../Scripts/dmg/README.md). After an update of Sparkle, put its new license into `Multisway/Licenses.txt`; `release.sh` compares them.
 
 ## Render the UI for review
 
