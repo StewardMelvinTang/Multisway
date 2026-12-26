@@ -476,7 +476,7 @@ extension WindowController {
                 defer { self.animation = nil }
                 self.toggleFromTitleBar(window, displays: displays, layout: layout)
                 if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
-                    _ = NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+                    AppActivation.bringForward(pid)
                 }
                 self.log.notice("Title bar: click on pid \(pid, privacy: .public)'s window taken over: maximize or restore")
             case .pass, .swallow:

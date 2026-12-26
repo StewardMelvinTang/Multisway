@@ -1425,7 +1425,7 @@ enum DebugSnapshots {
                             if let pointer { CGWarpMouseCursorPosition(pointer) }
                             print("CHOOSETHEN clicked; in front: \(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)"); fflush(stdout)
                         } else {
-                            app.windows.debugChooseTab(pid: pid, title: parts[1], origin: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+                            app.windows.debugChooseTab(pid: pid, title: parts[1])
                         }
                         try? await Task.sleep(for: .milliseconds(wait))
                         focusFromOutside(parts[2])
@@ -1469,7 +1469,7 @@ enum DebugSnapshots {
                     if step.hasPrefix("choosetab:") {
                         // "choosetab:X-1": clicks the tab of the app's window with that title (the tab click path).
                         print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
-                        app.windows.debugChooseTab(pid: pid, title: String(step.dropFirst(10)), origin: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+                        app.windows.debugChooseTab(pid: pid, title: String(step.dropFirst(10)))
                         try? await Task.sleep(for: .milliseconds(400))
                         continue
                     }

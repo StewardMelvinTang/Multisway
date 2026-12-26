@@ -323,8 +323,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
             guard let self else { return }
             self.drag.cancel()
             self.pointerMove.cancel()
-            self.windows.sendStackWindow(id, to: target, layout: self.displayLayouts, displays: WindowDisplay.connected,
-                                         origin: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+            self.windows.sendStackWindow(id, to: target, layout: self.displayLayouts, displays: WindowDisplay.connected)
         }
         // Dropped close to a line between zones: the window leaves its stack and every zone.
         stackBar.lift.release = { [weak self] _, id, point in
@@ -430,7 +429,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
                         return
                     }
                     self.stackBar.pick(snapshot) { [weak self] zone, id in
-                        self?.windows.selectStackWindow(id, in: zone, origin: self?.externalPID ?? pid)
+                        self?.windows.selectStackWindow(id, in: zone)
                     }
                 }
             }
@@ -471,7 +470,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
                 self.windows.visibleStacks(layout: self.displayLayouts, displays: WindowDisplay.connected) { [weak self, weak settings] snapshots in
                     guard let self, let settings, settings.isKeyWindow, self.stackBarRequest == request else { return }
                     self.stackBar.update(snapshots, below: settings) { [weak self] zone, id in
-                        self?.windows.selectStackWindow(id, in: zone, origin: self?.externalPID)
+                        self?.windows.selectStackWindow(id, in: zone)
                     }
                 }
                 return
@@ -483,7 +482,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
                     guard let self, self.stackBarRequest == request else { return }
                     self.shownStackZones = Set(snapshots.map(\.zone))
                     self.stackBar.update(snapshots) { [weak self] zone, id in
-                        self?.windows.selectStackWindow(id, in: zone, origin: self?.externalPID)
+                        self?.windows.selectStackWindow(id, in: zone)
                     }
                 }
                 return
@@ -512,7 +511,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
                     self.stackBarRetries = 0
                 }
                 self.stackBar.update(snapshot.map { [$0] } ?? []) { [weak self] zone, id in
-                    self?.windows.selectStackWindow(id, in: zone, origin: pid)
+                    self?.windows.selectStackWindow(id, in: zone)
                 }
             }
         }

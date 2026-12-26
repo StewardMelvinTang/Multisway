@@ -153,7 +153,7 @@ extension MultiswayApp {
         } else if app.activationPolicy() != .accessory {
             let wasActive = app.isActive
             _ = app.setActivationPolicy(.accessory)
-            if wasActive, let pid = lastExternalPID { NSRunningApplication(processIdentifier: pid)?.activate() }
+            if wasActive, let pid = lastExternalPID { AppActivation.bringForward(pid) }
         }
     }
 

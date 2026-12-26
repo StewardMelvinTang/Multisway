@@ -26,6 +26,8 @@ struct CoreChecks {
         checkPressTarget()
         checkSplitBlocks()
         checkFocusIntent()
+        checkUnconfirmedSwitch()
+        checkAbandonedSwitch()
         checkTabLift()
         checkStackReliability()
         checkDockOverlap()
@@ -1670,6 +1672,47 @@ struct CoreChecks {
         precondition(StackCover.selectionToRestore(adoption, current: notes, activated: 2, focused: finderB, now: 100.2) == nil)
         precondition(StackCover.selectionToRestore(adoption, current: hiddenFinder, activated: 2, focused: finderB, now: 101.5) == nil)
         precondition(StackCover.selectionToRestore(nil, current: hiddenFinder, activated: 2, focused: finderB, now: 100.2) == nil)
+    }
+
+    static func checkUnconfirmedSwitch() {
+        let old = WindowID(), chosen = WindowID(), twin = WindowID()
+        // Raised, but the old app kept the focus: the mark must not jump back.
+        precondition(UnconfirmedSwitch.keepsMark(on: chosen, front: [chosen], focused: old))
+        precondition(UnconfirmedSwitch.keepsMark(on: chosen, front: [chosen], focused: nil))
+        // The raise didn't land: the mark follows the focus.
+        precondition(!UnconfirmedSwitch.keepsMark(on: chosen, front: [old], focused: old))
+        precondition(!UnconfirmedSwitch.keepsMark(on: chosen, front: [], focused: old))
+        // Two windows of the chosen app at one frame: the focused one is the one in front.
+        precondition(!UnconfirmedSwitch.keepsMark(on: chosen, front: [chosen, twin], focused: twin))
+        precondition(UnconfirmedSwitch.keepsMark(on: chosen, front: [chosen, twin], focused: old))
+        precondition(UnconfirmedSwitch.keepsMark(on: chosen, front: [chosen, twin], focused: chosen))
+        // A kept mark holds only while the chosen window is selected and in front, and the focus hasn't moved.
+        let kept = UnconfirmedSwitch(chosen: chosen, focused: old)
+        precondition(kept.holds(selected: chosen, front: [chosen], focused: old))
+        precondition(!kept.holds(selected: old, front: [chosen], focused: old))
+        precondition(!kept.holds(selected: chosen, front: [old], focused: old))
+        precondition(!kept.holds(selected: chosen, front: [chosen], focused: twin))
+        precondition(!kept.holds(selected: chosen, front: [chosen], focused: nil))
+    }
+
+    /// Who ends a switch to app 2 that started with app 1 in front.
+    static func checkAbandonedSwitch() {
+        var intent = FocusIntent(pid: 2, window: WindowID(), source: .switching, at: 100)
+        // App 2 is slow: app 1 is still in front, and the switch goes on. App 3 in front is the user's doing.
+        precondition(!intent.isAbandoned(front: 1, origin: 1) && !intent.isAbandoned(front: 2, origin: 1))
+        precondition(intent.isAbandoned(front: 3, origin: 1))
+        // App 2 was in front, and now app 1 is again: the user went back, and must not be pulled away.
+        intent.appCameForward()
+        precondition(intent.isAbandoned(front: 1, origin: 1) && !intent.isAbandoned(front: 2, origin: 1))
+        // A second switch to the same window (a double-click) isn't ended by the first one's last look.
+        let second = FocusIntent(pid: 2, window: intent.window, source: .switching, at: 100.05, generation: 8)
+        precondition(second.isPending(intent.window!, generation: 8) && !second.isPending(intent.window!, generation: 7))
+        precondition(!second.isPending(WindowID(), generation: 8))
+        // Its window has the mark until the switch is confirmed. A click has none to give.
+        precondition(intent.pendingSwitch == intent.window)
+        intent.confirm(at: 100.1)
+        precondition(intent.pendingSwitch == nil)
+        precondition(FocusIntent(pid: 2, window: WindowID(), source: .click, at: 100).pendingSwitch == nil)
     }
 
     static func checkFocusIntent() {

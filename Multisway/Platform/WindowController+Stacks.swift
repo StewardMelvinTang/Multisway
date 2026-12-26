@@ -61,7 +61,8 @@ extension WindowController {
                     focused = self.focusedWindow(pid: pid)
                 }
                 if let (zone, focusedID) = self.stackZone(for: focused, displays: displays) {
-                    snapshot = self.stackSnapshot(in: zone, focusedID: focusedID, layout: layout, displays: displays)
+                    let marked = focusedID.map { self.markedInsteadOf($0, in: zone) ?? $0 }
+                    snapshot = self.stackSnapshot(in: zone, focusedID: marked, layout: layout, displays: displays)
                 }
             }
             let result = snapshot
@@ -84,7 +85,7 @@ extension WindowController {
     }
 
     func cycle(_ focused: Window?, direction: StackDirection,
-                       displays: [WindowDisplay], origin: pid_t?, started: DispatchTime) {
+                       displays: [WindowDisplay], started: DispatchTime) {
         guard let (zone, focusedID) = stackZone(for: focused, displays: displays) else {
             report("Snap windows into a zone before switching.")
             return
@@ -98,18 +99,19 @@ extension WindowController {
                 continue
             }
         }
-        guard let candidate = stacks.candidate(in: zone, from: focusedID, direction: direction,
+        // From the window the tabs mark, also when another one has the focus.
+        let marked = focusedID.map { markedInsteadOf($0, in: zone) ?? $0 }
+        guard let candidate = stacks.candidate(in: zone, from: marked, direction: direction,
                                                skipping: unavailable),
               let window = windows[candidate] else {
             report("There’s no available window in this stack.")
             return
         }
-        if candidate == focusedID && NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid {
+        if candidate == focusedID && candidate == marked && NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid {
             stacks.select(candidate, in: zone)
             return
         }
-        focus(window, id: candidate, in: zone, generation: focusGeneration, origin: origin, attempt: 0,
-              started: started)
+        focus(window, id: candidate, in: zone, generation: focusGeneration, started: started)
     }
 
     /// Brings a stacked window forward with the focus, and confirms it: three looks, 90 ms apart.
@@ -122,27 +124,31 @@ extension WindowController {
     /// windows on two displays: activating first showed the other window every time, this order never.
     ///
     /// Whatever the app focuses on the way is set aside (`switchIntent`); only how the switch ends counts.
-    func focus(_ window: Window, id: WindowID, in zone: ZoneID, generation: Int,
-                       origin: pid_t?, attempt: Int, started: DispatchTime? = nil) {
+    func focus(_ window: Window, id: WindowID, in zone: ZoneID, generation: Int, started: DispatchTime? = nil,
+               origin: pid_t? = nil, attempt: Int = 0) {
         guard generation == focusGeneration, displaysAreCurrent,
               stacks.zone(of: id) == zone else {
-            if attempt > 0 { endSwitch(to: id) }
+            if attempt > 0 { endSwitch(to: id, generation: generation) }
             return
         }
         guard permissionAvailable() else {
             report("Enable Accessibility in Settings to control windows.")
-            endSwitch(to: id)
+            endSwitch(to: id, generation: generation)
             return
         }
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         // After the first request, a different foreground app means the user moved on.
-        if attempt > 0 && frontPID != window.pid && frontPID != origin {
-            endSwitch(to: id)
+        if attempt > 0, frontPID != window.pid, switchIntent?.isAbandoned(front: frontPID, origin: origin) ?? (frontPID != origin) {
+            endSwitch(to: id, generation: generation)
             return
         }
 
         let app = application(window.pid)
-        if frontPID == window.pid,
+        // The window with the focus can lie behind another one of its stack: a switch that couldn't move the focus
+        // brought that one forward, or one still under way does. It is raised then, not taken as confirmed.
+        let overtaken = attempt == 0 ? switchIntent.flatMap { $0.pendingSwitch != nil && $0.pendingSwitch != id ? $0 : nil } : nil
+        let mayBeCovered = overtaken != nil || (attempt == 0 && unconfirmedSwitches[zone] != nil)
+        if frontPID == window.pid, !mayBeCovered,
            let actual = attribute(app, kAXFocusedWindowAttribute, as: AXUIElement.self),
            CFEqual(actual, window.element) {
             let now = ProcessInfo.processInfo.systemUptime
@@ -160,12 +166,30 @@ extension WindowController {
         }
         guard attempt < 3 else {
             report("The app didn’t focus the selected window.")
-            log.notice("Switch: pid \(window.pid, privacy: .public) didn't focus the chosen window in \(zone.keys.joined(separator: "+").prefix(8), privacy: .public); the mark goes to whichever window has the focus")
+            log.notice("Switch: pid \(window.pid, privacy: .public) didn't focus the chosen window in \(zone.keys.joined(separator: "+").prefix(8), privacy: .public)")
+            endSwitch(to: id, generation: generation)
+            let focused = frontPID.flatMap { focusedWindow(pid: $0) }
+            let focusedID = frontPID.flatMap { focusedMember(pid: $0) }
+            // The chosen window did come to the front: the mark says what the screen shows, so it stays.
+            if UnconfirmedSwitch.keepsMark(on: id, front: frontMembers(in: zone), focused: focusedID) {
+                unconfirmedSwitches[zone] = UnconfirmedSwitch(chosen: id, focused: focusedID)
+                log.notice("Switch: pid \(window.pid, privacy: .public)'s window is in front on screen, so it keeps the mark")
+                if stacks.selectedWindow(in: zone) != id { stacks.select(id, in: zone) }
+                // The focus may have gone to a window in another stack: that one's mark follows it.
+                if let focused, let focusedID, stacks.zone(of: focusedID) != zone, !isMarkedElsewhere(focusedID) {
+                    selectFocusedWindow(focused, source: "switch not confirmed", settled: true)
+                }
+                publishSelections()
+                return
+            }
+            if let focusedID, isMarkedElsewhere(focusedID) {
+                // The focus never moved, and its own stack keeps its mark: what is on screen decides here in a moment.
+                settle(zone)
+                return
+            }
             // Put the mark back on whichever window is focused.
-            endSwitch(to: id)
             settling[zone] = nil
-            if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-               let focused = focusedWindow(pid: pid), selectFocusedWindow(focused, source: "switch not confirmed", settled: true) {
+            if let focused, selectFocusedWindow(focused, source: "switch not confirmed", settled: true) {
                 publishSelections()
             }
             return
@@ -173,8 +197,9 @@ extension WindowController {
 
         if attempt == 0 { fitChosenWindow(window, id: id, in: zone) }
         if attempt == 0 {
+            unconfirmedSwitches[zone] = nil
             let now = ProcessInfo.processInfo.systemUptime
-            switchIntent = FocusIntent(pid: window.pid, window: id, source: .switching, at: now)
+            switchIntent = FocusIntent(pid: window.pid, window: id, source: .switching, at: now, generation: generation)
             pendingSiblingFocus = nil
             // Until the screen shows it in front, the window order still has the previous window there.
             settle(zone)
@@ -204,14 +229,19 @@ extension WindowController {
                     log.notice("Switch: pid \(window.pid, privacy: .public) was slow to take the raise before it comes forward (AX result \(raised.rawValue, privacy: .public)); it may show the window it used last for a moment")
                 }
             }
-            _ = NSRunningApplication(processIdentifier: window.pid)?.activate(options: [])
+            AppActivation.bringForward(window.pid)
+        } else if frontPID != window.pid, attempt == 1 {
+            AppActivation.bringForward(window.pid, insisting: true)
+        } else if let overtaken, overtaken.pid != window.pid {
+            // Still in front, but another app has just been asked to come forward: this request has to be the last one.
+            AppActivation.bringForward(window.pid)
         }
         _ = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
         _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
         _ = AXUIElementSetAttributeValue(window.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         queue.asyncAfter(deadline: .now() + .milliseconds(90)) {
-            self.focus(window, id: id, in: zone, generation: generation, origin: origin, attempt: attempt + 1,
-                       started: started)
+            self.focus(window, id: id, in: zone, generation: generation, started: started,
+                       origin: attempt == 0 ? frontPID : origin, attempt: attempt + 1)
         }
     }
 }
@@ -229,8 +259,48 @@ extension WindowController {
 
     /// The switch to `id` is over without a confirmed focus (the user moved on, or its app wouldn't focus it):
     /// what the app focuses from here on is taken at its word again.
-    func endSwitch(to id: WindowID) {
-        if switchIntent?.window == id, switchIntent?.confirmed == nil { switchIntent = nil }
+    func endSwitch(to id: WindowID, generation: Int) {
+        if switchIntent?.isPending(id, generation: generation) == true { switchIntent = nil }
+    }
+
+    /// The window that has `zone`'s mark although `focused` has the focus: the one a switch is under way to, or the one a
+    /// switch brought to the front without being able to move the focus (`UnconfirmedSwitch`), while that is still so.
+    func markedInsteadOf(_ focused: WindowID, in zone: ZoneID) -> WindowID? {
+        let selected = stacks.selectedWindow(in: zone)
+        if let selected, selected != focused, switchIntent?.pendingSwitch == selected { return selected }
+        guard let kept = unconfirmedSwitches[zone] else { return nil }
+        guard kept.holds(selected: selected, front: frontMembers(in: zone), focused: focused) else {
+            unconfirmedSwitches[zone] = nil
+            return nil
+        }
+        return kept.chosen
+    }
+
+    /// Whether the stack of `focused` has its mark on another window all the same (`markedInsteadOf`).
+    func isMarkedElsewhere(_ focused: WindowID) -> Bool {
+        stacks.zone(of: focused).flatMap { markedInsteadOf(focused, in: $0) } != nil
+    }
+
+    /// The stacked window app `pid` has the focus on. While the focus is in a popup of its own (an address bar's
+    /// suggestions), its focused window isn't a standard window; its main window still is the stacked one.
+    func focusedMember(pid: pid_t) -> WindowID? {
+        [focusedWindow(pid: pid), mainWindow(pid: pid)].lazy.compactMap { $0 }.compactMap { self.id(for: $0) }
+            .first { self.stacks.zone(of: $0) != nil }
+    }
+
+    /// The stack member in front on screen: several when windows of one app share its frame, which the window list
+    /// can't tell apart. Reads only the window list.
+    func frontMembers(in zone: ZoneID) -> [WindowID] {
+        let members = stacks.members(in: zone).filter { !$0.isResized && !pendingRecovery.contains($0.id) }
+        let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []).compactMap(Self.serverWindow).filter { $0.layer == 0 }
+        for shown in onScreen {
+            let matching = members.filter {
+                windows[$0.id]?.pid == shown.pid && $0.frame.matchesWindowFrame(shown.frame, tolerance: 4)
+            }
+            if !matching.isEmpty { return matching.map(\.id) }
+        }
+        return []
     }
 
     /// Waits, for a few hundredths of a second at most, until `window`'s app reports it as its main window.
@@ -389,7 +459,7 @@ extension WindowController {
     }
 
     /// For the Debug command runner: the tab click on the app's window with this title.
-    nonisolated func debugChooseTab(pid: pid_t, title: String, origin: pid_t?) {
+    nonisolated func debugChooseTab(pid: pid_t, title: String) {
         queue.async {
             // "E-1*": a title that starts with E-1 (a browser adds its own name and profile).
             guard let (id, window) = self.windows.first(where: {
@@ -398,7 +468,7 @@ extension WindowController {
                   }),
                   let zone = self.stacks.zone(of: id) else { return }
             _ = window
-            DispatchQueue.main.async { self.selectStackWindow(id, in: zone, origin: origin) }
+            DispatchQueue.main.async { self.selectStackWindow(id, in: zone) }
         }
     }
 
@@ -896,7 +966,7 @@ extension WindowController {
             // Bring the window that was split off forward in its new half.
             if let window = self.windows[id], self.stacks.zone(of: id) == newZone {
                 self.focusGeneration += 1
-                self.focus(window, id: id, in: newZone, generation: self.focusGeneration, origin: nil, attempt: 0)
+                self.focus(window, id: id, in: newZone, generation: self.focusGeneration)
             }
             self.verifyPlacement(in: [zone, newZone], layout: layout, revision: revision, report: "Split")
         }
