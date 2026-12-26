@@ -1,15 +1,15 @@
 # Multisway landing page
 
-A static, single-page site with no build step:
+A static site: the landing page, a privacy page and a 404 page. The files run as they are:
 
-- `index.html`, `styles.css` and `site.js`;
-- `assets/` for the app icon and favicons;
+- `index.html`, `privacy/`, `404.html`, `styles.css` and `site.js`; `llms.txt`, `robots.txt` and `sitemap.xml` for search and answer engines;
+- `assets/` for the app icon, the mark in colour (one file per theme) and favicons;
 - `media/` for the trailer and the clips;
 - `functions/api/waitlist.js`, the waitlist sign-up, and `worker.js` and `wrangler.jsonc`, which run it on Cloudflare;
-- `build.sh`, which copies the published files into `dist/` for Cloudflare;
+- `build.sh`, which copies the published files into `dist/` for Cloudflare, the stylesheet without its comments;
 - `preview.py`, a small local server for previewing (not part of the site).
 
-It follows the system's light or dark appearance and works without JavaScript. The page makes no requests to other sites: no web fonts, no analytics and no cookies. It is live at multisway.com, on Cloudflare Workers (see [Waitlist and hosting](#waitlist-and-hosting)).
+It is light for everyone, whatever their system is set to; the switch in the footer makes it dark, and the browser remembers the choice. It works without JavaScript. The page makes no requests to other sites: no web fonts, no analytics and no cookies. The one exception is the sign-up, which loads Cloudflare's check for scripts (Turnstile) once a visitor starts on the form. It is live at multisway.com, on Cloudflare Workers (see [Waitlist and hosting](#waitlist-and-hosting)).
 
 ## Preview
 
@@ -19,60 +19,60 @@ python3 Website/preview.py
 
 Run this from the repository root, then open http://localhost:8765. Use this script, not `python3 -m http.server`: that server ignores byte-range requests, and without them a browser can play the trailer but can't jump to another point in it, so the scrubber does nothing. Any real web host answers range requests. The script also tells the browser to check for changes on every reload. Opening `index.html` straight from Finder also works, but some browsers won't play the clips from `file://`.
 
+## The look
+
+The page has the look of the new trailer (since December 2026): a calm studio in warm light grey, near-black type with the first word of a heading in blue, white glass for small things. The buttons are the glass ones of the page before it, at the owner's wish: lit from above, with a reflection across the top half and a darker lip they are pressed down onto. The colours are the ones measured from the film. Those that change with the theme are at the top of `styles.css`; the trailer's bar, the clips' pause button and the drawn app icons have fixed colours, written where they are used. The film exists only in light; the dark theme is made from the app icon, its ink for the studio and its light blue for the type.
+
+- **One grid.** `--g` is a step of the title's fine grid, in whole pixels, and the page is `--cols` steps wide: 30 from a small tablet up (40 px each at 1440), 13 on a phone. The header, the title, the trailer, the clips and the panels all share those edges.
+- **The drawing.** The film draws its headlines as a window layout: words in zones on the grid, one zone selected in solid blue, lines that run past the corners and a point where they meet. The page uses it three times and nowhere else: for the title, round the window under "Open source" and for the sign-up.
+- **The title is the app** (`.board`): two zones, each a stack of windows with its tab bar on top, the front tab in one piece with its window. It opens once in 1.2 seconds with CSS alone (the left window opens in blue, then the blue goes over to the right one). Then the tabs work: a press brings that tab's window forward, a press on a window selects it (`site.js`), and where a visitor's text comes out wider than planned the words get smaller until they fit their windows. The blue window is a second copy of the words, white on blue, cut to shape; its words come from `data-word`, so the title is in the page once. On a phone the zones stand one above the other.
+- **Tab bars.** The windows under "Open source" are Multisway's own tab bar. The header has the app icon, GitHub and the sign-up, and no menu: the title right below it is a row of tabs already, and the footer links to the sections.
+- **The sign-up's picture** (`.desk`) is the desktop picture from the trailer, loaded only as it comes near. A veil of night blue lies over it, thicker behind the words, and what stands on it has fixed colours in both themes.
+- **Features.** From 1080 px up the words stand beside their clip and change sides; below that the clip lies under them, across the full column.
+- **Keys.** Each key is its own cap, and it goes down and turns blue while the visitor holds that key.
+- **Type:** the system font (SF Pro on Apple devices), as before; no font is loaded. The film's headlines are set in Inter, which looks much the same at these sizes.
+
 ## Trailer and clips
 
-The page shows the 69-second trailer (with music and sound effects) straight under the hero, and four silent clips, one per feature: `stack`, `switch`, `shape` and `move` (shown across the full column between the feature's sentence and its three points). Each video has a small H.264 file (`media/trailer.mp4` at 1080p, clips at 1440×714) and a 4K HEVC file (`media/trailer-4k.mp4`, `media/<clip>-<theme>-4k.mp4`); the page uses the 4K one on screens that can show it. The clips are drawn on the page's own background, in a light and a dark version that follow the page's theme, with no frame round them, and loop without a fade. All of it comes from the launch cut in `../Promo`; [CLIPS.md](CLIPS.md) has the file names, sizes, the rule for choosing a file, and Cloudflare's 25 MiB limit for one file.
-
-To make them again after the launch cut changes:
-
-```bash
-Promo/scripts/render-launch-4k.sh
-```
-
-```bash
-Promo/scripts/render-page-media.sh
-```
+The page shows the 91-second trailer (with music and sound effects) straight under the hero, and four silent clips, one per feature: `stack`, `switch`, `shape` and `move`: beside the feature's words from 1080 px up, across the column on narrower windows. They come from the launch film of December 2026; `stack` has a scene of its own in the same look, which begins on an ordinary desktop with two free windows. Each video has a small H.264 file (`media/trailer.mp4` at 1080p, `media/<clip>.mp4` at 1440×714) and a sharp HEVC file (named in the video's `data-sharp`); the page uses the sharp one on screens that can show it. The film is light only, so there is one version of each, on the light page and on the dark one. [CLIPS.md](CLIPS.md) has the file names and sizes, the rule for choosing a file, Cloudflare's 25 MiB limit for one file, the rules new files have to keep, and what every clip shows.
 
 How the page uses them (`site.js`):
 
-- **Trailer:** a `<video>` with a poster that loads nothing until it is played. It gets a large play button, and "Watch the trailer" in the hero scrolls to it and starts it.
-- **Trailer controls:** once it plays, the page's own bar replaces the browser's: play and pause, a scrubber that shows how much has loaded and the time under the pointer, the time, sound with a volume slider, and full screen. The bar steps aside after about two seconds without movement and returns when the pointer moves or the keyboard reaches it. A click on the picture plays or pauses and a double click goes full screen. Keys while the player has focus: Space or K, the arrows (5 seconds, volume), M and F. On a touch screen the first tap brings the bar back, and there is no volume slider. On an iPhone, full screen hands over to the system player. Without JavaScript the browser's own controls remain.
-- **Zone and chapter tabs:** the trailer sits in a faint lit zone, like a window in one of Multisway's zones, and the window carries a tab bar whose tabs are the trailer's chapters (`.player-wrap`, `.chapters` in `styles.css`; `addChapters` and `addSnap` in `site.js`). A tab jumps to its chapter and plays from there; the current tab is lit and fills as its chapter plays. When the trailer first comes into view the zone lights up and the window settles into it once; with Reduce Motion it is simply at rest. The chapter start times are in `index.html` and come from `Promo/src/launch/timeline.ts`. Without the script the tab bar stays hidden.
-- **Trailer hosted elsewhere:** not planned. The product owner decided on 2026-11-27 that the page keeps its own player even once the trailer is also on YouTube, so `data-embed` and `data-watch` stay empty. The switch is still there (the comment above the player in `index.html` describes it): with `data-embed` set, the page shows the poster and loads the host's player only when a visitor clicks, and adds one small line under the player naming the host. There is no line under the player otherwise. An embed brings the host's own controls; the page's bar belongs to the self-hosted video only.
-- **Feature clips:** load only when they scroll into view, and pause off-screen.
-- **4K files:** just before a video first plays, `sharpen` in `site.js` switches it to the file named in its `data-sharp` attribute when the screen can show the extra pixels and the browser can decode 4K HEVC in hardware ([CLIPS.md](CLIPS.md) has the rule). Nothing is switched earlier, because changing a video's source starts a download.
-- **Reduce Motion:** visitors see each clip's poster and a play button, and the answers under "Questions" open at once.
-- **Pause button:** every clip gets one.
+- **Trailer:** a `<video>` with a poster that loads nothing until it is played. It gets a large play button; a click anywhere on the still starts it too.
+- **Trailer controls:** once it plays, the page's own bar, a strip of white glass, replaces the browser's: play and pause, a scrubber that shows how much has loaded and the time under the pointer, the time, sound with a volume slider, and full screen. The bar steps aside after about two seconds without movement and returns when the pointer moves or the keyboard reaches it. A click on the picture plays or pauses and a double click goes full screen. Keys while the player has focus: Space or K, the arrows (5 seconds, volume), M and F. On a touch screen the first tap brings the bar back, and there is no volume slider. On an iPhone, full screen hands over to the system player. Without JavaScript the browser's own controls remain.
+- **Snap:** the trailer is a window in a zone. When it first comes into view the zone lights up in blue and the window settles into it once, then the zone goes out (`.player-wrap`, `addSnap` in `site.js`); with Reduce Motion it is simply at rest.
+- **Chapter tabs:** not on the page since 5 December 2026, but the code for them is there and has the new look (`.chapters` in `styles.css`, `addChapters` in `site.js`). To bring them back, put this before the `<figure class="player">`, with the start times in seconds: `<div class="chapters" role="group" aria-label="Chapters" hidden><button class="chapter" type="button" data-at="0"><span class="chapter-fill"></span><span class="chapter-label">Intro</span></button>…</div>`.
+- **Trailer hosted elsewhere:** not planned. The product owner decided on 2026-11-27 that the page keeps its own player even once the trailer is also on YouTube, so `data-embed` and `data-watch` stay empty. The switch is still there (the comment above the player in `index.html` describes it): with `data-embed` set, and the host added to `frame-src` in `worker.js` (without that the site's security policy blocks its player; the local preview has no such policy), the page shows the poster and loads the host's player only when a visitor clicks, and adds one small line under the player naming the host. There is no line under the player otherwise. An embed brings the host's own controls; the page's bar belongs to the self-hosted video only.
+- **Feature clips:** load only when they scroll into view, and pause off-screen. A still lies over each until it has drawn its first frame; the browser picks the still's size and loads it as the clip comes near (`<picture>` in `index.html`). The one of `stack` is the clip's first picture, or, with Reduce Motion or without JavaScript, both stacks finished.
+- **Sharp files:** just before a video first plays, `sharpen` in `site.js` switches it to the file named in its `data-sharp` attribute when the screen can show the extra pixels and the browser can decode 4K HEVC in hardware ([CLIPS.md](CLIPS.md) has the rule). Nothing is switched earlier, because changing a video's source starts a download.
+- **Reduce Motion:** visitors see each clip's still and a play button, and the answers under "Questions" open at once.
+- **Pause button:** every clip gets one, and the clip stops on the frame it shows. Where a browser refuses to play a clip by itself (an iPhone in Low Power Mode) it is a play button.
 - **Light and dark:** the page follows the system until a visitor uses the switch at the bottom of the footer; the choice is kept in the browser's local storage (not a cookie, and nothing is sent anywhere). A small script in the page's head applies it before the first paint. The dark colours are listed twice in `styles.css` (system setting, and the visitor's choice); keep the two lists the same.
-- **Zone grid:** a faint grid behind the title. On a Mac with a pointer, the zone under it lights up and fades, as a zone does under a dragged window. Not on touch screens or with Reduce Motion.
-- **Card spotlight:** the waitlist card shows a soft light under the pointer.
+- **Grid cells:** on a Mac with a pointer, the cell of the fine grid under it lights up and fades, under the title, round the code window and round the sign-up. Not on touch screens or with Reduce Motion.
+- **Other features:** the zone under the pointer lights up, as a zone does under a dragged window.
+- **Sign-up:** drawn once when it first comes into view, the field first and then the button.
 - **Questions:** each answer slides open and shut. Without JavaScript the `<details>` elements open and close on their own.
 
 ## How much the page says
 
-The page is meant to be understood at a glance, so the visuals carry it and the text is short: about 380 words in the body, down from about 960.
+The page is meant to be understood at a glance, so the visuals carry it and the text is short: about 400 words, and about as many again under "Questions".
 
-- **Hero:** the title and one line. The line under the buttons ("In development…") is gone.
-- **Each feature:** a heading, one sentence, the clip, then three points of a few words each, shown as chips.
-- **Other features:** a list of six, each with an icon, a title and one line.
-- **Questions:** four, with answers of one to three short sentences.
-- **Removed:** the Requirements section and everything about the Accessibility permission, at the product owner's request; the hero clip, "How it works", "Made for the Mac" and the tour dialog from the first version.
-- **Kept on purpose:** the one small line under the features that says the trailer and clips are recreations and names the two illustrated views. It is what keeps those views honest; removing it is the product owner's call.
-
-The page no longer says where waiting windows go. The app parks them off-screen today, and that is planned to change, so the answer under "Questions" says only that they stay open and keep running.
+- **Hero:** the title, what Multisway is in one line, and two short sentences. The names on the title's tabs (Reference.pdf, Inbox and so on) are the windows in the trailer; they are part of the drawing and hidden from screen readers.
+- **Each feature:** a heading, one sentence, the clip, then three points of a few words each, shown as the trailer's hint capsules.
+- **Other features:** six zones of one layout, each with a small drawing, a title and a sentence or two.
+- **Questions:** eleven, with answers of one to five short sentences.
+- **Removed:** the Requirements section, at the product owner's request (the permission the app needs is one answer under "Questions"); the hero clip, "How it works", "Made for the Mac" and the tour dialog from the first version.
+- **Kept on purpose:** the one small line in the footer that says the trailer and clips are animated to resemble the real app and some scenes are illustrative. It is what keeps those views honest; removing it is the product owner's call.
 
 ## Before publishing
 
-Search `index.html` for `TODO(`:
-
 - **Waitlist and hosting:** follow [Waitlist and hosting](#waitlist-and-hosting) below. Until the Resend key is set, the form answers "That didn't go through".
 - **Trailer seeking:** the trailer plays from the site, so the host must answer byte-range requests, or visitors can't jump around in it. `worker.js` answers them for the videos; the check is in the steps below.
-- The canonical address and Open Graph tags name `https://multisway.com/`. The trailer ends on multisway.com, so the page should be live there before the trailer is published.
-- `TODO(developer name)`: the name in the footer.
+- The canonical address and Open Graph tags name `https://multisway.com/`.
 
 ## Waitlist and hosting
 
-The form posts to `/api/waitlist` on the same site. `site.js` sends it in the background and shows "You're on the list" in the card; without JavaScript the browser posts the form and gets a small page back. The function (`functions/api/waitlist.js`) saves the address as a contact in [Resend](https://resend.com) and then sends one thank-you email. It was chosen on 2026-11-29 to replace Buttondown, whose form sent visitors to Buttondown's own page and put its name on every email.
+The form posts to `/api/waitlist` on the same site. `site.js` sends it in the background and shows "You're on the list" in the form's place; without JavaScript the browser posts the form and gets a small page back. The function (`functions/api/waitlist.js`) saves the address as a contact in [Resend](https://resend.com) and then sends one thank-you email. It was chosen on 2026-11-29 to replace Buttondown, whose form sent visitors to Buttondown's own page and put its name on every email.
 
 What the function does to limit misuse, in order:
 
@@ -93,7 +93,7 @@ In the local preview, `preview.py` answers `/api/waitlist` itself: nothing is sa
 3. **API Keys → Create API key** with **Full access**. A sending-only key can't add contacts. Copy it once; it goes into Cloudflare in the next part, and nowhere else: not into this repository and not into a chat.
 4. Optional: create a segment named "Waitlist" (Resend groups contacts into segments) and copy its id.
 
-`hello@multisway.com` can send without having an inbox. To receive replies, turn on Cloudflare **Email Routing** for the domain and forward `hello@` to an address you read, then set `WAITLIST_REPLY_TO`.
+`hello@multisway.com` can send without having an inbox. To receive replies, turn on Cloudflare **Email Routing** for the domain and forward `hello@` to an address you read.
 
 ### Cloudflare Workers
 
@@ -115,7 +115,7 @@ In **Settings → Variables and Secrets**:
 - `TURNSTILE_SITE_KEY`: the widget's site key, as plain text. Required: without it the form has no check, and sign-ups fail.
 - `RESEND_SEGMENT_ID`: the segment id. Optional.
 - `WAITLIST_FROM`: optional; the default is `Multisway <hello@multisway.com>`.
-- `WAITLIST_REPLY_TO`: optional; an address someone reads. When set, the email says "reply to be taken off the list".
+- `WAITLIST_REPLY_TO`: nothing to set here; `wrangler.jsonc` has it (`hello@multisway.com`). The email therefore says "reply to be taken off the list", so keep Email Routing on.
 
 Then attach `multisway.com` under **Settings → Domains & Routes → Add → Custom domain**. Menu names are as last known and may differ a little.
 
@@ -130,8 +130,8 @@ Leave `RESEND_API_KEY` out of `.dev.vars`, so a local sign-up stops before Resen
 
 ### Check after the first deploy
 
-- Sign up with your own address: the card should change to "You're on the list", the contact should appear in Resend, and the email should arrive.
-- Sign up with the same address again. The card should say "You're already on the list", and no second email arrives. Resend's docs don't say what it answers for an address it already has; the function treats `409` as "already there". If the second try shows "That didn't go through", look at the Worker's log in Cloudflare (**Observability** or **Logs**) for the status Resend returned, and add it next to `409` in `waitlist.js`.
+- Sign up with your own address: the form should change to "You're on the list", the contact should appear in Resend, and the email should arrive.
+- Sign up with the same address again. The page should say "You're already on the list", and no second email arrives. Resend's docs don't say what it answers for an address it already has; the function treats `409` as "already there". If the second try shows "That didn't go through", look at the Worker's log in Cloudflare (**Observability** or **Logs**) for the status Resend returned, and add it next to `409` in `waitlist.js`.
 - Trailer seeking:
 
   ```bash
@@ -139,59 +139,62 @@ Leave `RESEND_API_KEY` out of `.dev.vars`, so a local sign-up stops before Resen
   ```
 
   ```bash
-  curl -s -r 0-99 -o /dev/null -D - https://multisway.com/media/trailer-4k.mp4 | head -1
+  curl -s -r 0-99 -o /dev/null -D - https://multisway.com/media/trailer-1440p.mp4 | head -1
   ```
 
-  Each should print `206` (checked on 2026-12-02: both do). These send a normal request for the first 100 bytes, as a browser does; `curl -I` sends a HEAD request, which gets `200` even when seeking works. If a GET prints `200`, the scrubber can't jump and `worker.js` is not being reached for `/media/`; check `run_worker_first` in `wrangler.jsonc`.
+  Each should print `206` (checked on 2026-12-02 with the files of that time: both did). These send a normal request for the first 100 bytes, as a browser does; `curl -I` sends a HEAD request, which gets `200` even when seeking works. If a GET prints `200`, the scrubber can't jump and `worker.js` is not being reached for `/media/`; check `run_worker_first` in `wrangler.jsonc`.
 
-The function and `worker.js` were tested in Node with Resend and Cloudflare's file serving stubbed out (new address, repeat, bad address, hidden field, another site's post, missing key, Resend failing, no JavaScript). It has not run on Cloudflare or against the real Resend yet.
+The function and `worker.js` were tested in Node with Resend and Cloudflare's file serving stubbed out (new address, repeat, bad address, hidden field, another site's post, missing key, Resend failing, no JavaScript).
 
-The page no longer states a minimum macOS version or the permission the app needs. Add them back before a public release if the store page or download doesn't already say so.
+The page doesn't state a minimum macOS version, only that touch needs macOS 27. Add it before a public release if the store page or download doesn't already say so.
 
 ## What every claim rests on
 
-The page claims only what the README or HANDOFF backs up, and no speed or resource figures. Pin on Top and tab previews (milestone M7, deferred) are not mentioned.
+The page claims only what the README, the guide or HANDOFF backs up, and no speed or resource figures. (On `main` the README's sections named here have moved to `docs/GUIDE.md`, under the same titles.) Pin on Top and tab previews (milestone M7, deferred) are not mentioned.
 
 | Claim on the page | Source |
 |---|---|
 | Snap windows into zones; several in one zone become a stack with tabs; windows from any apps | README "Place and switch windows"; HANDOFF M1 |
 | Hold Shift and drag to snap | README "Drag to snap and pick a window" |
 | Drag a tab to another zone | README "Drag a tab to another zone" |
-| Tabs as a pill or a bar | README "Pill or tab bar" |
-| Click a tab and that window comes forward in the same zone | README "Place and switch windows" |
+| Show tabs as a bar or a small pill | README "Pill or tab bar" |
+| Click a tab and that window comes forward in the same zone | README "Drag to snap and pick a window" |
 | ⌃⌥Q / ⌃⌥E for the previous and next window; ⌃⌥W picks by number or title | README "Place and switch windows", "Drag to snap and pick a window" |
-| 12 layouts; draw your own | README "Place and switch windows", "Create and resize layouts" |
+| 12 layouts; make your own | README "Place and switch windows", "Create and resize layouts" |
 | Drag a divider and both sides resize | HANDOFF M4; HANDOFF-2026-11-12 Parts 12 and 20 |
-| Right-click a tab to split a zone | README "Drag to snap and pick a window", "Close a window from its tab" |
-| One layout per display; an unplugged display gets its layout back, and its stacks move to the main display meanwhile | README "Several displays", "Display and sleep recovery" |
-| ⌃⌥ + arrow moves a window to the next zone | README "Place and switch windows", "Move windows with the keyboard" |
+| Right-click a tab to split a zone | README "Drag to snap and pick a window" |
+| One layout per display; an unplugged display gets its layout back, and its stacks move to the main display and stay there | README "Several displays", "Display and sleep recovery" |
+| ⌃⌥ + arrow moves a window to the next zone | README "Move windows with the keyboard" |
 | Files dropped on a tab open in that window's app; resting on a tab brings its window forward | Guide "Drag to snap and pick a window" (dropping files on tabs, spring-loading) |
 | Workspace profiles change every display's layout | HANDOFF M5; README "Save a workspace profile" |
-| Search data in the page head (WebSite and SoftwareApplication): name, "UtilitiesApplication", operating system "macOS" only | No price, rating or macOS version until they are decided and checked |
+| Search data in the page head (WebSite, SoftwareApplication, SoftwareSourceCode and FAQPage): name, "UtilitiesApplication", operating system "macOS" only | No price, rating or macOS version until they are decided and checked |
 | Optional: hold ⌥⌘ and drag anywhere in a window to move it | README "Move or resize a window from its content area" (off by default; ⌥⌘ is the default keys) |
-| Lightweight; built natively in Swift and SwiftUI, with no third-party packages | README, first line and "Run locally"; HANDOFF "Current foundation". No figures are claimed |
+| Lightweight; built natively in Swift and SwiftUI, with no third-party packages | README on `main`, "Also built in"; HANDOFF "Current foundation"; "lightweight": `AGENTS.md`. No figures are claimed |
 | Keep any app out of Multisway | README "Leave an app alone" |
+| Touch on a touchscreen Mac, or an iPad over Sidecar, on macOS 27 | Guide "Close a window from its tab" (By touch) |
+| Every shortcut and the keys for moving from anywhere can be changed, Shift for snapping can't; a snap shortcut for each zone | Guide "Place and switch windows", "Move windows with the keyboard", "Move or resize a window from its content area", "Create and resize layouts" |
+| Swift 96 %, Python and shell 4 % | File sizes on `main` on 25 December 2026: 1.46 of 1.52 MB |
 | One stack holds windows from different apps; an app with a minimum window size keeps its smallest size | README "Place and switch windows" |
-| Windows behind a tab stay open and keep running | README "Hidden stack windows off-screen" |
-| Snaps only with Shift, so it rarely meets macOS tiling; never changes tiling settings | README "macOS window tiling" |
 | A private beta comes first | HANDOFF M6 "External beta" |
 | Free and open source under Apache 2.0; the code is on GitHub; you can build it yourself with Xcode | The product owner's decision on 2026-12-03; `LICENSE` and the repository README on `main` |
 | The GitHub star count | `/api/stars` in `worker.js`, which asks GitHub's API (or shields.io when GitHub refuses) and keeps the answer for 30 minutes; the page shows it from 10 stars up; `preview.py` answers with a made-up count (1, or `STARS=1280`) |
-| The trailer's own lines | `../Promo/README.md`, "What each line rests on" |
+| The trailer's chapter titles and hints | The rows above. Also Guide "Drag a tab to another zone" (an icon dragged out of a pill; a window dropped on the line between two zones leaves its stack), "Close a window from its tab" (by touch) and "Several displays" |
+| "Download for free", on the button at the end of the trailer | Nothing yet: there is no public download, and the page says "Join the beta waitlist". The line is true once there is one |
 
 ## Checked
 
-These were checked on 2026-11-27 in the built-in browser over the local server above:
+The page with the new look and the new film, on 24 and 25 December 2026, over the local server above:
 
-- **Widths and themes:** 1440 px and 375 px, each in light and dark.
-- **Layout:** no horizontal scrolling at those widths (the chapter tabs scroll sideways inside their bar on a phone), and no console errors.
-- **Requests:** every request went to localhost.
-- **Trailer:** nothing loads until it is played; the large button and the hero's "Watch the trailer" both start it with sound. A chapter tab plays from its chapter, before and after the first play, with the 4K file at desktop size and the small one at phone width; each start time was checked against a frame of `trailer.mp4`.
-- **Trailer hosted elsewhere:** tried with a local stand-in address in `data-embed`. The poster shows, no frame exists until the click, then the frame loads with `autoplay=1`, and one line under the player names the host and links to `data-watch`. The attribute was emptied again afterwards.
-- **Clips:** they stay unloaded until they scroll into view, then play. A contact sheet of each clip was read for sliced tab titles; each loop's seam (last frames into first) was read frame by frame; the decoded background was compared with the page's colour in both themes.
-- **Trailer controls:** with real clicks and keys at 1440 px: a click and a drag on the scrubber moved the video to those points, the time bubble followed the pointer, mute worked and a drag on the volume slider set the volume, the bar hid after about three idle seconds while playing and came back on movement, it stayed while paused, a click on the picture and Space each toggled once, Space paused straight after starting from the large button and from the hero's button without scrolling the page, the arrows, M and K worked, and the end shows "Play again". In one of four runs from the hero's button the video was found paused two seconds after starting, with nothing in the page having paused it; it did not happen again in the runs that logged every pause. At 375 px the bar fits with no overflow. Full screen could not be entered in this pane (it refuses the permission); its layout was looked at with a stand-in that applies the same styles.
-- **Questions:** an answer's height was read on every frame while it opened and closed: it grows and shrinks steadily. A click part-way reverses it from where it is, and two or three quick clicks leave it in the state the arrow shows.
+- **Browsers:** Chromium and WebKit (the engine of Safari), both from Playwright, and Microsoft Edge 159, all without a window.
+- **Widths and themes:** looked at from top to bottom at 1440, 1024 and 390 px in light and dark. Every width from 320 to 1320 px, and every 40th from there to 2560, in Chromium and WebKit: nothing scrolls sideways, with a visible scrollbar or without.
+- **By script, in all three browsers:** the title's tabs, the keycaps, the trailer (the large button, a click beside it, K, M, arrows, scrubber), the clips and their pause buttons, opening and closing an answer, the open-source tabs and their arrow keys, the sign-up against the local stand-in, that the page is light on a Mac set to dark, the dark switch and that it is remembered, Reduce Motion, and the page without JavaScript. Every request went to localhost, and the console stayed empty.
+- **Trailer and clips:** a sharp screen gets the sharp files in Edge and WebKit, one file per clip, and with several on screen at once at most one frame in a hundred was dropped, at 60 frames a second. A still gives way to its clip without an empty frame, and each clip's last frame leads into its first. A press on pause stops a clip on its frame. When autoplay is refused, when a sharp file breaks off half way, and when a clip is scrolled past before it has loaded, the visitor still sees a picture and a button that tells the truth. On a line of 5 or 10 Mbit/s the clips change to their small files; on a fast one they keep the sharp ones round after round. A double click on the large play button plays the film.
+- **In Chromium and WebKit:** a tab pressed in the middle of the title's opening, the window resized after a press, text enlarged up to 2.2 times in the title and the sign-up at 17 widths, a stylesheet that arrives late, the sign-up's error and answer, and Cloudflare's check with a stand-in (nothing is loaded before a visitor starts on the form, and nothing moves when it is). In Chromium only: Increase Contrast, Windows' contrast themes and the page on paper.
+- **Contrast:** measured from the rendered page behind every piece of text, in both themes: 4.8:1 or better at rest, 4.6:1 or better under the pointer. axe-core reports no violations on the three pages.
+- **Speed:** Lighthouse as a slow phone, five runs each over HTTP/2, against the page before: the same score (100), the first picture after 0.94 seconds against 0.90, and about 365 KB in all against 263, because the new stills are heavier (350 measured, plus 14 for the `stack` still that was made a day later). That is with the stylesheet as `build.sh` publishes it. Outside Lighthouse, WebKit and Edge load 135 and 192 KB of pictures before any scrolling on a phone (143 before), 372 and 532 KB on a laptop (414 before): Edge fetches the second clip's still early. On a line as slow as 3G Edge loads more, because how many of the clips' stills come early is the browser's choice.
 
-Not checked: Safari and Firefox (slider styling and full screen are where browsers differ most), real full screen in any browser, an iPhone or iPad, 320 px, Reduce Motion (the pane can't emulate it), VoiceOver, a real YouTube embed, and an actual deployment.
+Not checked: Safari itself and Firefox, real full screen, an iPhone or iPad (Low Power Mode was only imitated), VoiceOver, a browser's translation, Turnstile's own box on this layout, and an actual deployment.
+
+Checked on the page before it, on 27 November 2026, in parts that have not changed since: the player's scrubbing, volume and idle behaviour with real clicks and keys, and an answer's height on every frame while it opens and closes.
 
 Sources and licences: [CREDITS.md](CREDITS.md).

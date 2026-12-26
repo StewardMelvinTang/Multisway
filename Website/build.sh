@@ -10,6 +10,9 @@ cd "$(dirname "$0")"
 rm -rf dist
 mkdir dist
 cp index.html 404.html styles.css site.js sitemap.xml robots.txt llms.txt dist/
+# The stylesheet goes out without its comments. They are almost a third of its download, and the page
+# can't be drawn before it has arrived.
+node -e 'const fs = require("fs"), f = "dist/styles.css"; fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace(/\/\*[^]*?\*\//g, "").replace(/\n\s*\n/g, "\n"));'
 # The IndexNow key: a file named after the key, holding the key, so Bing accepts URL pings.
 cp 1cc1c523b110d85f87ec3a0aaa4068e5.txt dist/
 cp -R assets media privacy dist/

@@ -1,5 +1,7 @@
 # Credits and licences
 
+This file is about the earlier cuts (`launch`, `promo`, the loops) and about the software and fonts everything here shares. What the film (`v5`) and the page's clips use besides, its music, sounds, photographs and desktop picture, is in [THIRD-PARTY.md](THIRD-PARTY.md); where the film differs from a section below, the section says so.
+
 ## Software
 
 | Package | Version | Licence | Use |
@@ -20,9 +22,15 @@ Multisway's developer is an individual, so the free Remotion licence applies tod
 | Inter (variable, `opsz` and `wght` axes, Latin subset) | `Inter-Variable-opsz.woff2` | [Fontsource](https://fontsource.org/fonts/inter) package `@fontsource-variable/inter` 5.3.0, from [rsms/inter](https://github.com/rsms/inter) | SIL Open Font License 1.1 (`Inter-OFL.txt`) |
 | JetBrains Mono Regular (Latin subset) | `JetBrainsMono-400.woff2` | [Fontsource](https://fontsource.org/fonts/jetbrains-mono) package `@fontsource/jetbrains-mono` 5.3.0, from [JetBrains/JetBrainsMono](https://github.com/JetBrains/JetBrainsMono) | SIL Open Font License 1.1 (`JetBrainsMono-OFL.txt`) |
 
-Inter is also the wordmark's typeface (see the icon pack README). No Apple font is bundled or named in a style. One gap: the Inter subset has no ⌃ ⌥ ⇧ ↩, so wherever those characters are typed the renderer fills them from a fallback font on the Mac that renders. The launch cut draws the four symbols as its own SVG paths instead (`Keycap` in `src/launch/kit.tsx`); the 80-second promo's keycaps still type them.
+Inter is also the wordmark's typeface (see the icon pack README). No Apple font is bundled.
 
-## Artwork
+**In the film** the headlines, captions, tab bars and pills are Inter. The stand-in apps' windows and the menu bar are drawn in the fonts of the Mac that renders, named in `src/explore/real/`: the system font (San Francisco, as `system-ui`), Menlo for code, Avenir Next on a web page, Charter in documents, Georgia for one sign. They appear in the pictures only; no font file is copied, bundled or served.
+
+The earlier cuts name no Apple font. One gap: the Inter subset has no ⌃ ⌥ ⇧ ↩, so wherever those characters are typed the renderer fills them from a fallback font on the Mac that renders. The launch cut draws the four symbols as its own SVG paths instead (`Keycap` in `src/launch/kit.tsx`); the 80-second promo's keycaps still type them.
+
+## Artwork (earlier cuts)
+
+The film adds window controls in the system's red, yellow and green, photographs (all CC0) and a rendered mountain landscape as the desktop picture. Its laptop and display are our own Blender models, measured after Apple's devices, without a logo; no picture, model or file of Apple's is in it.
 
 - **Brand marks and lockups** (`public/brand/`): copied unchanged from `Multisway-Icon-Pack/source/mark` and `source/lockup`. This is original artwork made for Multisway. `Mark` in `src/stage/Mark.tsx` rebuilds the mark from the pack's master geometry (`source/generator/brand.py`) so each part can be animated. At rest it matches `multisway-mark-color-on-dark.svg` exactly: a pixel diff at 552 px found 0.00 % mismatch (checked 2026-11-26).
 - **Menu bar glyph**: the path from `Multisway-Icon-Pack/source/Multisway-MenuBarIcon.svg`.
@@ -38,7 +46,7 @@ The promo's pacing and motion techniques (A–G in `README.md`) were studied fro
 - **What was used:** no footage, frames, audio, logos, typefaces or copy from them appear in the promo or the page.
 - **Reference frames:** kept under `Promo/.reanimate/`, which Git ignores, and not distributed.
 
-## Music
+## Music (earlier cuts; the film's is in THIRD-PARTY.md)
 
 | Item | Detail |
 |---|---|

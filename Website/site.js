@@ -3,29 +3,32 @@
 // 1. Clips play only while on screen, never on their own when the visitor prefers reduced
 //    motion, and get a pause/play button once a clip file has actually loaded. They load only
 //    when they scroll into view. On a screen that can show more than the small files hold, the
-//    clips and the trailer use their 4K files instead (see `sharpen`).
+//    clips and the trailer use their sharper files instead (see `sharpen`).
 // 2. The trailer gets a large play button and its own controls in place of the browser's: play,
 //    a scrubber, the time, sound and full screen. If the player has a data-embed address (see the
-//    TODO in index.html), the video is instead swapped for a poster that loads that host's player
-//    only on a click, and that player brings its own controls.
-// 3. The waitlist form is sent in the background, and the answer shows in the card, so the
+//    comment there in index.html), the video is instead swapped for a poster that loads that host's
+//    player only on a click, and that player brings its own controls.
+// 3. The waitlist form is sent in the background, and the answer takes the form's place, so the
 //    visitor stays on the page.
 // 4. The answers under "Questions" slide open and shut.
 // 5. The switch in the footer turns dark mode on or off and remembers the choice.
-// 6. The zones behind the title light up under the pointer, and the waitlist card gets a
-//    spotlight that follows it.
+// 6. The title is a drawn window layout: its tabs work, and the cells of the grid behind it light
+//    up under the pointer.
+// 7. The header's tabs mark the section in view, the keycaps go down with the visitor's own keys,
+//    and the sign-up is drawn when it first comes into view.
 
 (() => {
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const clips = Array.from(document.querySelectorAll('video[data-clip]'));
   const state = new Map();
 
-  // Posters. The markup names WebP posters sized for a phone: the trailer's 1280 px wide, each
-  // clip's 1120. A wide window, or a tablet with a sharp screen, gets the files twice as wide.
-  // index.html preloads the trailer poster with this same media query, so keep the two in step.
-  const widePosters = window.matchMedia('(min-width: 900px), (min-width: 700px) and (min-resolution: 2dppx)').matches;
-  const trailerVideo = document.querySelector('[data-trailer] video');
-  if (trailerVideo && widePosters) trailerVideo.setAttribute('poster', 'media/trailer-poster-2560.webp');
+  // The trailer's poster. The markup names the one for a phone; a wide window, or a tablet with a sharp
+  // screen, gets the one twice as wide. index.html preloads it with this same media query, so keep
+  // the two in step. (The clips' stills are <picture> elements: there the browser does this itself.)
+  const trailer = document.querySelector('[data-trailer] video');
+  if (trailer && window.matchMedia('(min-width: 900px), (min-width: 700px) and (min-resolution: 2dppx)').matches) {
+    trailer.poster = trailer.poster.replace('-1280.', '-2560.');
+  }
 
   const playPath = 'M5 2.9v10.2c0 .6.7 1 1.2.6l7.4-5.1a.75.75 0 0 0 0-1.2L6.2 2.3c-.5-.4-1.2 0-1.2.6z';
   const icons =
@@ -35,49 +38,16 @@
     `<svg class="icon-play" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="${playPath}" fill="currentColor"/></svg>`;
   const bigPlay = `<svg viewBox="0 0 16 16" width="28" height="28" aria-hidden="true"><path d="${playPath}" fill="currentColor"/></svg>`;
 
-  // Light and dark. Each clip is drawn on the page's own background, so it comes in a light and a
-  // dark version: <name>-light.mp4 and <name>-dark.mp4, each with its 4K file and poster. The markup
-  // names the light ones; this picks the version for the page's theme before a clip first loads, and
-  // swaps it in place (same time, still playing) when the theme changes.
-  const root = document.documentElement;
-  const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
-  const isDark = () => (root.dataset.theme ? root.dataset.theme === 'dark' : systemDark.matches);
-  function themeClip(video) {
-    const name = video.dataset.themed;
-    const source = video.querySelector('source');
-    if (!name || !source) return;
-    const theme = isDark() ? 'dark' : 'light';
-    if (video.dataset.shown === theme) return;
-    const first = !video.dataset.shown;
-    video.dataset.shown = theme;
-    const sharp = (source.getAttribute('src') || '').endsWith('-4k.mp4');
-    video.dataset.small = `media/${name}-${theme}.mp4`;
-    video.dataset.sharp = `media/${name}-${theme}-4k.mp4`;
-    video.setAttribute('poster', `media/${name}-${theme}-poster-${widePosters ? 2240 : 1120}.webp`);
-    source.setAttribute('src', sharp ? video.dataset.sharp : video.dataset.small);
-    if (first || video.readyState === 0) return;
-    const at = video.currentTime;
-    const playing = !video.paused;
-    video.load();
-    video.addEventListener('loadedmetadata', () => {
-      video.currentTime = at;
-      if (playing) video.play().catch(() => {});
-    }, { once: true });
-  }
-  clips.forEach(themeClip);
-  const rethemeClips = () => clips.forEach(themeClip);
-  systemDark.addEventListener('change', rethemeClips);
-  new MutationObserver(rethemeClips).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
-
   // Sharper files. The markup names files that every browser plays and that suit a phone: the
-  // trailer at 1080p and the clips 1440 px wide, in H.264. Each video also names a 4K HEVC file in
-  // data-sharp. `sharpen` switches to it when the video is drawn on more pixels than the small
-  // file has and the browser says it can decode 4K HEVC smoothly in hardware. Phones (a window
-  // under 900 px wide or 600 px tall) and visitors who asked to save data keep the small files. If the 4K file then fails, the video
-  // goes back to the small one.
+  // trailer at 1080p and the clips 1440 px wide, in H.264. Each video also names a sharper HEVC file
+  // in data-sharp: the clips 2400 px wide, the trailer 2560. `sharpen` switches to it when the video
+  // is drawn on more pixels than the small file has and the browser says it can
+  // decode 4K HEVC smoothly in hardware. Phones (a window under 900 px wide or 600 px tall) and
+  // visitors who asked to save data keep the small files. If the sharp file then fails, or a clip's
+  // comes too slowly, the video goes back to the small one.
   // It is called just before a video is first played or loaded, never earlier: changing the
   // source needs load(), and load() starts a download even with preload="none".
-  const hevc4k = 'video/mp4; codecs="hvc1.2.4.L153.B0"';
+  const hevc = 'video/mp4; codecs="hvc1.2.4.L153.B0"';
   const dpr = () => window.devicePixelRatio || 1;
   let canSharpen = false;
   const sharpAnswer = (async () => {
@@ -87,7 +57,7 @@
       if (!window.matchMedia('(min-width: 900px) and (min-height: 600px)').matches) return;
       const info = await navigator.mediaCapabilities.decodingInfo({
         type: 'file',
-        video: { contentType: hevc4k, width: 3840, height: 2160, bitrate: 3000000, framerate: 60 },
+        video: { contentType: hevc, width: 3840, height: 2160, bitrate: 3000000, framerate: 60 },
       });
       canSharpen = Boolean(info.supported && info.smooth && info.powerEfficient);
     } catch {
@@ -102,40 +72,63 @@
     const source = video.querySelector('source');
     const sharp = video.dataset.sharp;
     if (!canSharpen || !sharp || !source || video.readyState > 0 || video.currentTime > 0) return;
-    if (pixels < (Number(video.getAttribute('width')) || 0) * 1.1) return;
+    if (pixels <= (Number(video.getAttribute('width')) || 0)) return;
     const small = { src: source.getAttribute('src'), type: source.getAttribute('type') };
+    let playing = false; // Noted here: when a file breaks off, Chrome has paused the video before it says so.
+    video.addEventListener('play', () => { playing = true; });
+    video.addEventListener('pause', () => { playing = false; });
     const back = () => {
-      if (!(source.getAttribute('src') || '').endsWith('-4k.mp4')) return;
-      const playing = !video.paused;
-      source.setAttribute('src', video.dataset.small || small.src);
+      if (source.getAttribute('src') !== sharp) return;
+      const at = video.currentTime;
+      const still = video.parentElement.querySelector('picture');
+      if (still) still.hidden = false; // A clip shows nothing until the small file has a frame.
+      source.setAttribute('src', small.src);
       source.setAttribute('type', small.type);
       video.load();
+      if (at) video.currentTime = at; // Kept until the small file is ready, which then goes on from there.
       if (playing) video.play().catch(() => {});
     };
     source.addEventListener('error', back, { once: true });
     video.addEventListener('error', back, { once: true });
+    // On a slow line a sharp clip stands still more than it moves. If it runs dry twice or stands for two
+    // seconds in all before it has played through once, it goes on with the small file, and the clips after
+    // it start with theirs. (The trailer's two files are the same size.)
+    if (video.loop) {
+      let last = -1;
+      let stood = 0; // In quarters of a second. Safari sends no event while it waits, so the time is watched.
+      video.addEventListener('waiting', () => { if (video.currentTime) stood += 4; });
+      const watch = setInterval(() => {
+        const at = video.currentTime;
+        if (at < last || source.getAttribute('src') !== sharp) {
+          clearInterval(watch);
+        } else if (!video.paused && !document.hidden) {
+          if (at === last) stood += 1;
+          last = at;
+          if (stood < 8) return;
+          canSharpen = false;
+          back();
+        }
+      }, 250);
+    }
     source.setAttribute('src', sharp);
-    source.setAttribute('type', hevc4k);
+    source.setAttribute('type', hevc);
     video.load();
-  }
-
-  // The browser picks a clip's file when the page loads, before themeClip runs, and keeps it
-  // until load(). themeClip only changes <source> for a clip that hasn't loaded, so pick again
-  // here, just before the clip is first played or loaded.
-  function pickFile(video) {
-    const source = video.querySelector('source');
-    if (source && video.readyState === 0 && video.currentSrc && video.currentSrc !== source.src) video.load();
   }
 
   function update(video) {
     const s = state.get(video);
     if (s.visible) sharpen(video, video.getBoundingClientRect().width * dpr());
-    if (s.visible) pickFile(video);
     if (s.wantsPlay && s.visible) {
-      video.play().catch(() => {}); // A missing clip file rejects; the poster stays visible.
+      video.play().catch((error) => {
+        // Refused (an iPhone in Low Power Mode, a browser setting): the visitor starts it, as with Reduce Motion.
+        if (error.name !== 'NotAllowedError') return;
+        s.wantsPlay = false;
+        if (s.button) update(video);
+        else addButton(video);
+      });
     } else {
       video.pause();
-      if (s.visible && video.preload === 'none') {
+      if (s.visible && video.preload === 'none' && video.readyState === 0) {
         video.preload = 'metadata'; // Learn whether the clip exists, so the play button can appear.
         video.load();
       }
@@ -165,7 +158,12 @@
 
   for (const video of clips) {
     state.set(video, { wantsPlay: !reduceMotion.matches, visible: false, userChose: false, button: null });
-    if (reduceMotion.matches) video.pause();
+    // The still over the clip goes once the clip plays and has drawn a frame of its own. (Without frame
+    // callbacks the time tells: pause() sends a timeupdate too, before there is a frame.)
+    const still = video.parentElement.querySelector('picture');
+    const uncover = () => requestAnimationFrame(() => { still.hidden = video.readyState > 0; }); // 0: emptied again meanwhile.
+    if (video.requestVideoFrameCallback) video.addEventListener('play', () => video.requestVideoFrameCallback(uncover));
+    else video.addEventListener('timeupdate', () => { if (video.currentTime) uncover(); });
     if (video.readyState >= 1) {
       addButton(video);
     } else {
@@ -183,7 +181,12 @@
     }
   });
 
-  // Watching starts once the browser has said whether it can play the 4K files (a few
+  // Safari leaves out lazy pictures that haven't loaded when it prints (WebKit bug 224547).
+  window.addEventListener('beforeprint', () => {
+    document.querySelectorAll('.clip img').forEach((img) => { img.loading = 'eager'; });
+  });
+
+  // Watching starts once the browser has said whether it can play the sharp files (a few
   // milliseconds), so a clip never starts loading the small file and then changes its mind.
   sharpAnswer.then(() => {
     if ('IntersectionObserver' in window) {
@@ -192,7 +195,7 @@
           state.get(entry.target).visible = entry.isIntersecting;
           update(entry.target);
         }
-      }, { rootMargin: '200px 0px', threshold: 0 });
+      }, { rootMargin: '60px 0px', threshold: 0 }); // Several fit on a screen, so none plays far outside it.
       clips.forEach((video) => observer.observe(video));
     } else {
       clips.forEach((video) => {
@@ -247,7 +250,7 @@
     const volume = ui.querySelector('.pc-volume');
     const fullButton = ui.querySelector('.pc-full');
 
-    // The time so far counts whole seconds passed; the length is rounded (68.9 s reads 1:09).
+    // The time so far counts whole seconds passed; the length is rounded (90.6 s reads 1:31).
     const clock = (seconds, round = Math.floor) => {
       const s = Math.max(0, round(seconds + 0.001));
       return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -268,7 +271,7 @@
       for (let i = 0; i < video.buffered.length; i += 1) {
         if (video.buffered.start(i) <= at + 0.25) loaded = Math.max(loaded, video.buffered.end(i));
       }
-      seek.style.setProperty('--l', d ? Math.min(1, loaded / d).toFixed(4) : '0');
+      seek.style.setProperty('--loaded', d ? Math.min(1, loaded / d).toFixed(4) : '0');
       const text = video.ended ? clock(d, Math.round) : clock(at);
       if (text !== shownClock) {
         shownClock = text;
@@ -400,16 +403,21 @@
 
     // A click on the picture plays or pauses, and a double click goes full screen. On a touch
     // screen the first tap only brings the bar back.
+    // The second click of a double click on the large button, or on the link in the hero, lands here too: it
+    // must not stop the film it has just started, nor open full screen.
+    let started = 0;
+    video.addEventListener('play', () => { started = performance.now(); }, { once: true });
+    const justStarted = () => started > 0 && performance.now() - started < 600;
     let lastPointer = 'mouse';
     ui.addEventListener('pointerdown', (event) => { lastPointer = event.pointerType || 'mouse'; });
     ui.addEventListener('click', (event) => {
-      if (event.target !== ui) return;
+      if (event.target !== ui || justStarted()) return;
       player.focus({ preventScroll: true });
       if (lastPointer === 'touch' && player.dataset.ui === 'hidden') show();
       else toggle();
     });
     ui.addEventListener('dblclick', (event) => {
-      if (event.target === ui && lastPointer !== 'touch') toggleFull();
+      if (event.target === ui && lastPointer !== 'touch' && !justStarted()) toggleFull();
     });
 
     player.addEventListener('pointermove', () => show());
@@ -422,6 +430,9 @@
     // volume, M mutes, F is full screen. Space on a button is left alone: it already clicks it.
     player.addEventListener('keydown', (event) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
+      // Before the first play, and with the player out of sight, the keys belong to the page.
+      const box = player.getBoundingClientRect();
+      if (player.dataset.state === 'idle' || box.bottom < 0 || box.top > window.innerHeight) return;
       const key = event.key.toLowerCase();
       const onButton = event.target instanceof HTMLButtonElement;
       const onVolume = event.target === volume;
@@ -469,7 +480,7 @@
 
   // The trailer's chapter tabs, for the video hosted here. A tab jumps to its chapter and plays from
   // there; the current chapter's tab is lit and fills as it plays. Before the first play the source
-  // may still change (sharpen() swaps in the 4K file, and its error fallback swaps back), so a jump
+  // may still change (sharpen() swaps in the sharp file, and its error fallback swaps back), so a jump
   // asked for then is held and made once the file that finally loads knows its length.
   function addChapters(player, video) {
     const strip = player.parentElement.querySelector('.chapters');
@@ -528,18 +539,23 @@
   }
 
   // The zone round the trailer lights up and the window settles into it, once, when the trailer
-  // first comes into view. Only set up while the trailer is still below the fold, so it never
-  // hides something that is already on screen; with Reduce Motion it stays at rest.
+  // first comes into view. Only set up while the trailer is still below the window, so it never moves
+  // something the visitor is looking at; with Reduce Motion it stays at rest. The observer's first
+  // answer decides: it comes once the page is laid out, while this script can run before the
+  // stylesheet has arrived.
   function addSnap(player) {
     const zone = player.closest('.player-wrap');
     if (!zone || reduceMotion.matches || !('IntersectionObserver' in window)) return;
-    if (zone.getBoundingClientRect().top < window.innerHeight * 0.85) return;
-    zone.dataset.snap = 'ready';
     const watch = new IntersectionObserver((entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
-      watch.disconnect();
-      requestAnimationFrame(() => { zone.dataset.snap = 'done'; });
-    }, { threshold: 0.35 });
+      const now = entries[entries.length - 1];
+      if (zone.dataset.snap !== 'ready') {
+        if (now.boundingClientRect.top < window.innerHeight) watch.disconnect();
+        else zone.dataset.snap = 'ready';
+      } else if (now.intersectionRatio >= 0.35) {
+        watch.disconnect();
+        requestAnimationFrame(() => { zone.dataset.snap = 'done'; });
+      }
+    }, { threshold: [0, 0.35] });
     watch.observe(zone);
   }
 
@@ -594,6 +610,7 @@
       button.setAttribute('aria-label', 'Play the trailer');
       button.innerHTML = bigPlay;
       start = () => {
+        if (player.dataset.state === 'ended') video.currentTime = 0; // After a jump to the end Safari would play only that.
         // The trailer can go full screen, so the screen's width counts, not only the player's.
         sharpen(video, Math.max(video.getBoundingClientRect().width, window.screen.width) * dpr());
         return video.play().catch(() => {});
@@ -601,21 +618,27 @@
       button.addEventListener('click', start);
       video.addEventListener('play', () => button.remove(), { once: true });
       video.after(button);
+      // The still stays on top until the film is there: Safari takes the poster away at the first press, before it
+      // has a frame, and the film comes out of black in its first eight frames.
+      if (video.requestVideoFrameCallback) {
+        video.addEventListener('play', () => {
+          const still = new Image();
+          still.src = video.poster;
+          still.alt = '';
+          still.className = 'player-still';
+          video.after(still);
+          const look = (now, frame) => {
+            if (frame.mediaTime < 0.13) video.requestVideoFrameCallback(look);
+            else still.remove();
+          };
+          video.requestVideoFrameCallback(look);
+        }, { once: true });
+      }
       addControls(player, video, () => start());
       addChapters(player, video);
     }
     addSnap(player);
   }
-
-  // "Watch the trailer" scrolls to it and starts it (the click allows sound).
-  document.querySelectorAll('[data-play-trailer]').forEach((link) => {
-    link.addEventListener('click', (event) => {
-      if (!player || !start) return;
-      event.preventDefault();
-      player.scrollIntoView({ behavior: reduceMotion.matches ? 'auto' : 'smooth', block: 'center' });
-      start();
-    });
-  });
 
   // Questions: slide an answer open or shut. `open` stays set until an answer has finished
   // closing, so .is-closing tells the stylesheet to turn the arrow back at once. With Reduce
@@ -654,65 +677,123 @@
     });
   });
 
-  // Light or dark. Until the visitor uses the switch, the page follows the system; afterwards it
-  // keeps their choice (the small script in the page's head applies it before the first paint).
+  // Light or dark. The page is light, whatever the system is set to, until the visitor uses the switch;
+  // it keeps their choice (the small script in the page's head applies it before the first paint).
+  const root = document.documentElement;
+  const isDark = () => root.dataset.theme === 'dark';
   const themeRow = document.querySelector('.theme-row');
   const themeSwitch = document.querySelector('.theme-switch');
   if (themeRow && themeSwitch) {
-    const showTheme = () => themeSwitch.setAttribute('aria-checked', String(isDark()));
+    const showTheme = () => {
+      themeSwitch.setAttribute('aria-checked', String(isDark()));
+      document.querySelector('meta[name="theme-color"]').content = isDark() ? '#0B1322' : '#EBE9E7'; // The browser's own bars.
+    };
     themeSwitch.addEventListener('click', () => {
       const next = isDark() ? 'light' : 'dark';
       root.dataset.theme = next;
       try { localStorage.setItem('theme', next); } catch { /* Private browsing: the choice lasts for this visit. */ }
       showTheme();
     });
-    systemDark.addEventListener('change', showTheme);
     themeRow.hidden = false;
     showTheme();
   }
 
-  // The zones behind the title. A canvas over the drawn grid: the zone under the pointer lights
-  // up and fades, leaving a short trail. Nothing is drawn while the pointer is still, and not at
-  // all on a touch screen or with Reduce Motion.
-  const hero = document.querySelector('.hero');
-  const grid = document.querySelector('.hero-grid');
-  if (hero && grid && window.matchMedia('(hover: hover)').matches && !reduceMotion.matches) {
+  // The title. Its two tab bars work: a press brings that tab's window forward in its zone and makes
+  // it the blue one, and a press on a window selects it. The stylesheet moves the blue window;
+  // data-moving is there while it does and says which way, so that the side in front leads.
+  const board = document.querySelector('.board');
+  if (board) {
+    const blue = board.querySelector('.board-on');
+    const edges = ['--wl', '--wr', '--wt', '--wb', '--tl', '--tr', '--tt'];
+    const front = { a: 0, b: 1 };
+    let moving = 0;
+    const select = (zone, tab) => {
+      const from = board.dataset.zone;
+      if (zone === from && tab === front[zone]) return;
+      const on = zone === from ? tab > front[zone] : zone === 'b';
+      // The move starts from where the blue window is now, even in the middle of the opening or of
+      // another move: its edges are held there, the opening ends, and then they are let go.
+      const now = getComputedStyle(blue);
+      edges.map((edge) => [edge, now.getPropertyValue(edge)]).forEach(([edge, at]) => blue.style.setProperty(edge, at));
+      board.dataset.rest = '';
+      board.dataset.moving = on ? 'on' : 'back';
+      void board.offsetWidth;
+      edges.forEach((edge) => blue.style.removeProperty(edge));
+      front[zone] = tab;
+      board.querySelectorAll(`.strip-${zone} .tab[data-tab]`).forEach((other) => other.toggleAttribute('data-front', Number(other.dataset.tab) === tab));
+      board.dataset.zone = zone;
+      board.style.setProperty(`--${zone}-front`, tab);
+      clearTimeout(moving);
+      moving = setTimeout(() => { delete board.dataset.moving; }, 500);
+    };
+    board.addEventListener('click', (event) => {
+      const tab = event.target.closest('.tab');
+      const words = event.target.closest('.words');
+      const picked = window.getSelection();
+      if (tab && tab.dataset.zone) select(tab.dataset.zone, Number(tab.dataset.tab));
+      else if (words && (picked.isCollapsed || !board.contains(picked.anchorNode))) { // Not at the end of a drag over the words.
+        const zone = words.classList.contains('words-a') ? 'a' : 'b';
+        select(zone, front[zone]);
+      }
+    });
+    // Quick presses don't select a word, as a double click would.
+    board.addEventListener('mousedown', (event) => { if (event.detail > 1) event.preventDefault(); });
+    board.addEventListener('animationend', (event) => { if (event.animationName === 'trail') board.dataset.rest = ''; });
+  }
+
+  // The words in the two drawings are sized in steps of the grid, to fit the system's font. If they come
+  // out larger (text-only zoom, another typeface), --fit on the drawing makes them smaller until they fit
+  // their zones again. `room` says how many times larger a piece could be. Sizes are read in whole
+  // pixels, so --fit only grows by more than one step; otherwise it could go up and down for ever.
+  function keepInside(drawing, pieces, room) {
+    if (!drawing || !('ResizeObserver' in window)) return;
+    const fit = () => {
+      const used = Number(drawing.style.getPropertyValue('--fit')) || 1;
+      const next = Math.min(1, Math.floor(Math.min(...pieces.map(room)) * used * 100) / 100);
+      if (next > 0 && (next < used || next > used + 0.015)) drawing.style.setProperty('--fit', next);
+    };
+    const watch = new ResizeObserver(() => requestAnimationFrame(fit));
+    pieces.forEach((piece) => watch.observe(piece));
+  }
+  // The title: every line inside its window, with a quarter of the inset left free on the right.
+  keepInside(board, Array.from(document.querySelectorAll('h1 .words > span')), (line) => {
+    const pane = line.parentElement;
+    return (pane.clientWidth - 1.25 * parseFloat(getComputedStyle(pane).paddingLeft)) / line.offsetWidth;
+  });
+  // The sign-up: its label is what would grow into the address first. It has 26 pixels.
+  keepInside(document.querySelector('.field-row'), Array.from(document.querySelectorAll('.field-row label')), (label) => 26 / label.offsetHeight);
+
+  // The grid behind the title and the sign-up: a canvas over the drawn lines. The cell under the
+  // pointer lights up and fades, leaving a short trail. Nothing is drawn while the pointer is still,
+  // and not at all on a touch screen or with Reduce Motion.
+  function lightCells(area, grid) {
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
     grid.append(canvas);
     const lit = new Map(); // "column,row" -> brightness, 1 down to 0
-    let size = { w: 0, h: 0, cell: 64, ratio: 1 };
+    let size = { w: 0, h: 0, cell: 40, ratio: 1 };
     let drawing = 0;
     let last = 0;
 
     const measure = () => {
       const box = grid.getBoundingClientRect();
       const ratio = Math.min(window.devicePixelRatio || 1, 2);
-      size = { w: box.width, h: box.height, cell: parseFloat(getComputedStyle(grid).getPropertyValue('--cell')) || 64, ratio };
+      // The grid is drawn with a background one step wide, so its computed size is the step.
+      size = { w: box.width, h: box.height, cell: parseFloat(getComputedStyle(grid).backgroundSize) || 40, ratio };
       canvas.width = Math.round(box.width * ratio);
       canvas.height = Math.round(box.height * ratio);
     };
-    // The drawn lines are centred on the page, so column 0 starts half a cell left of centre.
-    const columnAt = (x) => Math.floor((x - size.w / 2) / size.cell + 0.5);
 
     const draw = (time) => {
       const passed = Math.min(64, time - last);
       last = time;
-      const colour = getComputedStyle(root).getPropertyValue('--grid-lit').trim() || '106, 155, 242';
+      const colour = getComputedStyle(root).getPropertyValue('--grid-lit').trim() || '79, 129, 224';
       ctx.setTransform(size.ratio, 0, 0, size.ratio, 0, 0);
       ctx.clearRect(0, 0, size.w, size.h);
       for (const [key, level] of lit) {
         const [column, row] = key.split(',').map(Number);
-        const x = size.w / 2 + (column - 0.5) * size.cell;
-        const y = row * size.cell;
-        ctx.fillStyle = `rgba(${colour}, ${(0.15 * level).toFixed(3)})`;
-        ctx.strokeStyle = `rgba(${colour}, ${(0.525 * level).toFixed(3)})`;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(x + 3, y + 3, size.cell - 5, size.cell - 5, 9);
-        else ctx.rect(x + 3, y + 3, size.cell - 5, size.cell - 5);
-        ctx.fill();
-        ctx.stroke();
+        ctx.fillStyle = `rgba(${colour}, ${(0.2 * level).toFixed(3)})`;
+        ctx.fillRect(column * size.cell + 1, row * size.cell + 1, size.cell - 1, size.cell - 1);
         const next = level - passed / 900;
         if (next <= 0) lit.delete(key);
         else lit.set(key, next);
@@ -720,44 +801,65 @@
       drawing = lit.size ? requestAnimationFrame(draw) : 0;
     };
 
-    hero.addEventListener('pointermove', (event) => {
-      if (event.pointerType !== 'mouse') return;
+    area.addEventListener('pointermove', (event) => {
+      if (event.pointerType !== 'mouse' || reduceMotion.matches) return;
       if (!size.w) measure();
       const box = grid.getBoundingClientRect();
-      const key = `${columnAt(event.clientX - box.left)},${Math.floor((event.clientY - box.top) / size.cell)}`;
-      lit.set(key, 1);
+      lit.set(`${Math.floor((event.clientX - box.left) / size.cell)},${Math.floor((event.clientY - box.top) / size.cell)}`, 1);
       if (!drawing) {
         last = performance.now();
         drawing = requestAnimationFrame(draw);
       }
     });
-    window.addEventListener('resize', measure);
+    // When the grid changes size it is measured again as the pointer next moves; until then nothing is lit
+    // and no memory is used.
+    const clear = () => {
+      lit.clear();
+      size.w = 0;
+      canvas.width = canvas.height = 0;
+    };
+    if ('ResizeObserver' in window) new ResizeObserver(clear).observe(grid);
+    else window.addEventListener('resize', clear);
+  }
+  if (window.matchMedia('(hover: hover)').matches && !reduceMotion.matches) {
+    document.querySelectorAll('.hero-grid').forEach((grid) => lightCells(grid.closest('section'), grid));
   }
 
-  // The beta card: a spotlight under the pointer, and a slight turn towards the pointer (at most 2 degrees).
-  // Not on a touch screen or with Reduce Motion.
-  const betaCard = document.querySelector('.waitlist');
-  if (betaCard && window.matchMedia('(hover: hover)').matches && !reduceMotion.matches) {
-    const stage = betaCard.parentElement;
-    stage.addEventListener('pointermove', (event) => {
-      if (event.pointerType !== 'mouse') return;
-      const box = stage.getBoundingClientRect();
-      const x = (event.clientX - box.left) / box.width - 0.5;
-      const y = (event.clientY - box.top) / box.height - 0.5;
-      betaCard.classList.add('is-tilting');
-      betaCard.style.setProperty('--ry', `${(x * 4).toFixed(2)}deg`);
-      betaCard.style.setProperty('--rx', `${(-y * 4).toFixed(2)}deg`);
-      betaCard.style.setProperty('--mx', `${event.clientX - box.left}px`);
-      betaCard.style.setProperty('--my', `${event.clientY - box.top}px`);
-    });
-    stage.addEventListener('pointerleave', () => {
-      betaCard.classList.remove('is-tilting');
-      betaCard.style.setProperty('--rx', '0deg');
-      betaCard.style.setProperty('--ry', '0deg');
-    });
+  // The keycaps on the page go down while the same key is held on the visitor's keyboard. Letters
+  // are matched by their place on the keyboard: with Option held, Q types another character.
+  const caps = new Map();
+  const capKeys = { '⇧': 'Shift', '⌃': 'Control', '⌥': 'Alt', '⌘': 'Meta' };
+  document.querySelectorAll('kbd i').forEach((cap) => {
+    const key = capKeys[cap.textContent] || `Key${cap.textContent}`;
+    if (!caps.has(key)) caps.set(key, []);
+    caps.get(key).push(cap);
+  });
+  if (caps.size) {
+    const press = (event, down) => {
+      const held = caps.get(event.key) || caps.get(event.code);
+      if (held) held.forEach((cap) => cap.toggleAttribute('data-down', down));
+      // macOS sends no keyup for a letter that is let go while Command is held.
+      if (!down && event.key === 'Meta') caps.forEach((list, key) => { if (key.startsWith('Key')) list.forEach((cap) => cap.removeAttribute('data-down')); });
+    };
+    window.addEventListener('keydown', (event) => press(event, true));
+    window.addEventListener('keyup', (event) => press(event, false));
+    window.addEventListener('blur', () => caps.forEach((list) => list.forEach((cap) => cap.removeAttribute('data-down'))));
   }
 
-  // The name in the bar: a click makes its icon hop. Removing the class and reading a size first
+  // The sign-up is drawn once, when it first comes into view: the field opens, then the button. Only
+  // while it is still below the fold, so it never hides something that is already on screen.
+  const drawn = document.querySelector('.field-row');
+  if (drawn && !reduceMotion.matches && 'IntersectionObserver' in window && drawn.getBoundingClientRect().top > window.innerHeight) {
+    drawn.dataset.draw = 'ready';
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      watch.disconnect();
+      drawn.dataset.draw = 'done';
+    }, { threshold: 0.6 });
+    watch.observe(drawn);
+  }
+
+  // The name in the bar: a click makes its mark hop. Removing the class and reading a size first
   // lets a second click start the hop again from the beginning.
   document.querySelectorAll('.site-header .brand').forEach((brand) => {
     brand.addEventListener('click', () => {
@@ -768,7 +870,7 @@
     brand.addEventListener('animationend', () => brand.classList.remove('is-bouncing'));
   });
 
-  // The waitlist: send the form in the background and show the answer in the card. If the request
+  // The waitlist: send the form in the background and show the answer in its place. If the request
   // can't be made at all, the message says so and the form stays usable.
   const form = document.getElementById('waitlist-form');
   if (form && window.fetch) {
@@ -793,7 +895,15 @@
         script.async = true;
         script.addEventListener('load', () => {
           try {
-            widget = window.turnstile.render(slot, { sitekey: siteKey, action: 'waitlist', theme: 'auto', appearance: 'interaction-only' });
+            widget = window.turnstile.render(slot, {
+              sitekey: siteKey,
+              action: 'waitlist',
+              theme: 'light', // Like the field it stands under, in both themes.
+              appearance: 'interaction-only',
+              // It takes room only while it shows, so the page doesn't move when the check loads.
+              'before-interactive-callback': () => { slot.dataset.shown = ''; },
+              'after-interactive-callback': () => { delete slot.dataset.shown; },
+            });
           } catch {
             widget = null;
           }
@@ -805,7 +915,6 @@
       return loading;
     };
     form.addEventListener('focusin', loadCheck, { once: true });
-    form.addEventListener('pointerenter', loadCheck, { once: true });
 
     // The token, once Turnstile has one: it usually does by the time the visitor has typed.
     const tokenFor = async () => {
@@ -848,6 +957,11 @@
       button.textContent = label;
       form.dataset.state = ok ? 'joined' : 'error';
       status.textContent = message;
+      if (ok) {
+        // The answer's zone is a whole number of steps tall, on the lines of the grid behind it.
+        const step = parseFloat(getComputedStyle(form.querySelector('.field-grid')).backgroundSize);
+        if (step) status.style.minHeight = `${Math.ceil(status.offsetHeight / step) * step}px`;
+      }
       // A token works once; a second try needs a fresh one.
       if (!ok && widget !== null && window.turnstile) window.turnstile.reset(widget);
     });

@@ -4,13 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Multisway: a Mac window manager with tabs for any app</title>
-  <meta name="description" content="A free, open-source window manager for macOS. Snap windows into zones, stack windows from any app in one zone, and switch between them with tabs.">
-  <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#F4F7FB" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0A111E" media="(prefers-color-scheme: dark)">
+  <meta name="description" content="A free, open-source window manager for multitasking on macOS. Snap windows into zones, stack windows from any app, and switch between them with tabs.">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#EBE9E7">
   <link rel="canonical" href="https://multisway.com/">
-  <!-- The trailer poster is the largest thing on screen when the page opens. site.js picks the
-       wide file with the same media query: keep the two in step. -->
+  <!-- On a wide window the trailer poster is the largest thing on screen when the page opens. site.js
+       picks the wide file with the same media query: keep the two in step. -->
   <link rel="preload" as="image" type="image/webp" href="media/trailer-poster-1280.webp" fetchpriority="high" media="(max-width: 699.98px), (max-width: 899.98px) and (max-resolution: 1.99dppx)">
   <link rel="preload" as="image" type="image/webp" href="media/trailer-poster-2560.webp" fetchpriority="high" media="(min-width: 900px), (min-width: 700px) and (min-resolution: 2dppx)">
   <meta property="og:type" content="website">
@@ -18,16 +17,16 @@
   <meta property="og:locale" content="en_US">
   <meta property="og:url" content="https://multisway.com/">
   <meta property="og:title" content="Multisway: a Mac window manager with tabs for any app">
-  <meta property="og:description" content="Snap windows into zones on your Mac. Put several in one zone and they get tabs, like a browser.">
+  <meta property="og:description" content="A free, open-source window manager for multitasking on macOS. Snap windows into zones and switch between them with tabs.">
   <meta property="og:image" content="https://multisway.com/media/trailer-poster.jpg">
   <meta property="og:image:width" content="1920">
-  <meta property="og:image:height" content="1080">
-  <meta property="og:image:alt" content="A Mac screen split into two zones, each a stack of windows with a tab bar on top, under the title “This is Multisway.”">
+  <meta property="og:image:height" content="1004">
+  <meta property="og:image:alt" content="Two stacks of windows side by side on a Mac, each with its own tab bar, under the title “This is Multisway”.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Multisway: a Mac window manager with tabs for any app">
-  <meta name="twitter:description" content="Snap windows into zones on your Mac. Put several in one zone and they get tabs, like a browser.">
+  <meta name="twitter:description" content="A free, open-source window manager for multitasking on macOS. Snap windows into zones and switch between them with tabs.">
   <meta name="twitter:image" content="https://multisway.com/media/trailer-poster.jpg">
-  <meta name="twitter:image:alt" content="A Mac screen split into two zones, each a stack of windows with a tab bar on top, under the title “This is Multisway.”">
+  <meta name="twitter:image:alt" content="Two stacks of windows side by side on a Mac, each with its own tab bar, under the title “This is Multisway”.">
   <link rel="alternate" type="text/plain" href="https://multisway.com/llms.txt" title="Multisway for language models">
   <link rel="icon" href="assets/favicon.ico" sizes="48x48">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
@@ -55,7 +54,7 @@
         "@id": "https://multisway.com/#app",
         "name": "Multisway",
         "url": "https://multisway.com/",
-        "description": "A free, open-source window manager for macOS. Snap windows into zones, stack windows from any app in one zone, and switch between them with tabs.",
+        "description": "A free, open-source window manager for multitasking on macOS. Snap windows into zones, stack windows from any app, and switch between them with tabs.",
         "applicationCategory": "UtilitiesApplication",
         "applicationSubCategory": "Window manager",
         "operatingSystem": "macOS",
@@ -71,7 +70,7 @@
           "Touch support on touchscreen Macs and an iPad over Sidecar"
         ],
         "image": "https://multisway.com/assets/app-icon-256.png",
-        "screenshot": "https://multisway.com/media/trailer-poster.jpg",
+        "screenshot": "https://multisway.com/media/trailer-poster-2560.webp",
         "sameAs": ["https://github.com/StewardMelvinTang/Multisway"],
         "author": {
           "@type": "Person",
@@ -97,12 +96,12 @@
           {
             "@type": "Question",
             "name": "What is Multisway?",
-            "acceptedAnswer": { "@type": "Answer", "text": "Multisway is a free, open-source window manager for macOS. It snaps windows into zones on your screen, and when several windows share a zone they become a stack with tabs on top, like a browser. Click a tab and that window comes forward in the same spot, whichever app it belongs to." }
+            "acceptedAnswer": { "@type": "Answer", "text": "Multisway is a free, open-source window manager for multitasking on macOS. It arranges your windows in zones, and each zone can hold several windows as tabs." }
           },
           {
             "@type": "Question",
             "name": "When can I try it?",
-            "acceptedAnswer": { "@type": "Answer", "text": "There’s a private beta first. Join the waitlist and I’ll email you when there’s a spot. If you have Xcode, you don’t have to wait: the code is on GitHub and you can build it yourself." }
+            "acceptedAnswer": { "@type": "Answer", "text": "There’s a private beta first. Join the waitlist and I’ll email you when there’s a spot. If you have Xcode 27 or later, you don’t have to wait: the code is on GitHub and you can build it yourself." }
           },
           {
             "@type": "Question",
@@ -112,12 +111,12 @@
           {
             "@type": "Question",
             "name": "How is this different from Rectangle or Magnet?",
-            "acceptedAnswer": { "@type": "Answer", "text": "Those put a window in a spot on the screen, and they’re good at it. Multisway does that too, but it also lets several windows share one spot, with tabs on top to switch between them." }
+            "acceptedAnswer": { "@type": "Answer", "text": "Rectangle and Magnet are good at placing windows side by side. Multisway does that too, and adds tabs: several windows can share one zone, and you click a tab to switch between them." }
           },
           {
             "@type": "Question",
             "name": "Does it work with any app?",
-            "acceptedAnswer": { "@type": "Answer", "text": "Pretty much. One stack can mix a browser, a chat app and a document. If an app won’t let its window get as small as the zone, it keeps the smallest size it allows." }
+            "acceptedAnswer": { "@type": "Answer", "text": "Yes, with any normal app window. You can stack windows from different apps or from the same app." }
           },
           {
             "@type": "Question",
@@ -127,7 +126,7 @@
           {
             "@type": "Question",
             "name": "Can I change the shortcuts?",
-            "acceptedAnswer": { "@type": "Answer", "text": "Yes, everything is fully customizable. Every shortcut is in Settings → Shortcuts, and each zone can have its own snap shortcut in the layout editor." }
+            "acceptedAnswer": { "@type": "Answer", "text": "Yes, the keyboard shortcuts are fully customizable in Settings." }
           },
           {
             "@type": "Question",
@@ -137,7 +136,7 @@
           {
             "@type": "Question",
             "name": "Does it work with more than one display?",
-            "acceptedAnswer": { "@type": "Answer", "text": "Yes. Every display gets its own layout, and a workspace switches all of them at once. Unplug a monitor and its stacks move to your main screen. Plug it back in and everything goes back where it was." }
+            "acceptedAnswer": { "@type": "Answer", "text": "Yes. Every display gets its own layout, and a workspace switches all of them at once. Unplug a monitor and its stacks move to your main screen. Plug it back in and it gets its layout back. The windows stay on your main screen until you move them." }
           },
           {
             "@type": "Question",
@@ -171,16 +170,9 @@
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="#top">
-        <img draggable="false" src="assets/favicon.svg" width="28" height="28" alt="">
+        <img class="brand-icon" draggable="false" src="assets/app-icon-256.png" width="38" height="38" alt="">
         <span>Multisway</span>
       </a>
-      <nav class="site-nav" aria-label="Sections">
-        <ul>
-          <li><a href="#trailer">Trailer</a></li>
-          <li><a href="#features">Features</a></li>
-          <li><a href="#faq">FAQ</a></li>
-        </ul>
-      </nav>
       <a class="header-gh" href="https://github.com/StewardMelvinTang/Multisway" aria-label="Multisway on GitHub"><svg class="gh-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg></a>
       <a class="button button-small header-cta" href="#waitlist">Join the beta</a>
     </div>
@@ -188,40 +180,76 @@
 
   <main id="main">
     <section class="hero" id="top" aria-labelledby="hero-title">
-      <div class="hero-grid" aria-hidden="true"></div>
-      <div class="container hero-inner">
-        <img draggable="false" class="hero-icon" src="assets/app-icon-256.png" width="104" height="104" alt="Multisway app icon">
-        <p class="eyebrow">A free, open-source window manager for macOS</p>
-        <h1 id="hero-title">
-          <span class="h1-line">Stack windows from any app.</span>
-          <span class="h1-line h1-accent">Switch with a tab.</span>
-        </h1>
-        <p class="lede">Snap windows into zones on your Mac. Put several in one zone and they get tabs, like a browser.</p>
-        <div class="cta-row">
-          <a class="button" href="#waitlist">Join the beta waitlist</a>
-          <a class="button button-ghost" href="#trailer" data-play-trailer>
-            <svg class="play-glyph" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 2.9v10.2c0 .6.7 1 1.2.6l7.4-5.1a.75.75 0 0 0 0-1.2L6.2 2.3c-.5-.4-1.2 0-1.2.6z" fill="currentColor"/></svg>
-            Watch the trailer <span class="button-note">69 s</span>
-          </a>
+      <div class="container">
+        <!--
+          The title, drawn as the trailer draws its headlines, and it is the app itself: a screen with
+          two zones, each a stack of windows with its tab bar on top. The front tab is one piece with
+          its window, and one of the two windows is the selected one, in blue. Every edge lies on the
+          grid (--g in styles.css). On a phone the zones stand one above the other.
+          .board-on is the blue window: a second copy of the words, white on blue, cut to the window and
+          its tab. Its words come from data-word, so the title is in the page once. It opens and settles
+          with CSS alone; site.js makes the tabs work. translate="no": a browser's translation would reach
+          only one of the two copies.
+        -->
+        <div class="board" data-zone="b" translate="no">
+          <div class="hero-grid" aria-hidden="true"></div>
+          <div class="pane pane-a" aria-hidden="true"></div>
+          <div class="pane pane-b" aria-hidden="true"></div>
+          <svg class="board-lines wide" viewBox="0 0 30 7" aria-hidden="true"><path class="guide" d="M-2.5 0h35M-2.5 1h35M-2.5 7h35M0-1.25v9.5M17-1.25v9.5M30-1.25v9.5"/></svg>
+          <svg class="board-lines narrow" viewBox="0 0 13 12" aria-hidden="true"><path class="guide" d="M-1 0h15M-1 1h15M-1 6h15M-1 7h15M-1 12h15M0-.750v13.5M13-.750v13.5"/></svg>
+          <div class="front front-a" aria-hidden="true"></div>
+          <div class="front front-b" aria-hidden="true"></div>
+          <h1 id="hero-title">
+            <span class="words words-a"><span><span class="first">Stack</span> windows <br>from any app.</span></span>
+            <span class="words words-b"><span><span class="first">Switch</span> <br>with a tab.</span></span>
+          </h1>
+          <div class="strip strip-a" aria-hidden="true">
+            <span class="tab" data-zone="a" data-tab="0" data-front><svg viewBox="0 0 24 24"><g id="tab-pdf"><rect width="24" height="24" rx="6" fill="#E2553A"/><path fill="#fff" d="M7.5 5h6L17 8.5V19H7.5z"/><path d="M9.8 11.2h4.6M9.8 13.6h4.6M9.8 16h3" stroke="#E2553A" stroke-width="1.3"/></g></svg><span class="tab-name">Reference.pdf</span></span>
+            <span class="tab" data-zone="a" data-tab="1"><svg viewBox="0 0 24 24"><g id="tab-web"><rect width="24" height="24" rx="6" fill="#1F93A8"/><g fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="6.2"/><path d="M5.8 12h12.4M12 5.8c4 3.6 4 8.8 0 12.4M12 5.8c-4 3.6-4 8.8 0 12.4"/></g></g></svg><span class="tab-name">Docs</span></span>
+            <span class="tab" data-zone="a" data-tab="2"><svg viewBox="0 0 24 24"><g id="tab-code"><rect class="tab-code" width="24" height="24" rx="6"/><path fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M9.3 8.2 5.7 12l3.6 3.8M14.7 8.2l3.6 3.8-3.6 3.8"/></g></svg><span class="tab-name">main.swift</span></span>
+            <span class="tab" data-zone="a" data-tab="3"><svg viewBox="0 0 24 24"><g id="tab-chat"><rect width="24" height="24" rx="6" fill="#7C4DDB"/><path fill="#fff" d="M7.2 6h9.6A2.2 2.2 0 0 1 19 8.2v5.6a2.2 2.2 0 0 1-2.2 2.2H12l-3.6 3v-3H7.2A2.2 2.2 0 0 1 5 13.8V8.2A2.2 2.2 0 0 1 7.2 6z"/></g></svg><span class="tab-name">Team chat</span></span>
+            <span class="strip-end"></span>
+          </div>
+          <div class="strip strip-b" aria-hidden="true">
+            <span class="tab" data-zone="b" data-tab="0"><svg viewBox="0 0 24 24"><g id="tab-mail"><rect width="24" height="24" rx="6" fill="#4B55DB"/><rect x="5" y="7" width="14" height="10.2" rx="1.8" fill="#fff"/><path d="M5.9 8.5l6.1 4.7 6.1-4.7" fill="none" stroke="#4B55DB" stroke-width="1.5"/></g></svg><span class="tab-name">Inbox</span></span>
+            <span class="tab" data-zone="b" data-tab="1" data-front><svg viewBox="0 0 24 24"><g id="tab-note"><rect width="24" height="24" rx="6" fill="#F0AE1C"/><path fill="#fff" d="M6 6h12v12H6z"/><path d="M8.3 9.4h7.4M8.3 12h7.4M8.3 14.6h4.6" stroke="#D08F00" stroke-width="1.3"/></g></svg><span class="tab-name">Ideas</span></span>
+            <span class="tab" data-zone="b" data-tab="2"><svg viewBox="0 0 24 24"><g id="tab-table"><rect width="24" height="24" rx="6" fill="#23A15F"/><rect x="5.5" y="6" width="13" height="12" rx="1.2" fill="#fff"/><path d="M5.5 10h13M5.5 14h13M10 6v12M14.3 6v12" stroke="#23A15F" stroke-width="1.2"/></g></svg><span class="tab-name">Budget</span></span>
+            <span class="strip-end"></span>
+          </div>
+          <div class="board-on" aria-hidden="true">
+            <span class="words words-a"><span><span class="first" data-word="Stack"></span><span data-word=" windows"></span><br><span data-word="from any app."></span></span></span>
+            <span class="words words-b"><span><span class="first" data-word="Switch"></span><br><span data-word="with a tab."></span></span></span>
+            <div class="strip strip-a"><span class="tab"><svg viewBox="0 0 24 24"><use href="#tab-pdf"/></svg><span class="tab-name" data-word="Reference.pdf"></span></span><span class="tab"><svg viewBox="0 0 24 24"><use href="#tab-web"/></svg><span class="tab-name" data-word="Docs"></span></span><span class="tab"><svg viewBox="0 0 24 24"><use href="#tab-code"/></svg><span class="tab-name" data-word="main.swift"></span></span><span class="tab"><svg viewBox="0 0 24 24"><use href="#tab-chat"/></svg><span class="tab-name" data-word="Team chat"></span></span></div>
+            <div class="strip strip-b"><span class="tab"><svg viewBox="0 0 24 24"><use href="#tab-mail"/></svg><span class="tab-name" data-word="Inbox"></span></span><span class="tab"><svg viewBox="0 0 24 24"><use href="#tab-note"/></svg><span class="tab-name" data-word="Ideas"></span></span><span class="tab"><svg viewBox="0 0 24 24"><use href="#tab-table"/></svg><span class="tab-name" data-word="Budget"></span></span></div>
+          </div>
+          <svg class="board-lines wide" viewBox="0 0 30 7" aria-hidden="true"><path class="points" d="M0 0h0M0 1h0M0 7h0M17 0h0M17 1h0M17 7h0M30 0h0M30 1h0M30 7h0"/></svg>
+          <svg class="board-lines narrow" viewBox="0 0 13 12" aria-hidden="true"><path class="points" d="M0 0h0M0 1h0M0 6h0M0 7h0M0 12h0M13 0h0M13 1h0M13 6h0M13 7h0M13 12h0"/></svg>
         </div>
-        <!-- The star count comes from /api/stars (worker.js asks GitHub and keeps the answer for
-             half an hour); site.js fills it in from 10 stars up. Below that, or without an
-             answer, the button just says "Star". -->
-        <div class="hero-oss">
-          <a class="gh-chip" href="https://github.com/StewardMelvinTang/Multisway">
-            <svg class="gh-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>
-            <span>Free and open source</span>
-            <span class="gh-chip-star"><svg class="gh-star" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .9l2.08 4.22 4.66.68-3.37 3.28.8 4.64L8 11.53l-4.17 2.19.8-4.64L1.26 5.8l4.66-.68z"/></svg>Star<span class="gh-num" data-stars hidden></span></span>
-          </a>
+        <div class="hero-band">
+          <img class="hero-icon" draggable="false" src="assets/app-icon-256.png" width="80" height="80" alt="Multisway app icon">
+          <div class="hero-pitch">
+            <p class="hero-name">Multisway</p>
+            <p class="lede">A free, open-source window manager for multitasking on macOS</p>
+          </div>
+          <div class="hero-actions">
+            <a class="button" href="#waitlist">Join the beta waitlist</a>
+            <!-- The star count comes from /api/stars (worker.js asks GitHub and keeps the answer for
+                 half an hour); site.js fills it in from 10 stars up. -->
+            <a class="button button-ghost gh-button" href="https://github.com/StewardMelvinTang/Multisway">
+              <svg class="gh-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>
+              Star on GitHub
+              <span class="gh-button-count" hidden><svg class="gh-star" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .9l2.08 4.22 4.66.68-3.37 3.28.8 4.64L8 11.53l-4.17 2.19.8-4.64L1.26 5.8l4.66-.68z"/></svg><span data-stars></span></span>
+            </a>
+          </div>
         </div>
       </div>
     </section>
 
     <section class="trailer" id="trailer" aria-labelledby="trailer-title">
-      <div class="container container-wide">
+      <div class="container">
         <h2 class="visually-hidden" id="trailer-title">Trailer</h2>
         <!--
-          The trailer plays from this site (media/trailer.mp4, about 22 MB) with the page's own
+          The trailer plays from this site (media/trailer.mp4, about 25 MB) with the page's own
           controls (site.js). Decided on 2026-11-27: the page keeps its own player even once the
           trailer is also on YouTube, so data-embed and data-watch stay empty.
 
@@ -229,73 +257,91 @@
           (for example https://www.youtube-nocookie.com/embed/VIDEO_ID) and the address of the
           video's own page in data-watch. site.js then shows the poster, loads the host's player
           only when a visitor clicks, and adds a line under the player naming the host. That
-          player has the host's controls, not the page's. Read the footer's "sets no cookies" line
-          again before doing that.
+          player has the host's controls, not the page's. The host also has to be added to frame-src
+          in worker.js, or the site's own security policy blocks its player (the local preview has no
+          such policy). Read the footer's "sets no cookies" line again before doing that.
         -->
         <div class="player-wrap">
           <div class="player-window">
-          <figure class="player" data-trailer data-duration="69" data-embed="" data-watch="">
-            <video controls playsinline preload="none" width="1920" height="1080" poster="media/trailer-poster-1280.webp" data-sharp="media/trailer-4k.mp4">
+          <figure class="player" data-trailer data-duration="90.6" data-embed="" data-watch="">
+            <video controls playsinline preload="none" width="1920" height="1080" poster="media/trailer-poster-1280.webp" data-sharp="media/trailer-1440p.mp4">
               <source src="media/trailer.mp4" type="video/mp4">
               <a href="media/trailer.mp4">Watch the trailer (MP4)</a>
             </video>
-            <figcaption class="visually-hidden">A 69-second trailer with music and sound effects. Windows pile up over a document on a Mac desktop, under the question “Where did that window go?”. The display turns and the same windows sit in two stacks with tab bars, under the title “This is Multisway.” Four chapters follow. Stack: a new window is Shift-dragged onto a zone and joins its stack, a tab is dragged to another zone, the tab bar turns into a pill, an app is clicked in the pill, and it turns back. Switch: tabs are clicked, shortcuts step through the stack, and a window is picked by typing part of its title. Shape: four layouts in turn, one drag that resizes two windows, and a zone split from a tab’s menu. Move: with Option-Command held, a window is dragged from the middle of its content, then resized with a right-drag from the same spot. A laptop and a monitor each keep their own layout. On the laptop’s touchscreen, a touch (shown as a round marker) taps a pill, which opens at finger size, taps an app to switch to it, and drags another app out of the pill into the zone below. The trailer ends on the waitlist button and the address multisway.com.</figcaption>
+            <figcaption class="visually-hidden">A 91-second trailer with music and sound effects. Windows pile up on a laptop, under the question “Where did that window go?”. Then they fall into two zones, each a stack of windows with a tab bar, and the title says “This is Multisway”. Seven chapters follow. “Stack windows from any app”: with Shift held, a calendar window is dropped on the left zone and joins its stack, and a tab from the right stack is dragged there too. One click turns the tab bars into pills. The calendar’s icon is dragged from its pill to the other zone, and then dropped on the line between the zones, where it leaves the stack as a window of its own. Another click turns the pills back into tab bars. “Switch in place”: tabs are clicked, the stack fans out, and shortcuts step to the next and the previous window. “Shape the layout”: five layouts in turn, one drag that resizes two windows, and a zone split from a tab’s menu. “Move and resize from anywhere”: with Option-Command held, a folder window is dragged from the middle of its content and made larger with right-drags. “Drag files into any stack”: a photograph is dragged from the folder onto a tab, which brings the Assistant’s window forward, and is dropped into its chat. “Tap and drag on a touchscreen Mac”: a touch, shown as a round marker, taps a pill, which opens at finger size, and drags Photos out of it into the zone below. “Each display keeps its own layout”: a laptop in front of a monitor, each with its own zones. The trailer ends on the Multisway icon and name, the words “Stack and switch windows on your Mac” and “Free and open source”, and a button that says “Download for free”. A click on it changes its words to the address multisway.com.</figcaption>
           </figure>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="section" id="features" aria-labelledby="features-title">
+    <section class="section features" id="features" aria-labelledby="features-title">
       <div class="container">
         <h2 class="visually-hidden" id="features-title">Features</h2>
 
+        <!-- In each clip a still lies over the video until the video has drawn its first frame. The browser
+             picks its size and loads it only as it comes near. -->
         <article class="feature">
           <header class="feature-head">
-            <h3>Stack windows from any app</h3>
+            <h3><span class="first">Stack</span> windows from any app</h3>
             <p>Snap windows into the same zone to stack them as tabs and effortlessly switch between apps.</p>
           </header>
           <figure class="clip">
-            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1440" height="714" poster="media/stack-light-poster-1120.webp" data-sharp="media/stack-light-4k.mp4" data-themed="stack">
-              <source src="media/stack-light.mp4" type="video/mp4">
+            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1440" height="714" data-sharp="media/stack-2400.mp4">
+              <source src="media/stack.mp4" type="video/mp4">
             </video>
-            <figcaption class="visually-hidden">A calendar window opens over two stacks. Dragged with Shift held, it lights up the right zone and joins that zone’s stack as a seventh tab. A chat tab is then pulled out of the stack and dropped on the left zone, where it joins the other stack. A click on the style button turns the tab bars into pills. A click on Photos in the pill brings that window forward, and another click on the style button turns the pills back into tab bars.</figcaption>
+            <picture>
+              <!-- The still is the clip's first picture. Where the clip waits for a click (Reduce Motion) or never plays (no JavaScript), it shows what the clip is about: both stacks, full. -->
+              <source srcset="media/stack-still-2240.webp" media="(prefers-reduced-motion: reduce) and (min-width: 900px), (prefers-reduced-motion: reduce) and (min-width: 700px) and (min-resolution: 2dppx), (scripting: none) and (min-width: 900px), (scripting: none) and (min-width: 700px) and (min-resolution: 2dppx)">
+              <source srcset="media/stack-still-1120.webp" media="(prefers-reduced-motion: reduce), (scripting: none)">
+              <source srcset="media/stack-poster-2240.webp" media="(min-width: 900px), (min-width: 700px) and (min-resolution: 2dppx)">
+              <img src="media/stack-poster-1120.webp" width="1440" height="714" alt="" loading="lazy">
+            </picture>
+            <figcaption class="visually-hidden">Two free windows lie on the desktop. With Shift held, a document is dragged to the left zone, which lights up, and fills it. The mail window goes to the right zone in the same way. A calendar opens and is dropped on the left zone too: the two windows there become a stack, with a tab bar above them. Five more apps open one after the other and go into the two zones, each with a tab of its own. The chat tab is dragged out of the right stack and dropped on the left zone, where it joins too. One click turns both tab bars into pills. The left pill opens under the pointer, a click on “This week” in it brings the calendar forward, and a click on the pill’s own button turns both back into tab bars. Then the desktop slides over to the next one, on which two free windows lie: the first picture again.</figcaption>
           </figure>
           <ul class="points">
-            <li>Hold <kbd><span aria-hidden="true">⇧</span><span class="visually-hidden">Shift</span></kbd> and drag to snap</li>
+            <li>Hold <kbd><span aria-hidden="true"><i>⇧</i></span><span class="visually-hidden">Shift</span></kbd> and drag to snap</li>
             <li>Drag a tab to another zone</li>
-            <li>Tabs as a pill or a bar</li>
+            <li>Show tabs as a bar or a small pill</li>
           </ul>
         </article>
 
         <article class="feature">
           <header class="feature-head">
-            <h3>Switch in place</h3>
+            <h3><span class="first">Switch</span> in place</h3>
             <p>Switch to any window in the stack with a single click, and easily drag and drop files between apps.</p>
           </header>
           <figure class="clip">
-            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1440" height="714" poster="media/switch-light-poster-1120.webp" data-sharp="media/switch-light-4k.mp4" data-themed="switch">
-              <source src="media/switch-light.mp4" type="video/mp4">
+            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1440" height="714" data-sharp="media/switch-2400.mp4">
+              <source src="media/switch.mp4" type="video/mp4">
             </video>
-            <figcaption class="visually-hidden">Three tabs of a stack are clicked in turn, and each window comes forward in the same zone. The view tilts and the stack’s windows fan out behind the front one; the Next shortcut pressed four times and the Previous shortcut once bring each forward. Flat again, the picker opens, “BU” is typed, and Return brings the Budget window forward.</figcaption>
+            <picture>
+              <source srcset="media/switch-poster-2240.webp" media="(min-width: 900px), (min-width: 700px) and (min-resolution: 2dppx)">
+              <img src="media/switch-poster-1120.webp" width="1440" height="714" alt="" loading="lazy">
+            </picture>
+            <figcaption class="visually-hidden">The view moves in on the right stack. Terminal and then Budget are clicked in the tab bar, and each window comes forward in the same zone. The view tilts and the stack’s windows fan out; the Next shortcut pressed three times and the Previous shortcut three times each bring another window forward. The stack closes, and a click on Photos brings the photo library forward again.</figcaption>
           </figure>
           <ul class="points">
-            <li><kbd><span aria-hidden="true">⌃⌥Q</span><span class="visually-hidden">Control-Option-Q</span></kbd> Previous window</li>
-            <li><kbd><span aria-hidden="true">⌃⌥E</span><span class="visually-hidden">Control-Option-E</span></kbd> Next window</li>
-            <li><kbd><span aria-hidden="true">⌃⌥W</span><span class="visually-hidden">Control-Option-W</span></kbd> Pick by number or title</li>
+            <li class="keys"><kbd><span aria-hidden="true"><i class="ctrl">⌃</i><i>⌥</i><i>Q</i></span><span class="visually-hidden">Control-Option-Q</span></kbd> Previous window</li>
+            <li class="keys"><kbd><span aria-hidden="true"><i class="ctrl">⌃</i><i>⌥</i><i>E</i></span><span class="visually-hidden">Control-Option-E</span></kbd> Next window</li>
+            <li class="keys"><kbd><span aria-hidden="true"><i class="ctrl">⌃</i><i>⌥</i><i>W</i></span><span class="visually-hidden">Control-Option-W</span></kbd> Pick by number or title</li>
           </ul>
         </article>
 
         <article class="feature">
           <header class="feature-head">
-            <h3>Shape the layout</h3>
-            <p>Pick one of 12 layouts, or draw your own.</p>
+            <h3><span class="first">Shape</span> the layout</h3>
+            <p>Pick one of 12 layouts, or make your own.</p>
           </header>
           <figure class="clip">
-            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1440" height="714" poster="media/shape-light-poster-1120.webp" data-sharp="media/shape-light-4k.mp4" data-themed="shape">
-              <source src="media/shape-light.mp4" type="video/mp4">
+            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1440" height="714" data-sharp="media/shape-2400.mp4">
+              <source src="media/shape.mp4" type="video/mp4">
             </video>
-            <figcaption class="visually-hidden">The layout changes four times: three columns, a wide left zone with two on the right, four quarters, and a six-zone grid. Each time the zones light up, the two stacks follow their zones, and windows from the right stack fill the new zones. Back in two zones, a drag on the line between the windows resizes both. A right-click on a tab and Split Below gives that window the lower half of its zone.</figcaption>
+            <picture>
+              <source srcset="media/shape-poster-2240.webp" media="(min-width: 900px), (min-width: 700px) and (min-resolution: 2dppx)">
+              <img src="media/shape-poster-1120.webp" width="1440" height="714" alt="" loading="lazy">
+            </picture>
+            <figcaption class="visually-hidden">The layout changes five times: three columns, a wide left zone with two on the right, four quarters, a drawn one with a column beside a wide zone over two smaller ones, and a six-zone grid. Each time the zones light up, the two stacks follow their zones, and windows from the right stack fill the new zones. Back in two zones, a drag on the line between the windows resizes both. A right-click on a tab and Split Below gives that window the lower half of its zone. Then the first layout is back.</figcaption>
           </figure>
           <ul class="points">
             <li>Drag a divider to resize both sides</li>
@@ -306,59 +352,62 @@
 
         <article class="feature">
           <header class="feature-head">
-            <h3>Move and resize from anywhere</h3>
-            <p>Hold <kbd><span aria-hidden="true">⌥⌘</span><span class="visually-hidden">Option-Command</span></kbd> and drag from anywhere in a window to move it, with fully customizable shortcuts.</p>
+            <h3><span class="first">Move</span> and resize from anywhere</h3>
+            <p>Hold <kbd><span aria-hidden="true"><i>⌥</i><i>⌘</i></span><span class="visually-hidden">Option-Command</span></kbd> and drag from anywhere in a window to move it, with fully customizable shortcuts.</p>
           </header>
           <figure class="clip">
-            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1440" height="714" poster="media/move-light-poster-1120.webp" data-sharp="media/move-light-4k.mp4" data-themed="move">
-              <source src="media/move-light.mp4" type="video/mp4">
+            <video data-clip muted loop playsinline preload="none" aria-hidden="true" width="1440" height="714" data-sharp="media/move-2400.mp4">
+              <source src="media/move.mp4" type="video/mp4">
             </video>
-            <figcaption class="visually-hidden">The Docs tab is dragged out of the left stack to the line between the zones; the line lights up, a dashed outline reads "Free window", and on release the browser window comes out of the stack on its own, in the middle of the screen. With Option-Command held, the pointer presses in the middle of its content and drags it across the desktop. With the same keys held, a right-drag from the middle of the window pulls its lower right corner out.</figcaption>
+            <picture>
+              <source srcset="media/move-poster-2240.webp" media="(min-width: 900px), (min-width: 700px) and (min-resolution: 2dppx)">
+              <img src="media/move-poster-1120.webp" width="1440" height="714" alt="" loading="lazy">
+            </picture>
+            <figcaption class="visually-hidden">A small folder window with photographs opens over the zones. With Option-Command held, the pointer presses in the middle of its content and drags it over to the left. With the same keys held, two right-drags from inside the window make it larger, until six photographs show. Then the window is closed.</figcaption>
           </figure>
           <ul class="points">
-            <li>Hold <kbd><span aria-hidden="true">⌥⌘</span><span class="visually-hidden">Option-Command</span></kbd> and drag to move</li>
+            <li>Hold <kbd><span aria-hidden="true"><i>⌥</i><i>⌘</i></span><span class="visually-hidden">Option-Command</span></kbd> and drag to move</li>
             <li>Right-drag to resize</li>
-            <li>Off until you turn it on in Settings</li>
           </ul>
         </article>
-
-        <p class="clip-note">The trailer and clips are animated recreations of the app. The fanned-out stack and the windows that fill new zones are illustrations.</p>
       </div>
     </section>
 
-    <section class="section section-alt" aria-labelledby="more-title">
+    <section class="section more" aria-labelledby="more-title">
       <div class="container">
         <header class="section-head">
-          <h2 id="more-title">Other features</h2>
+          <h2 id="more-title"><span class="first">Other</span> features</h2>
         </header>
+        <!-- Six zones of one layout. The one under the pointer lights up, as a zone does under a
+             dragged window. In the drawings one piece is the selected one, in solid blue. -->
         <ul class="mini-grid">
           <li class="mini">
-            <span class="mini-icon"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path d="M8.5 12h7M12.5 9l3 3-3 3"/></svg></span>
+            <svg class="mini-icon" viewBox="2 0 56 40" width="56" height="40" aria-hidden="true"><rect class="pale" x="2" y="4" width="24" height="32" rx="5"/><rect class="solid" x="30" y="4" width="24" height="32" rx="5"/><path class="cut" d="M36.5 20h10.5M42.5 15.5 47 20l-4.5 4.5"/></svg>
             <h3>Keyboard control</h3>
-            <p><kbd><span aria-hidden="true">⌃⌥</span><span class="visually-hidden">Control-Option</span></kbd> and the arrow keys move windows between zones and displays.</p>
+            <p>Move a window to the next zone or display with <kbd><span aria-hidden="true"><i class="ctrl">⌃</i><i>⌥</i></span><span class="visually-hidden">Control-Option</span></kbd> and an arrow key.</p>
           </li>
           <li class="mini">
-            <span class="mini-icon"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M7 3.5h6.5L18 8v12.5H7z"/><path d="M13.5 3.5V8H18"/><path d="M12.5 11.5v6M9.8 14.8l2.7 2.7 2.7-2.7"/></svg></span>
+            <svg class="mini-icon" viewBox="1 0 56 40" width="56" height="40" aria-hidden="true"><rect class="pale" x="1" y="27" width="16.5" height="10" rx="3"/><rect class="solid" x="19.75" y="27" width="16.5" height="10" rx="3"/><rect class="pale" x="38.5" y="27" width="16.5" height="10" rx="3"/><path class="sheet" d="M22.5 2.5h7.3L34.5 7.2V18a2 2 0 0 1-2 2h-10a2 2 0 0 1-2-2V4.5a2 2 0 0 1 2-2z"/><path class="line" d="M29.5 2.8v4.7h4.7M24.5 11.5h6M24.5 15h4"/></svg>
             <h3>Drop files on tabs</h3>
-            <p>Drop files onto a tab to open them in the app, or hover over the tab to switch to its window.</p>
+            <p>Drop a file on a tab to open it in that app, or hold it there to bring up the window.</p>
           </li>
           <li class="mini">
-            <span class="mini-icon"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M10.2 12.6V7.4a1.6 1.6 0 0 1 3.2 0v4.3l3.6.8c.9.2 1.5 1 1.4 1.9l-.5 3.8c-.1.9-.9 1.6-1.800 1.600h-4.300c-.6 0-1.200-.3-1.500-.8l-2.900-4.300c-.4-.6-.2-1.400.4-1.800.6-.3 1.300-.2 1.700.3z"/><path d="M7.600 7.800a4.200 4.200 0 0 1 8.400 0"/></svg></span>
+            <svg class="mini-icon" viewBox="1 0 56 40" width="56" height="40" aria-hidden="true"><rect class="pale" x="1" y="9" width="54" height="20" rx="10"/><rect class="mid" x="8" y="14" width="10" height="10" rx="3"/><rect class="mid" x="23" y="14" width="10" height="10" rx="3"/><rect class="solid" x="38" y="14" width="10" height="10" rx="3"/><circle class="touch" cx="45" cy="26" r="9"/></svg>
             <h3>Touch support</h3>
             <p>Works on touchscreen Macs. Tap to switch, drag to move.</p>
           </li>
           <li class="mini">
-            <span class="mini-icon"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12 4.2l8 4-8 4-8-4z"/><path d="M4 12.2l8 4 8-4"/><path d="M4 16.2l8 4 8-4"/></svg></span>
+            <svg class="mini-icon" viewBox="0 0 56 40" width="56" height="40" aria-hidden="true"><path class="pale" d="M20 1.5h31a3.5 3.5 0 0 1 3.5 3.5v20a3.5 3.5 0 0 1-3.5 3.5H39l.9 6h.6a1.5 1.5 0 0 1 0 3h-10a1.5 1.5 0 0 1 0-3h.6l.9-6H20a3.5 3.5 0 0 1-3.5-3.5V5A3.5 3.5 0 0 1 20 1.5z"/><path class="solid ring" d="M4.5 19h18a2.3 2.3 0 0 1 2.3 2.3v12.2H27v1.7a2.3 2.3 0 0 1-2.3 2.3H2.3A2.3 2.3 0 0 1 0 35.2v-1.7h2.2V21.3A2.3 2.3 0 0 1 4.5 19z"/></svg>
             <h3>Displays and workspaces</h3>
             <p>Each display keeps its own layout. Save them as a workspace and switch all at once.</p>
           </li>
           <li class="mini">
-            <span class="mini-icon"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><rect x="4.5" y="4.5" width="15" height="15" rx="4.5"/><path d="M4 20L20 4"/></svg></span>
+            <svg class="mini-icon" viewBox="2 0 56 40" width="56" height="40" aria-hidden="true"><rect class="pale" x="2" y="2" width="24" height="36" rx="5"/><rect class="pale" x="30" y="2" width="24" height="36" rx="5"/><rect class="solid ring" x="15" y="12" width="25" height="18" rx="4"/></svg>
             <h3>App exclusions</h3>
             <p>Exclude any app from snapping and stacking with fully customizable settings.</p>
           </li>
           <li class="mini">
-            <span class="mini-icon"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M19.6 4.4c-5.6-.6-10.1 2.2-11.3 7.3l-.8 4.8 4.8-.8c5.1-1.2 7.9-5.7 7.3-11.3z"/><path d="M4.6 19.4l9.2-9.2"/></svg></span>
+            <svg class="mini-icon" viewBox="0 0 56 40" width="56" height="40" aria-hidden="true"><path class="pale" d="M36.7.6C23.5-.8 12.8 5.9 10 17.9L8.1 29.2l11.3-1.9C31.5 24.5 38.1 13.9 36.7.6z"/><path class="line heavy" d="M1.7 37 24 14.8"/></svg>
             <h3>Native and lightweight</h3>
             <p>Built in Swift and SwiftUI, with no third-party dependencies.</p>
           </li>
@@ -369,8 +418,7 @@
     <section class="section oss" id="open-source" aria-labelledby="oss-title">
       <div class="container oss-grid">
         <div class="oss-copy">
-          <p class="kicker">Open source</p>
-          <h2 id="oss-title">Free and open source</h2>
+          <h2 id="oss-title"><span class="first">Free</span> and open source</h2>
           <p class="section-lede">Multisway is free, and all of the code is on GitHub under the Apache 2.0 license.</p>
           <a class="button button-ghost gh-button" href="https://github.com/StewardMelvinTang/Multisway">
             <svg class="gh-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>
@@ -379,22 +427,24 @@
           </a>
         </div>
 
-        <!-- A window with Multisway's own tab bar. site.js switches the tabs and copies the commands;
-             without it the first tab shows and the others stay hidden. -->
+        <!-- A stack: three windows of three apps in one zone, with Multisway's tab bar on top. site.js
+             switches the tabs and copies the commands; without it the first window shows and the
+             others stay hidden. -->
+        <div class="oss-stage">
+        <div class="hero-grid" aria-hidden="true"></div>
         <div class="oss-window" data-oss>
-          <div class="oss-bar">
-            <span class="oss-lights" aria-hidden="true"><i></i><i></i><i></i></span>
-            <div class="oss-tabs" role="tablist" aria-label="About the code">
-              <button class="oss-tab" type="button" role="tab" id="oss-tab-build" aria-controls="oss-build" aria-selected="true">Build</button>
-              <button class="oss-tab" type="button" role="tab" id="oss-tab-license" aria-controls="oss-license" aria-selected="false" tabindex="-1">License</button>
-              <button class="oss-tab" type="button" role="tab" id="oss-tab-code" aria-controls="oss-code" aria-selected="false" tabindex="-1">Code</button>
-            </div>
+          <div class="oss-tabs" role="tablist" aria-label="About the code">
+            <button class="oss-tab" type="button" role="tab" id="oss-tab-build" aria-controls="oss-build" aria-selected="true"><svg viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx="4" fill="#111B30"/><path d="M4 5.2 6.6 8 4 10.8M8.2 11h3.6" fill="none" stroke="#fff" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Build</button>
+            <button class="oss-tab" type="button" role="tab" id="oss-tab-license" aria-controls="oss-license" aria-selected="false" tabindex="-1"><svg viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx="4" fill="#E0533C"/><path d="M4.8 5h6.4M4.8 8h6.4M4.8 11h3.8" fill="none" stroke="#fff" stroke-width="1.4" stroke-linecap="round"/></svg>License</button>
+            <button class="oss-tab" type="button" role="tab" id="oss-tab-code" aria-controls="oss-code" aria-selected="false" tabindex="-1"><svg viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx="4" fill="#2F68D8"/><path d="M6 5.2 3.4 8 6 10.8M10 5.2 12.6 8 10 10.8" fill="none" stroke="#fff" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Code</button>
           </div>
           <div class="oss-panel oss-terminal" id="oss-build" role="tabpanel" aria-labelledby="oss-tab-build">
-            <pre><code><span class="oss-line"><span class="oss-prompt">$ </span>git clone https://github.com/StewardMelvinTang/Multisway.git</span><span class="oss-line"><span class="oss-prompt">$ </span>cd Multisway &amp;&amp; open Multisway.xcodeproj</span><span class="oss-line oss-comment"># In Xcode, press ⌘R to build and run<span class="oss-caret" aria-hidden="true"></span></span></code></pre>
+            <div class="oss-title" aria-hidden="true"><span class="oss-lights"><i></i><i></i><i></i></span></div>
+            <pre><code><span class="oss-line"><span class="oss-prompt">$ </span>git clone https://github.com/<wbr>StewardMelvinTang/<wbr>Multisway.git</span><span class="oss-line"><span class="oss-prompt">$ </span>cd Multisway &amp;&amp; open Multisway.xcodeproj</span><span class="oss-line oss-comment"># Xcode 27: press ⌘R to build and run<span class="oss-caret" aria-hidden="true"></span></span></code></pre>
             <button class="oss-copy-button" type="button" data-copy="git clone https://github.com/StewardMelvinTang/Multisway.git&#10;cd Multisway &amp;&amp; open Multisway.xcodeproj" aria-label="Copy the commands" title="Copy"><svg class="icon-copy" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.25" y="5.25" width="8" height="8" rx="1.75"/><path d="M10.75 5.25V4a1.25 1.25 0 0 0-1.25-1.25H4A1.25 1.25 0 0 0 2.75 4v5.5A1.25 1.25 0 0 0 4 10.75h1.25"/></svg><svg class="icon-copied" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.4l2.9 2.9 6.1-6.6"/></svg></button>
           </div>
           <div class="oss-panel" id="oss-license" role="tabpanel" aria-labelledby="oss-tab-license" hidden>
+            <div class="oss-title" aria-hidden="true"><span class="oss-lights"><i></i><i></i><i></i></span></div>
             <p class="oss-panel-title">Apache License 2.0</p>
             <ul class="oss-checks">
               <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.4l2.9 2.9 6.1-6.6"/></svg>Commercial use</li>
@@ -405,6 +455,7 @@
             <p class="oss-note">Keep the license and copyright notice when you share it.</p>
           </div>
           <div class="oss-panel" id="oss-code" role="tabpanel" aria-labelledby="oss-tab-code" hidden>
+            <div class="oss-title" aria-hidden="true"><span class="oss-lights"><i></i><i></i><i></i></span></div>
             <p class="oss-panel-title">Swift 6, SwiftUI and AppKit</p>
             <div class="oss-langs" role="img" aria-label="Languages in the repository: Swift 96 percent, other 4 percent"><span></span><span></span></div>
             <ul class="oss-legend">
@@ -414,62 +465,73 @@
             <p class="oss-note">No third-party dependencies.</p>
           </div>
         </div>
+        </div>
       </div>
     </section>
 
-    <section class="section section-alt" id="waitlist" aria-labelledby="waitlist-title">
-      <div class="container">
-        <div class="waitlist-stage">
-        <div class="card waitlist">
-          <img draggable="false" src="assets/app-icon-256.png" width="88" height="88" alt="" loading="lazy">
-          <h2 id="waitlist-title">Join the private beta</h2>
-          <p class="section-lede">Multisway isn’t out yet. Leave your email and I’ll let you know when there’s a spot in the beta.</p>
-          <!--
-            The form posts to this site's own function, functions/api/waitlist.js, which saves the
-            address in Resend and sends a thank-you email. site.js sends it in the background and
-            shows the answer here; without JavaScript the browser posts it and gets a small page
-            back. The "hp_note" field is a trap for scripts: people never see it, and its name is one that
-            browser autofill does not recognise.
-            Keep the promise in .form-note true, or change it.
-          -->
-          <form class="waitlist-form" id="waitlist-form" action="/api/waitlist" method="post">
+    <section class="section waitlist" id="waitlist" aria-labelledby="waitlist-title">
+      <div class="container"><div class="desk">
+        <!-- A Mac's desktop: the picture from the trailer, with the sign-up drawn on it the way zones are. -->
+        <picture>
+          <source srcset="media/desk-2000.webp" media="(min-width: 700px)">
+          <img src="media/desk-900.webp" width="900" height="1384" alt="" loading="lazy" decoding="async">
+        </picture>
+        <span class="end-mark" aria-hidden="true"></span>
+        <h2 id="waitlist-title"><span class="first">Join</span> the private beta</h2>
+        <p class="section-lede">Multisway isn’t out yet. Leave your email and I’ll let you know when there’s a spot in the beta.</p>
+        <!--
+          The form posts to this site's own function, functions/api/waitlist.js, which saves the
+          address in Resend and sends a thank-you email. site.js sends it in the background and
+          shows the answer here; without JavaScript the browser posts it and gets a small page
+          back. The "hp_note" field is a trap for scripts: people never see it, and its name is one that
+          browser autofill does not recognise.
+          Keep the promise in .form-note true, or change it.
+        -->
+        <form class="waitlist-form" id="waitlist-form" action="/api/waitlist" method="post">
+          <!-- Two zones drawn like the title: the field, and one with the button standing in it, like a window. -->
+          <div class="field-row">
+            <div class="hero-grid field-grid" aria-hidden="true"></div>
             <label for="waitlist-email">Email address</label>
-            <div class="field-row">
-              <input id="waitlist-email" name="email" type="email" autocomplete="email" inputmode="email" spellcheck="false" placeholder="you@example.com" required>
-              <button class="button" type="submit">Join the waitlist</button>
-            </div>
-            <!-- Cloudflare Turnstile, the check that keeps scripts off the list. site.js loads it from
-                 challenges.cloudflare.com only once the visitor starts on the form, with the site
-                 key worker.js writes into this form's data-sitekey. It shows itself only when
-                 Cloudflare wants the visitor to click. -->
-            <div class="form-turnstile" data-turnstile></div>
-            <noscript><p class="form-note">Joining needs JavaScript, for a quick check that keeps out spam.</p></noscript>
-            <div class="form-trap" aria-hidden="true">
-              <label for="waitlist-hp">Leave this empty</label>
-              <input id="waitlist-hp" name="hp_note" type="text" tabindex="-1" autocomplete="off">
-            </div>
-            <p class="form-note">I’ll only email you about the beta and the launch. <a href="/privacy/">Privacy</a></p>
-            <p class="form-status" role="status"></p>
-          </form>
-        </div>
-        </div>
-      </div>
+            <input id="waitlist-email" name="email" type="email" autocomplete="email" inputmode="email" spellcheck="false" placeholder="you@example.com" required>
+            <button class="button field-button" type="submit">Join the waitlist</button>
+            <svg class="board-lines wide" viewBox="0 0 18 2" aria-hidden="true">
+              <path class="guide" d="M-2.5 0h23M-2.5 2h23M0-.75v3.5M11-.75v3.5M18-.75v3.5"/>
+              <path class="points" d="M0 0h0M11 0h0M18 0h0M0 2h0M11 2h0M18 2h0"/>
+            </svg>
+            <svg class="board-lines narrow" viewBox="0 0 10 4" aria-hidden="true">
+              <path class="guide" d="M-1 0h12M-1 2h12M-1 4h12M0-.5v5M10-.5v5"/>
+              <path class="points" d="M0 0h0M10 0h0M0 2h0M10 2h0M0 4h0M10 4h0"/>
+            </svg>
+          </div>
+          <!-- Cloudflare Turnstile, the check that keeps scripts off the list. site.js loads it from
+               challenges.cloudflare.com only once the visitor starts on the form, with the site
+               key worker.js writes into this form's data-sitekey. It shows itself only when
+               Cloudflare wants the visitor to click. -->
+          <div class="form-turnstile" data-turnstile></div>
+          <noscript><p class="form-note">Joining needs JavaScript, for a quick check that keeps out spam.</p></noscript>
+          <div class="form-trap" aria-hidden="true">
+            <label for="waitlist-hp">Leave this empty</label>
+            <input id="waitlist-hp" name="hp_note" type="text" tabindex="-1" autocomplete="off">
+          </div>
+          <p class="form-note">I’ll only email you about the beta and the launch. <a href="/privacy/">Privacy</a></p>
+          <p class="form-status" role="status"></p>
+        </form>
+      </div></div>
     </section>
 
     <section class="section" id="faq" aria-labelledby="faq-title">
       <div class="container">
         <header class="section-head">
-          <p class="kicker">FAQ</p>
           <h2 id="faq-title">Questions</h2>
         </header>
         <div class="faq">
           <details>
             <summary>What is Multisway?</summary>
-            <div class="faq-answer"><p>Multisway is a free, open-source window manager for macOS. It snaps windows into zones on your screen, and when several windows share a zone they become a stack with tabs on top, like a browser. Click a tab and that window comes forward in the same spot, whichever app it belongs to.</p></div>
+            <div class="faq-answer"><p>Multisway is a free, open-source window manager for multitasking on macOS. It arranges your windows in zones, and each zone can hold several windows as tabs.</p></div>
           </details>
           <details>
             <summary>When can I try it?</summary>
-            <div class="faq-answer"><p>There’s a private beta first. Join the waitlist and I’ll email you when there’s a spot. If you have Xcode, you don’t have to wait: the code is on <a href="https://github.com/StewardMelvinTang/Multisway">GitHub</a> and you can build it yourself.</p></div>
+            <div class="faq-answer"><p>There’s a private beta first. Join the waitlist and I’ll email you when there’s a spot. If you have Xcode 27 or later, you don’t have to wait: the code is on <a href="https://github.com/StewardMelvinTang/Multisway">GitHub</a> and you can build it yourself.</p></div>
           </details>
           <details>
             <summary>Is it really free?</summary>
@@ -477,11 +539,11 @@
           </details>
           <details>
             <summary>How is this different from Rectangle or Magnet?</summary>
-            <div class="faq-answer"><p>Those put a window in a spot on the screen, and they’re good at it. Multisway does that too, but it also lets several windows share one spot, with tabs on top to switch between them.</p></div>
+            <div class="faq-answer"><p>Rectangle and Magnet are good at placing windows side by side. Multisway does that too, and adds tabs: several windows can share one zone, and you click a tab to switch between them.</p></div>
           </details>
           <details>
             <summary>Does it work with any app?</summary>
-            <div class="faq-answer"><p>Pretty much. One stack can mix a browser, a chat app and a document. If an app won’t let its window get as small as the zone, it keeps the smallest size it allows.</p></div>
+            <div class="faq-answer"><p>Yes, with any normal app window. You can stack windows from different apps or from the same app.</p></div>
           </details>
           <details>
             <summary>What permission does it need?</summary>
@@ -489,7 +551,7 @@
           </details>
           <details>
             <summary>Can I change the shortcuts?</summary>
-            <div class="faq-answer"><p>Yes, everything is fully customizable. Every shortcut is in Settings → Shortcuts, and each zone can have its own snap shortcut in the layout editor.</p></div>
+            <div class="faq-answer"><p>Yes, the keyboard shortcuts are fully customizable in Settings.</p></div>
           </details>
           <details>
             <summary>Can I make my own layouts?</summary>
@@ -497,7 +559,7 @@
           </details>
           <details>
             <summary>Does it work with more than one display?</summary>
-            <div class="faq-answer"><p>Yes. Every display gets its own layout, and a workspace switches all of them at once. Unplug a monitor and its stacks move to your main screen. Plug it back in and everything goes back where it was.</p></div>
+            <div class="faq-answer"><p>Yes. Every display gets its own layout, and a workspace switches all of them at once. Unplug a monitor and its stacks move to your main screen. Plug it back in and it gets its layout back. The windows stay on your main screen until you move them.</p></div>
           </details>
           <details>
             <summary>Does it work with touch?</summary>
@@ -515,8 +577,8 @@
   <footer class="site-footer">
     <div class="container footer-inner">
       <div class="footer-top">
-        <a class="brand brand-small" href="#top">
-          <img draggable="false" src="assets/favicon.svg" width="22" height="22" alt="">
+        <a class="brand" href="#top">
+          <span class="brand-mark" aria-hidden="true"></span>
           <span>Multisway</span>
         </a>
         <nav aria-label="Footer">
@@ -530,6 +592,7 @@
         </nav>
       </div>
       <p>© 2026 Melvin Tang. This page sets no cookies and uses no analytics.</p>
+      <p>Trailer and clips are animated to resemble the real app. Some scenes are illustrative.</p>
       <p>Mac and macOS are trademarks of Apple Inc., registered in the U.S. and other countries and regions.</p>
       <p class="theme-row" hidden>
         <button class="theme-switch" type="button" role="switch" aria-checked="false" aria-label="Dark mode">

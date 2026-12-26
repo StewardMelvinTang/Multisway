@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="25.68 48 204.8 160" width="205" height="160">
+<title>Multisway</title>
+<defs><linearGradient id="fixed" gradientUnits="userSpaceOnUse" x1="25.68" y1="48" x2="67.48" y2="208"><stop stop-color="#F4F7FB"/><stop offset="1" stop-color="#C2CDDC"/></linearGradient><linearGradient id="front" gradientUnits="userSpaceOnUse" x1="117.68" y1="72" x2="161.68" y2="208"><stop stop-color="#8DB6FA"/><stop offset="1" stop-color="#4A7DE0"/></linearGradient><linearGradient id="wait" gradientUnits="userSpaceOnUse" x1="117.68" y1="64" x2="161.68" y2="200"><stop stop-color="#8497B8"/><stop offset="1" stop-color="#4A5C82"/></linearGradient><mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="300" height="300"><path fill="#fff" d="M0 0h300v300H0z"/><rect x="105.68" y="60" width="104" height="160" rx="28" fill="#000"/></mask></defs>
+<g mask="url(#cut)"><g transform="rotate(15 197.68 204)"><rect x="117.68" y="64" width="80" height="136" rx="16" fill="url(#wait)"/></g></g>
+<rect x="117.68" y="72" width="80" height="136" rx="16" fill="url(#front)"/>
+<rect x="25.68" y="48" width="76" height="160" rx="16" fill="url(#fixed)"/>
+</svg>

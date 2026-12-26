@@ -32,7 +32,7 @@ const MESSAGES = {
   invalid: 'That email address doesn’t look right.',
   failed: 'That didn’t go through. Please try again in a moment.',
   busy: 'Too many tries from here. Please wait a minute and try again.',
-  check: 'Please complete the quick check above the button, then try again.',
+  check: 'Please complete the quick check below the button, then try again.',
   nojs: 'Joining needs JavaScript, for a quick check that keeps out spam. Please turn it on and try again.',
 };
 
@@ -170,7 +170,7 @@ function thankYou(email, env) {
     : 'If you didn’t sign up, you can ignore this email.';
   const lines = [
     'Thanks for joining the Multisway waitlist.',
-    'Multisway is a native window manager for macOS: snap windows into zones, and put several in one zone to get tabs, like a browser.',
+    'Multisway is a native window manager for macOS: snap windows into zones and switch between them with tabs.',
     'It isn’t out yet. We’ll email you when there’s a spot for you in the private beta, and again at launch. Nothing else.',
     leave,
   ];
@@ -234,7 +234,7 @@ async function readFields(request) {
 // The style of the small page a browser without JavaScript lands on. Its hash goes in that page's
 // Content-Security-Policy, so the style may run while no other inline style or script can.
 const REPLY_STYLE = `
-  :root { color-scheme: light dark; }
+  :root { color-scheme: light; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
          font: 17px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
   main { max-width: 420px; text-align: center; }
