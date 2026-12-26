@@ -1570,8 +1570,8 @@ private final class StackPill: NSObject {
         let vertical = model.docking >= 0.5
         let tabs = model.pillTabs(vertical: vertical)
         let rowHeight = vertical ? tabs.step : model.row
-        let cell = vertical ? CGPoint(x: model.origin.x, y: model.origin.y + tabs.start + tabs.step * CGFloat(index))
-            : CGPoint(x: model.origin.x + tabs.start + tabs.step * CGFloat(index), y: model.origin.y)
+        let along = tabs.start + tabs.step * CGFloat(index)
+        let cell = CGPoint(x: model.origin.x + (vertical ? tabs.side : along), y: model.origin.y + (vertical ? along : tabs.side))
         if model.touchOpen {
             // At the cell's end, a finger's size (`TabContent`).
             let width = vertical ? tabs.across : tabs.step
@@ -2405,16 +2405,10 @@ private final class StackBarModel {
 
     static let tabBarControlWidth: CGFloat = 30
 
-    /// The pill's tabs, in the pill's own coordinates (top-left): where the first starts along the
-    /// strip, the step from one to the next, and their size across. Tabs shrink to fit rather than scroll.
-    func pillTabs(vertical: Bool) -> (start: CGFloat, step: CGFloat, across: CGFloat) {
-        let size = vertical ? self.vertical : horizontal
-        let count = CGFloat(max(1, snapshot?.choices.count ?? 1))
-        let inset = 4 * scale
-        let controls = expansion > 0 ? 2 * close : 0
-        let along = max(0, (vertical ? size.height : size.width) - controls - 2 * inset)
-        let step = min(vertical ? row : tab, along / count)
-        return (inset, step, vertical ? size.width - 8 * scale : row)
+    /// The pill's tabs, in the pill's own coordinates (top-left).
+    func pillTabs(vertical: Bool) -> TouchPill.Tabs {
+        TouchPill.tabs(in: vertical ? self.vertical : horizontal, vertical: vertical, count: snapshot?.choices.count ?? 1,
+                       metrics: metrics, scale: scale)
     }
 
     /// The tab bar's tabs: where the first starts, each one's width, and the bar's height (the panel
@@ -2518,9 +2512,9 @@ private struct StackBarContent: View {
         // Tabs shrink to fit rather than scroll: a scroll view here started scrolling (and flashed its
         // scroller) whenever the animated size made the tabs a fraction larger than the pill, which
         // showed as a flicker on every hover. `pillTabs` is shared with the drop hit test.
-        let (inset, step, across) = model.pillTabs(vertical: vertical)
-        let count = CGFloat(max(1, model.snapshot?.choices.count ?? 1))
-        let along = step * count
+        let tabs = model.pillTabs(vertical: vertical)
+        let (step, across) = (tabs.step, tabs.across)
+        let along = 2 * tabs.start + step * CGFloat(max(1, model.snapshot?.choices.count ?? 1))
         return layout {
             layout {
                 ForEach(model.snapshot?.choices ?? []) { choice in
@@ -2529,9 +2523,9 @@ private struct StackBarContent: View {
             }
             .background(alignment: .topLeading) { selectionHighlight(vertical: vertical, step: step, across: across) }
             .overlay(alignment: .topLeading) { selectionIndicator(vertical: vertical, step: step, across: across) }
-            .padding(vertical ? .vertical : .horizontal, inset)
-            .frame(width: vertical ? size.width : along + 2 * inset, height: vertical ? along + 2 * inset : size.height,
-                   alignment: .topLeading)
+            .padding(vertical ? .vertical : .horizontal, tabs.start)
+            .padding(vertical ? .horizontal : .vertical, tabs.side)
+            .frame(width: vertical ? size.width : along, height: vertical ? along : size.height, alignment: .topLeading)
             .clipped()
             if model.expansion > 0 {
                 let width = vertical ? size.width : model.close

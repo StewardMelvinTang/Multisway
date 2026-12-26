@@ -687,6 +687,28 @@ struct CoreChecks {
         precondition(large.row == 51 && large.tab == 195 && large.control == 36)
         precondition(TouchPill.target >= 36 && TouchPill.rowHeight >= 44)
 
+        // The tabs have the same room before and after them at every size (on an open pill the two buttons follow) and,
+        // docked, on both sides. (A docked pill's tabs started at its left edge, with an empty strip on the right.)
+        for scale in [0.8, 0.9, 1, 1.35] as [CGFloat] {
+            for (expansion, touch) in [(0, 0), (0.5, 0), (1, 0), (0.5, 1), (1, 1)] as [(CGFloat, CGFloat)] {
+                let metrics = TouchPill.metrics(scale: scale, expansion: expansion, touch: touch)
+                let ends = 2 * metrics.control + 8 * scale
+                for vertical in [false, true] {
+                    let size = vertical ? CGSize(width: metrics.tab + 8 * scale, height: 3 * metrics.row + ends)
+                        : CGSize(width: 3 * metrics.tab + ends, height: metrics.row)
+                    let tabs = TouchPill.tabs(in: size, vertical: vertical, count: 3, metrics: metrics, scale: scale)
+                    let along = vertical ? size.height : size.width, across = vertical ? size.width : size.height
+                    precondition(abs(2 * tabs.side + tabs.across - across) < 0.001)
+                    precondition(abs(2 * tabs.start + 3 * tabs.step + 2 * metrics.control - along) < 0.001)
+                    precondition(abs(tabs.across - (vertical ? metrics.tab : metrics.row)) < 0.001)
+                }
+            }
+        }
+        // Too many for the zone: narrower tabs, still between the same ends.
+        let crowded = TouchPill.tabs(in: CGSize(width: 208, height: 30), vertical: false, count: 10,
+                                     metrics: TouchPill.metrics(scale: 1, expansion: 0, touch: 0), scale: 1)
+        precondition(crowded == TouchPill.Tabs(start: 4, step: 20, side: 0, across: 30))
+
         // Opened at 10: it shrinks after 4 s with no touch; each touch starts that over.
         var state = TouchPill.State()
         precondition(state.deadline == nil && !state.shouldClose(at: 100))

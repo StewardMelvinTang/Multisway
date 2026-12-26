@@ -56,6 +56,27 @@ enum TouchPill {
                        control: mix(mouse.control, finger.control))
     }
 
+    /// Where the tabs lie in the pill, in its own coordinates (top-left). Drawing, clicks, file drops and each tab's ×
+    /// all go by it.
+    struct Tabs: Equatable {
+        /// Along the pill: where the first tab starts, and the step from one to the next.
+        var start: CGFloat
+        var step: CGFloat
+        /// Across the pill: where the tabs start, and their size.
+        var side: CGFloat
+        var across: CGFloat
+    }
+
+    /// The `count` tabs of a pill of `size`. They shrink to fit rather than scroll. The hide and style buttons follow
+    /// the last tab. A horizontal pill is as high as its tabs; a docked (`vertical`) one is a little wider than they
+    /// are, with the same room on both sides.
+    static func tabs(in size: CGSize, vertical: Bool, count: Int, metrics: Metrics, scale: CGFloat) -> Tabs {
+        let inset = 4 * scale
+        let along = max(0, (vertical ? size.height : size.width) - 2 * metrics.control - 2 * inset)
+        return Tabs(start: inset, step: min(vertical ? metrics.row : metrics.tab, along / CGFloat(max(1, count))),
+                    side: vertical ? inset : 0, across: vertical ? size.width - 2 * inset : metrics.row)
+    }
+
     /// Whether a pill opened by a finger stays open. Times are seconds on one clock (uptime).
     struct State: Equatable, Sendable {
         private(set) var isOpen = false
