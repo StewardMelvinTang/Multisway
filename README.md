@@ -9,9 +9,7 @@
 <p align="center">A free, open-source window manager for macOS</p>
 
 <p align="center">
-  <a href="https://multisway.com/#waitlist"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/button-beta-dark.svg"><img src=".github/assets/button-beta-light.svg" alt="Join the beta waitlist" height="80" align="middle"></picture></a>
-  <a href="https://multisway.com/#trailer"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/button-trailer-dark.svg"><img src=".github/assets/button-trailer-light.svg" alt="Watch the trailer" height="80" align="middle"></picture></a>
-  <a href="https://buymeacoffee.com/melvintanggames"><img src=".github/assets/buy-me-a-coffee.png" alt="Buy me a coffee" height="46" align="middle"></a>
+  <a href="https://buymeacoffee.com/melvintanggames"><img src=".github/assets/buy-me-a-coffee.png" alt="Buy me a coffee" height="46"></a>
 </p>
 
 <p align="center">
@@ -33,42 +31,27 @@
       <img src=".github/assets/stack.webp" alt="Two free windows are dragged into zones; more join them, and each zone gets a tab bar" width="100%">
       <h3>Stack windows from any app</h3>
       <p>Snap windows into the same zone to stack them as tabs and effortlessly switch between apps.</p>
-      <ul>
-        <li>Hold <kbd>⇧</kbd> and drag to snap</li>
-        <li>Drag a tab to another zone</li>
-        <li>Tabs as a pill or a bar</li>
-      </ul>
+      <p>Hold <kbd>⇧</kbd> while you drag a window to snap it. Drag a tab to move its window to another zone, and show the tabs as a pill or a bar.</p>
     </td>
     <td width="50%" valign="top">
       <img src=".github/assets/switch.webp" alt="Clicked tabs and shortcuts bring one window after another forward in the same zone" width="100%">
       <h3>Switch in place</h3>
       <p>Switch to any window in the stack with a single click, and easily drag and drop files between apps.</p>
-      <ul>
-        <li><kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>Q</kbd> Previous window</li>
-        <li><kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>E</kbd> Next window</li>
-        <li><kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>W</kbd> Pick by number or title</li>
-      </ul>
+      <p>Press <kbd>⌃</kbd>&nbsp;<kbd>⌥</kbd>&nbsp;<kbd>Q</kbd> for the previous window, <kbd>⌃</kbd>&nbsp;<kbd>⌥</kbd>&nbsp;<kbd>E</kbd> for the next one, or <kbd>⌃</kbd>&nbsp;<kbd>⌥</kbd>&nbsp;<kbd>W</kbd> to pick by number or title.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <img src=".github/assets/shape.webp" alt="The layout changes five times and the stacks follow their zones" width="100%">
       <h3>Shape the layout</h3>
-      <p>Pick one of 12 layouts, or draw your own.</p>
-      <ul>
-        <li>Drag a divider to resize both sides</li>
-        <li>Right-click a tab to split a zone</li>
-        <li>One layout per display</li>
-      </ul>
+      <p>Pick one of 12 layouts, or make your own.</p>
+      <p>Drag a divider to resize both sides, or right-click a tab to split its zone. Each display keeps its own layout.</p>
     </td>
     <td width="50%" valign="top">
       <img src=".github/assets/move.webp" alt="A window is moved by dragging from the middle of its content, then made larger" width="100%">
       <h3>Move and resize from anywhere</h3>
-      <p>Hold <kbd>⌥</kbd> <kbd>⌘</kbd> and drag from anywhere in a window to move it, with fully customizable shortcuts.</p>
-      <ul>
-        <li>Right-drag to resize</li>
-        <li>Off until you turn it on in Settings</li>
-      </ul>
+      <p>Hold <kbd>⌥</kbd>&nbsp;<kbd>⌘</kbd> and drag from anywhere in a window to move it, with fully customizable shortcuts.</p>
+      <p>Right-drag with the same keys to resize it. Turn both on in Settings.</p>
     </td>
   </tr>
 </table>
@@ -80,39 +63,40 @@
     <td width="33%" valign="top">
       <img src=".github/assets/icon-keyboard.svg" alt="" height="42">
       <h4>Keyboard control</h4>
-      <p><kbd>⌃</kbd> <kbd>⌥</kbd> and the arrow keys move windows between zones and displays.</p>
+      <p><kbd>⌃</kbd> <kbd>⌥</kbd> and the arrow keys move windows between zones and displays.</p><p></p>
     </td>
     <td width="33%" valign="top">
       <img src=".github/assets/icon-files.svg" alt="" height="42">
       <h4>Drop files on tabs</h4>
-      <p>Drop files onto a tab to open them in the app, or hover over the tab to switch to its window.</p>
+      <p>Drop files onto a tab to open them in the app, or hover over the tab to switch to its window.</p><p></p>
     </td>
     <td width="33%" valign="top">
       <img src=".github/assets/icon-touch.svg" alt="" height="42">
       <h4>Touch support</h4>
-      <p>Works on touch&shy;screen Macs. Tap to switch, drag to move.</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top">
-      <img src=".github/assets/icon-displays.svg" alt="" height="42">
-      <h4>Displays and work&shy;spaces</h4>
-      <p>Each display keeps its own layout. Save them as a workspace and switch all at once.</p>
-    </td>
-    <td width="33%" valign="top">
-      <img src=".github/assets/icon-exclusions.svg" alt="" height="42">
-      <h4>App exclu&shy;sions</h4>
-      <p>Exclude any app from snapping and stacking with fully customizable settings.</p>
-    </td>
-    <td width="33%" valign="top">
-      <img src=".github/assets/icon-native.svg" alt="" height="42">
-      <h4>Native and light&shy;weight</h4>
-      <p>Built in Swift and SwiftUI, with no third-party depen&shy;dencies.</p>
+      <p>Works on touch&shy;screen Macs. Tap to switch, drag to move.</p><p></p>
     </td>
   </tr>
 </table>
 
-<sub>The trailer and clips are animated recreations of the app. The fanned-out stack and the windows that go into zones by themselves are illustrations.</sub>
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <img src=".github/assets/icon-displays.svg" alt="" height="42">
+      <h4>Displays and work&shy;spaces</h4>
+      <p>Each display keeps its own layout. Save them as a workspace and switch all at once.</p><p></p>
+    </td>
+    <td width="33%" valign="top">
+      <img src=".github/assets/icon-exclusions.svg" alt="" height="42">
+      <h4>App exclu&shy;sions</h4>
+      <p>Exclude any app from snapping and stacking with fully customizable settings.</p><p></p>
+    </td>
+    <td width="33%" valign="top">
+      <img src=".github/assets/icon-native.svg" alt="" height="42">
+      <h4>Native and light&shy;weight</h4>
+      <p>Built in Swift and SwiftUI, with no third-party depen&shy;dencies.</p><p></p>
+    </td>
+  </tr>
+</table>
 
 ## Try it
 
