@@ -26,15 +26,16 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     var layoutDisplayID: String?
     let workspaceMenu = NSMenu(title: "Workspaces")
     var layoutSavePending = false
-    /// The saved stacks are restored once, at the first display recovery after launch.
+    /// The saved stacks are restored once, at the first display recovery with the permission.
     var stacksRestoreRequested = false
+    /// Whether macOS allowed Multisway when it last looked (`noticePermission`).
+    var hadPermission = false
     /// Screen lock and screen saver, from system notifications.
     var screenLock = ScreenLockState()
     /// A live divider drag changed a layout that another display also uses.
     var layoutReflowPending = false
     var layoutEditor: NSWindow?
     var snapItems: [NSMenuItem] = []
-    let permissionMessage = "Enable Accessibility in Settings to control windows."
     let settings = ShortcutSettings()
     let menu = NSMenu()
     let statusMessage = NSMenuItem()
@@ -300,7 +301,8 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         rebuildLayoutMenus()
         rebuildWorkspaceMenu()
         menu.addItem(.separator())
-        statusMessage.isEnabled = false
+        statusMessage.target = self
+        statusMessage.action = #selector(showPermissions)
         menu.addItem(statusMessage)
         addMenuItem("Settings…", #selector(showSettings), key: ",")
         addMenuItem("Quit Multisway", #selector(quit), key: "q")
@@ -333,7 +335,19 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
             self.windows.releaseStackWindow(id, at: point, displays: WindowDisplay.connected)
         }
         applyPillVisibilityMode()
-        if !OnboardingPreference.completed { showOnboarding() }
+        hadPermission = AccessibilityPermission.isGranted
+        PermissionGuideWindow.shared.onAllowed = { [weak self] in
+            guard let self else { return }
+            self.noticePermission()
+            // Back to the window the way began in.
+            if let window = self.onboardingWindow ?? self.settingsWindow { self.present(window) }
+        }
+        if !OnboardingPreference.completed {
+            showOnboarding()
+        } else if !AccessibilityPermission.isGranted {
+            // Nothing works without it, and nothing else would say so: no pills, no drags, no green button.
+            showPermissions()
+        }
         #if DEBUG
         DebugSnapshots.scheduleCommands(app: self)
         #endif
@@ -365,18 +379,17 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
 
     func menuDidClose(_ menu: NSMenu) {
         menuIsOpen = false
+        noticePermission()
         refreshStackBar()
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         drag.refreshPermission()
         refreshPointerMove()
-        if AccessibilityPermission.isGranted {
-            if lastWindowMessage == permissionMessage { lastWindowMessage = nil }
-            statusMessage.title = lastWindowMessage ?? ""
-        } else {
-            statusMessage.title = permissionMessage
-        }
+        // While macOS doesn't allow Multisway to arrange windows, the line says so and leads to the Permissions page.
+        let access = WindowAccess.current
+        statusMessage.title = access == .all ? lastWindowMessage ?? "" : PermissionText.current.menuTitle(access)
+        statusMessage.isEnabled = access != .all
         statusMessage.isHidden = statusMessage.title.isEmpty
         rebuildSendToStackMenu()
         refreshShortcutHints()
@@ -411,7 +424,24 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         }
     }
 
+    /// Whether a shortcut or a menu command can do its work. While macOS doesn't allow it, the window that says so
+    /// comes up instead.
+    func permitted() -> Bool {
+        if AccessibilityPermission.isGranted { return true }
+        if layoutEditor != nil {
+            NSSound.beep()
+        } else if let onboardingWindow {
+            // Its next pages ask for the permission.
+            NSSound.beep()
+            present(onboardingWindow)
+        } else {
+            showPermissions()
+        }
+        return false
+    }
+
     func showStackPicker(fromMenu: Bool) {
+        guard permitted() else { return }
         let context = fromMenu ? menuContext : nil
         if fromMenu && context == nil { return }
         let pid = fromMenu ? context?.pid : NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -437,6 +467,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     }
 
     func perform(_ command: WindowCommand, fromMenu: Bool = false) {
+        guard permitted() else { return }
         let context = fromMenu ? menuContext : nil
         if fromMenu && context == nil { return }
         let pid = fromMenu ? context?.pid : NSWorkspace.shared.frontmostApplication?.processIdentifier

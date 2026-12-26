@@ -100,14 +100,14 @@
 
 ## Try it
 
-Multisway isn’t out yet. [Join the waitlist](https://multisway.com/#waitlist) and I’ll email you when there’s a spot in the private beta. If you have Xcode 27 or later, you don’t have to wait: build it yourself.
+Multisway isn’t out yet. [Join the waitlist](https://multisway.com/#waitlist) and I’ll email you when there’s a spot in the private beta. If you have Xcode 27.3 or later, you don’t have to wait: build it yourself.
 
 ### Build it yourself
 
-You need a Mac with Xcode 27 or later.
+You need a Mac with Xcode 27.3 or later.
 
 1. Open `Multisway.xcodeproj`, choose the **Multisway** scheme and **My Mac**, and press <kbd>⌘R</kbd>.
-2. Multisway appears in the menu bar. Open **Settings → Permissions** and allow Accessibility access, which it needs to move windows.
+2. Multisway appears in the menu bar. Open **Settings → Permissions**, click **Open System Settings** and follow the small guide. macOS needs your OK before an app can move other windows.
 
 Or from Terminal:
 

@@ -55,7 +55,102 @@ struct CoreChecks {
         checkFrameAnimation()
         checkUnassignedDisplays()
         checkZoneShapes()
-        print("Multisway geometry, stack, tab bar, drag, resize, hold key, stack memory, split, combine, screen lock and display recovery, maximized window and title-bar click checks passed.")
+        checkWindowAccess()
+        checkPermissionGuide()
+        print("Multisway geometry, stack, tab bar, drag, resize, hold key, stack memory, split, combine, screen lock and display recovery, maximized window, title-bar click and permission checks passed.")
+    }
+
+    /// The permission: macOS 27.3 calls an app trusted that may control only one other app, and each of the three
+    /// names of its page in System Settings belongs to its own systems.
+    static func checkWindowAccess() {
+        precondition(WindowAccess(everyApp: nil, trusted: true) == .all)
+        precondition(WindowAccess(everyApp: nil, trusted: false) == .none)
+        precondition(WindowAccess(everyApp: true, trusted: true) == .all)
+        precondition(WindowAccess(everyApp: false, trusted: true) == .someApps)
+        precondition(WindowAccess(everyApp: false, trusted: false) == .none)
+        for (major, minor, page) in [(14, 0, "Accessibility"), (15, 7, "Accessibility"), (26, 5, "Accessibility"),
+                                     (27, 0, "Device Control and Data Access"), (27, 2, "Device Control and Data Access"),
+                                     (27, 3, "System & App Protection Override"), (28, 0, "System & App Protection Override")] {
+            let text = PermissionText(major: major, minor: minor)
+            precondition(text.page == page && text.addsApps == ((major, minor) >= (27, 3)))
+        }
+    }
+
+    /// The guide beside System Settings: the step follows its windows, and the guide its place.
+    static func checkPermissionGuide() {
+        typealias Scene = PermissionGuide.Scene
+        let window = CGRect(x: 400, y: 100, width: 740, height: 810)
+        let page = Scene(window: window), menu = Scene(window: window, menu: true)
+        func sheet(_ width: CGFloat, _ height: CGFloat) -> Scene {
+            Scene(window: window, sheet: CGRect(x: window.midX - width / 2, y: 150, width: width, height: height))
+        }
+        let password = Scene(window: window, password: true)
+
+        // macOS 27.3, the usual way.
+        var guide = PermissionGuide(addsApps: true, access: .none)
+        var now = 0.0
+        func then(_ scene: Scene, _ access: WindowAccess = .none, after seconds: Double = 0.2) -> PermissionGuide.Step {
+            now += seconds
+            guide.update(scene, access: access, now: now)
+            return guide.step
+        }
+        precondition(guide.clicks == [.add, .choose, .override, .confirm] && guide.next == 0)
+        precondition(then(page) == .add)
+        precondition(then(menu) == .choose && guide.next == 1)
+        precondition(then(sheet(540, 338)) == .override && guide.next == 2)
+        precondition(then(sheet(540, 795)) == .confirm && guide.next == 3)
+        // Between two windows there is a moment without any: the step doesn't jump back.
+        precondition(then(page) == .confirm)
+        precondition(then(password) == .password && guide.next == 3)
+        // The yes can take a while. If it never comes, a restart helps.
+        precondition(then(page, after: 4) == .password)
+        precondition(then(page, after: 4) == .restart && then(page) == .restart && guide.next == 4)
+        precondition(then(page, .all) == .done && guide.next == 4)
+        // The sheet is seen once more while it closes: that isn't the start of a new round.
+        guide = PermissionGuide(addsApps: true, access: .none)
+        precondition(then(sheet(540, 795)) == .confirm && then(password) == .password && then(sheet(540, 795)) == .confirm)
+        precondition(then(page, after: 3) == .confirm && then(page, after: 3) == .restart)
+        precondition(then(menu) == .choose && then(page, after: 2) == .add)
+
+        // Cancelled: back to the start after a moment.
+        guide = PermissionGuide(addsApps: true, access: .none)
+        precondition(then(menu) == .choose && then(page) == .choose)
+        precondition(then(sheet(540, 338)) == .override && then(page) == .override)
+        precondition(then(page, after: PermissionGuide.pause) == .add)
+        // The app is chosen as a file, or Choose Apps was clicked.
+        precondition(then(Scene(window: window, files: CGRect(x: 300, y: 200, width: 880, height: 448))) == .file && guide.next == 1)
+        precondition(then(sheet(460, 343)) == .back && guide.next == 2)
+        // That way ends with some apps only. Then the entry goes first, for which macOS asks for the password.
+        precondition(then(page, .someApps, after: 2) == .remove && guide.clicks.count == 5 && guide.next == 0)
+        precondition(then(sheet(460, 343), .someApps) == .back && guide.next == 0)
+        precondition(then(page, .someApps, after: 2) == .remove)
+        precondition(then(password, .someApps) == .password && guide.next == 0)
+        precondition(then(page, after: 2) == .add && guide.next == 1)
+        // A small window is the question for the password only after a click that needs it.
+        let alert = Scene(window: window, alert: true)
+        precondition(then(alert) == .add)
+        precondition(then(sheet(540, 795)) == .confirm && then(alert) == .password)
+
+        // Up to macOS 27.2 there is one switch.
+        guide = PermissionGuide(addsApps: false, access: .none)
+        precondition(guide.clicks == [.turnOn] && then(menu) == .turnOn && then(sheet(540, 338)) == .turnOn)
+        precondition(then(password) == .password && then(page, after: 2) == .password && then(page, .all) == .done)
+        // The password is cancelled, or was for taking an old entry out: the switch is still the next click.
+        guide = PermissionGuide(addsApps: false, access: .none)
+        precondition(then(password) == .password && then(page, after: 6) == .turnOn && then(alert) == .password && then(page, after: 6) == .turnOn)
+
+        // Its place: right of the window, else left, else at the screen's edge. Always on the window's screen.
+        let size = CGSize(width: 262, height: 330), large = CGRect(x: 0, y: 25, width: 1512, height: 900)
+        precondition(PermissionGuide.place(size, beside: window, screens: [large]) == CGPoint(x: 1152, y: 152))
+        let atRight = window.offsetBy(dx: 372, dy: 0)
+        precondition(PermissionGuide.place(size, beside: atRight, screens: [large]) == CGPoint(x: 498, y: 152))
+        let small = CGRect(x: 0, y: 25, width: 1024, height: 700)
+        precondition(PermissionGuide.place(size, beside: CGRect(x: 140, y: 60, width: 740, height: 600), screens: [small]) == CGPoint(x: 750, y: 383))
+        let second = CGRect(x: -1800, y: 451, width: 1800, height: 1130)
+        precondition(PermissionGuide.place(size, beside: window.offsetBy(dx: -1700, dy: 600), screens: [large, second]).x == -548)
+        // Never off the bottom or the top.
+        precondition(PermissionGuide.place(size, beside: window.offsetBy(dx: 0, dy: 700), screens: [large]).y == 583)
+        precondition(PermissionGuide.place(size, beside: window.offsetBy(dx: 0, dy: -400), screens: [large]).y == 37)
     }
 
     static func checkLayouts() {

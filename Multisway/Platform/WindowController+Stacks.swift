@@ -132,7 +132,6 @@ extension WindowController {
             return
         }
         guard permissionAvailable() else {
-            report("Enable Accessibility in Settings to control windows.")
             endSwitch(to: id, generation: generation)
             return
         }
@@ -571,10 +570,7 @@ extension WindowController {
     /// the usual window-destroyed path.
     func closeStackWindow(_ id: WindowID, in zone: ZoneID) {
         queue.async {
-            guard self.permissionAvailable() else {
-                self.report("Enable Accessibility in Settings to control windows.")
-                return
-            }
+            guard self.permissionAvailable() else { self.notifyStackChanged(); return }
             guard let window = self.windows[id], self.stacks.zone(of: id) == zone else { return }
             guard let button = self.attribute(window.element, kAXCloseButtonAttribute, as: AXUIElement.self),
                   AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else {
@@ -1082,7 +1078,7 @@ extension WindowController {
         guard let kept = keys.first else { return }
         let refused = [!displaysAreReady ? "the displays are settling" : nil,
                        !displayState.withLock({ $0.revision == revision }) ? "the displays changed" : nil,
-                       !permissionAvailable() ? "no Accessibility access" : nil].compactMap { $0 }
+                       !permissionAvailable() ? "no permission" : nil].compactMap { $0 }
         guard refused.isEmpty else {
             log.notice("Combine: windows of \(keys.joined(separator: "+"), privacy: .public) not placed: \(refused.joined(separator: ", "), privacy: .public)")
             return
@@ -1253,7 +1249,7 @@ extension WindowController {
             else if now - lastLinkedResize <= 0.3 { "linked resize" }
             else if pid == ProcessInfo.processInfo.processIdentifier { "Multisway itself" }
             else if AppExceptions.excludes(pid: pid, .snapping) { "app left alone" }
-            else if !permissionAvailable() { "no Accessibility" }
+            else if !permissionAvailable() { "no permission" }
             else { nil }
         if let busy {
             log.debug("Cover pass \(pass + 1, privacy: .public) for pid \(pid, privacy: .public): skipped, \(busy, privacy: .public)")

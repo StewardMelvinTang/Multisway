@@ -4,7 +4,7 @@ How to build Multisway and how each feature behaves. For a short introduction, s
 
 ## Run locally
 
-Open `Multisway.xcodeproj` in Xcode, select the **Multisway** scheme and **My Mac**, then press **⌘R**. Look for the Multisway glyph (a tall pane beside a stacked window) in the macOS menu bar and open **Settings** to check Accessibility access. The shell asks for access only when you press **Request Accessibility Access**.
+Open `Multisway.xcodeproj` in Xcode, select the **Multisway** scheme and **My Mac**, then press **⌘R**. Look for the Multisway glyph (a tall pane beside a stacked window) in the macOS menu bar and open **Settings → Permissions** to see whether macOS allows Multisway to arrange windows. Multisway asks for that only when you press **Open System Settings** there or on the welcome screen; see [The permission](#the-permission). Building needs Xcode 27.3 or later, for the check that macOS 27.3 added.
 
 The project uses Swift 6, SwiftUI, and Apple frameworks, with a provisional macOS 14 deployment target. The checked-in signing default is ad hoc, which needs no certificate; see [Keep Accessibility access across rebuilds](#keep-accessibility-access-across-rebuilds) for a per-machine override. **Debug** and **Release** are both local builds at this stage.
 
@@ -42,13 +42,33 @@ Scripts/install-local.sh
 
 The script builds a Release copy, quits any running Multisway (including one started from Xcode), replaces `/Applications/Multisway.app` and opens it. Add `--no-open` to skip opening it. Run it again after pulling changes to update. With the local signing certificate below, the installed app keeps its Accessibility permission across reinstalls. The copy runs only on Macs that trust that certificate: macOS refuses it elsewhere until it has Developer ID signing and notarization.
 
+## The permission
+
+macOS needs your OK before an app can move other windows. This guide calls that the Accessibility permission, as Apple's programming interface does. In **System Settings → Privacy & Security** the page has had three names:
+
+| macOS | Page | How to allow Multisway |
+| --- | --- | --- |
+| 14 to 26 | **Accessibility** | Turn on its switch |
+| 27.0 to 27.2 | **Device Control and Data Access** | Turn on its switch |
+| 27.3 and later | **System & App Protection Override** | Click **+**, choose Multisway, click **Override System Protections**, every **OK**, then **Allow System & App Protection Override** |
+
+macOS 27.3 also has a page called Accessibility, but only for assistive apps. Access given before an update to 27.3 stays.
+
+**Open System Settings** (on the welcome screen and in **Settings → Permissions**) opens the right page and puts a small guide beside it. The guide follows the window, shows the next click and moves on by itself. It needs no permission: it looks at the size of System Settings' windows in macOS's window list, never at what is in them, and asks macOS whether Multisway is allowed yet (`Core/PermissionGuide.swift`, `Overlays/PermissionGuideWindow.swift`). Up to macOS 27.2 you can also drag Multisway's icon from the guide into the list. Since 27.3 the list takes no drags, but Multisway already stands in the menu of the **+** button.
+
+**Choose Apps** on that page isn't enough: Multisway could then control only some apps, and dragging wouldn't work at all. Multisway notices this (`WindowAccess.someApps`), does nothing with other windows, and says what to change.
+
+While access is missing, the menu says so, and Multisway opens **Settings → Permissions** when it starts and when you use a shortcut. The first time, the welcome screen asks instead. As soon as macOS allows it, everything starts by itself, and your saved stacks come back. If that doesn't happen, the guide offers to restart Multisway.
+
+macOS 27.3 shows in the menu bar when an app controls another one. With Multisway that is normal.
+
 ## Keep Accessibility access across rebuilds
 
-macOS ties the Accessibility permission to an app's signed identity. An ad hoc build is identified by a hash of its binary, so every rebuild counts as a new app and you have to remove and re-add Multisway under **Privacy & Security → Accessibility**. Signing every build with the same certificate gives the app a stable identity, and the permission then survives rebuilds.
+macOS ties the Accessibility permission to an app's signed identity. An ad hoc build is identified by a hash of its binary, so every rebuild counts as a new app and you have to remove Multisway from [its page in System Settings](#the-permission) and add it again. Signing every build with the same certificate gives the app a stable identity, and the permission then survives rebuilds.
 
 1. Create a certificate once: open **Keychain Access**, choose **Keychain Access → Certificate Assistant → Create a Certificate…**, name it `Multisway Local Signing`, set Identity Type to **Self-Signed Root** and Certificate Type to **Code Signing**, tick **Let me override defaults**, and set the validity to 3650 days.
 2. Create `Config/Local.xcconfig` containing one line: `CODE_SIGN_IDENTITY = Multisway Local Signing`. The file is ignored by Git. `Config/Signing.xcconfig` includes it when it exists and otherwise signs ad hoc.
-3. Build. The first time, allow `codesign` to use the key (**Always Allow**). Then grant Accessibility once more; the identity has changed from a binary hash to the certificate.
+3. Build. The first time, allow `codesign` to use the key (**Always Allow**). Then give the permission once more; the identity has changed from a binary hash to the certificate.
 
 Check a build with `codesign -d -r- path/to/Multisway.app`. A stable identity reads `identifier "com.multisway.app" and certificate root = H"…"`; an ad hoc one reads `cdhash H"…"`. Builds from another checkout need the same `Config/Local.xcconfig`, or `CODE_SIGN_IDENTITY="Multisway Local Signing"` on the `xcodebuild` command line. **Release** builds use the hardened runtime (`ENABLE_HARDENED_RUNTIME` in `Config/Signing.xcconfig`), which notarization requires; Multisway needs no runtime exceptions. **Debug** builds leave it off, because library validation refuses Xcode's `Multisway.debug.dylib` when the certificate has no Team ID, as with ad hoc or the local certificate. Check with `codesign -dv path/to/Multisway.app`: a Release build shows `flags=0x10000(runtime)`. Distribution to other people still needs Developer ID signing and notarization.
 
@@ -226,7 +246,7 @@ While Settings or the welcome screen is open, Multisway also shows in the Dock a
 
 If you turn off **General → Show in menu bar**, shortcuts, snapping and stacks keep working. Open Multisway again from Finder, Spotlight or Launchpad to get Settings back.
 
-The welcome screen appears the first time Multisway runs. Its animated tour shows snapping, stacking and switching, resizing neighbouring windows together by dragging a divider, and the tab bar (with the pill's switch button and **Settings → Window Stacks**). It then asks for Accessibility access and lets you pick a starting layout. With Reduce Motion on, the tour shows a still frame. Open it again from **Settings → About → Show Welcome Screen…**.
+The welcome screen appears the first time Multisway runs. Its animated tour shows snapping, stacking and switching, resizing neighbouring windows together by dragging a divider, and the tab bar (with the pill's switch button and **Settings → Window Stacks**). It then asks for [the permission](#the-permission) and lets you pick a starting layout. With Reduce Motion on, the tour shows a still frame. Open it again from **Settings → About → Show Welcome Screen…**.
 
 ## Create and resize layouts
 

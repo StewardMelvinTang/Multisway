@@ -7,8 +7,8 @@ Multisway is a native Mac menu bar utility. The first workflow is to keep a refe
 - Origin: `https://github.com/StewardMelvinTang/Multisway.git`. This is the product repository, separate from the MacWindowZone prototype.
 - Open `Multisway.xcodeproj` and use the shared **Multisway** scheme.
 - Swift 6 language mode, SwiftUI menu and Settings, and Apple frameworks with zero third-party packages. Build settings use a provisional macOS 14 minimum and bundle ID `com.multisway.app`. Verify the minimum OS with a live test before listing it publicly.
-- The native menu bar app supports snapping, stacks, shortcuts, drag previews, custom layouts, linked resizing, workspace profiles, and optional movement from a window’s content area. Settings shows Accessibility permission status and provides an explicit request button.
-- **Development machine:** Apple Silicon, macOS 27.2, Xcode 27.2 (27B52), Swift 6.4.2. Use the [guide’s build command](docs/GUIDE.md#run-locally) to keep DerivedData in the checkout's `.build/` folder. At setup time, Xcode reported a CoreSimulator version mismatch. This project targets **My Mac**.
+- The native menu bar app supports snapping, stacks, shortcuts, drag previews, custom layouts, linked resizing, workspace profiles, and optional movement from a window’s content area. **Settings → Permissions** shows whether macOS allows it to arrange windows and opens the right page in System Settings.
+- **Development machine:** Apple Silicon, macOS 27.3, Xcode 27.3 (27C47), Swift 6.4.4. Use the [guide’s build command](docs/GUIDE.md#run-locally) to keep DerivedData in the checkout's `.build/` folder. At setup time, Xcode reported a CoreSimulator version mismatch. This project targets **My Mac**.
 - The checked-in default is ad hoc signing. On the development Mac, `Config/Local.xcconfig` (not checked in) signs builds with a self-signed certificate named `Multisway Local Signing`, so Accessibility access survives rebuilds; see the [guide](docs/GUIDE.md#keep-accessibility-access-across-rebuilds). Developer ID signing and notarization belong to the distribution milestone.
 - M1 and M2 are in milestone branches. The M5 branch carries the M3 recovery, stack pill, and M4 layout work. [M3 verification](M3-VERIFICATION.md) records the hardware checks still open.
 - Start milestone work from the foundation on `main`. On some external drives, macOS leaves `._*` sidecars inside `.git`. If Git reports an invalid ref or pack index starting with `._`, inspect `.git` for those sidecars before changing refs or objects.
@@ -142,6 +142,12 @@ Three small fixes (December 26, 2026):
 - With a touch screen connected the pill had no shadow, because its panel is then exactly as large as the pill. The shadow is now a panel of its own under it (`PillShadow`).
 - A picture dragged from a web page is no file, so the tabs ignored it. Now a tab's window comes forward under it after the spring-loading delay, and the drag goes on into that window. It can't be dropped on the tab itself (`TabStrip.content`).
 - A window dragged out of its stack left the mark on the next tab, although the window behind it is what one sees. `memberBehind` reads which one that is before the window leaves. An app shows no × while it is dragged out.
+
+Permission since macOS 27.3 (December 26, 2026): the names, the small window beside System Settings and what happens when only some apps are allowed are in the [guide](docs/GUIDE.md#the-permission). What to know before changing it:
+- Only `WindowAccess.current` decides. With **Choose Apps** macOS still creates a filtering event tap, but it stays silent, and `CGPreflightPostEventAccess` keeps its old answer until a restart.
+- The small window tells the steps apart by the sizes of the sheets, as other projects measured them on macOS 27.3 (26C62): 540 × 338 with the two buttons, 540 × 712 or more with the five points, 460 × 343 behind **Choose Apps**, 260 wide for the password. If a new macOS changes them, it marks the wrong step, but its list still has every click.
+- It must never take the keyboard (the password field would stay empty) or lie on a sheet.
+- Not tried with a real grant yet: the whole way on 27.3 with a signed build, whether a running Multisway notices the change from some apps to all apps at once, and macOS 14 to 27.2.
 
 Displays without a layout of their own use Equal Halves (`LayoutLibrary.unassigned`, December 14, 2026); `LayoutLibrary.selectedID` is no longer a display fallback and is kept only for the one-time pin (`WorkspaceLibrary.pinUnassigned`, flag `unassignedDisplaysPinned`).
 

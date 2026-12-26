@@ -746,10 +746,7 @@ final class WindowController: @unchecked Sendable {
             self.commandDisplayRevision = revision
             self.report(nil)
             guard self.displaysAreCurrent, self.displaysAreReady else { return }
-            guard self.permissionAvailable() else {
-                self.report("Enable Accessibility in Settings to control windows.")
-                return
-            }
+            guard self.permissionAvailable() else { return }
 
             // Authorization may arrive after the initial display recovery ran.
             // Seed geometry before the first snap even if no reflow was possible at launch.
@@ -803,7 +800,8 @@ final class WindowController: @unchecked Sendable {
             self.commandDisplayRevision = revision
             guard self.displaysAreCurrent, self.displaysAreReady else { return }
             guard self.permissionAvailable() else {
-                self.report("Enable Accessibility in Settings to control windows.")
+                // Taken away while the tabs were showing: they go.
+                self.notifyStackChanged()
                 return
             }
             _ = self.reconcile(id)

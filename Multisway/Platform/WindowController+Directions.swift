@@ -72,10 +72,7 @@ extension WindowController {
             self.commandDisplayRevision = revision
             self.report(nil)
             guard self.displaysAreCurrent, self.displaysAreReady else { return }
-            guard self.permissionAvailable() else {
-                self.report("Enable Accessibility in Settings to control windows.")
-                return
-            }
+            guard self.permissionAvailable() else { return }
             guard let window = self.windows[id], let source = self.stacks.zone(of: id), source != zone else {
                 self.report("That window is no longer in this stack.")
                 return
@@ -104,10 +101,7 @@ extension WindowController {
             self.commandDisplayRevision = revision
             self.report(nil)
             guard self.displaysAreCurrent, self.displaysAreReady else { return }
-            guard self.permissionAvailable() else {
-                self.report("Enable Accessibility in Settings to control windows.")
-                return
-            }
+            guard self.permissionAvailable() else { return }
             guard let window = self.windows[id], let member = self.stacks.member(id), let source = self.stacks.zone(of: id),
                   case .frame(let current) = self.frame(of: window),
                   let display = displays.first(where: { $0.usableBounds.contains(point) })

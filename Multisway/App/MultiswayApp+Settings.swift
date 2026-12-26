@@ -36,6 +36,20 @@ extension MultiswayApp {
         openSettings(pane: nil)
     }
 
+    @objc func showPermissions() {
+        openSettings(pane: .permissions)
+    }
+
+    /// When macOS has allowed Multisway since the last look, everything that waited for it starts: the event taps, and
+    /// with the displays the chosen layouts and the saved stacks.
+    func noticePermission() {
+        let granted = AccessibilityPermission.isGranted
+        defer { hadPermission = granted }
+        guard granted, !hadPermission else { return }
+        drag.refreshPermission()
+        displayChanged()
+    }
+
     func openSettings(pane: SettingsPane?) {
         if let pane { settingsModel.pane = pane }
         let window: NSWindow

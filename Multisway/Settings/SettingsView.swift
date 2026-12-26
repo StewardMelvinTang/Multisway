@@ -855,33 +855,31 @@ private struct ShortcutsPane: View {
 // MARK: - Permissions
 
 private struct PermissionsPane: View {
-    @State private var granted = AccessibilityPermission.isGranted
+    @State private var access = WindowAccess.current
+    private let text = PermissionText.current
 
     var body: some View {
         Form {
-            Section("Accessibility") {
+            Section(text.page) {
                 HStack(spacing: 12) {
-                    Image(systemName: granted ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                    Image(systemName: access == .all ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                         .font(.system(size: 26))
-                        .foregroundStyle(granted ? Color.green : Color.orange)
+                        .foregroundStyle(access == .all ? Color.green : Color.orange)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(granted ? "Multisway can arrange your windows" : "Multisway needs Accessibility access")
+                        Text(text.title(access))
                             .font(.headline)
-                        Text(granted ? "Access is granted." : "Needed to move other apps’ windows.")
+                        Text(text.detail(access))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
                 }
-                if !granted {
+                if access != .all {
                     HStack {
+                        Text("A small guide shows you each click.").foregroundStyle(.secondary)
                         Spacer()
-                        Button("Open Privacy Settings") { AccessibilityPermission.openSystemSettings() }
-                        Button("Request Access") {
-                            AccessibilityPermission.request()
-                            granted = AccessibilityPermission.isGranted
-                        }
-                        .buttonStyle(.borderedProminent)
+                        Button("Open System Settings") { PermissionGuideWindow.shared.open() }
+                            .buttonStyle(.borderedProminent)
                     }
                 }
             }
@@ -889,14 +887,14 @@ private struct PermissionsPane: View {
                 Label("Moving windows into zones", systemImage: "rectangle.split.2x1")
                 Label("Showing the window you pick", systemImage: "square.stack")
                 Label("Reading window titles for tabs", systemImage: "textformat")
-                Footnote("Nothing leaves your Mac.")
+                Footnote("What Multisway reads stays on this Mac.")
             }
         }
         .formStyle(.grouped)
         .task {
             // Cheap status poll while this pane is open, so granting access updates it at once.
             while !Task.isCancelled {
-                granted = AccessibilityPermission.isGranted
+                access = .current
                 try? await Task.sleep(for: .seconds(1))
             }
         }
