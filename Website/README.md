@@ -9,7 +9,7 @@ A static site: the landing page, a privacy page and a 404 page. The files run as
 - `build.sh`, which copies the published files into `dist/` for Cloudflare, the stylesheet without its comments;
 - `preview.py`, a small local server for previewing (not part of the site).
 
-It is light for everyone, whatever their system is set to; the switch in the footer makes it dark, and the browser remembers the choice. It works without JavaScript. The page makes no requests to other sites: no web fonts, no analytics and no cookies. The one exception is the sign-up, which loads Cloudflare's check for scripts (Turnstile) once a visitor starts on the form. It is live at multisway.com, on Cloudflare Workers (see [Waitlist and hosting](#waitlist-and-hosting)).
+It is light for everyone, whatever their system is set to; the switch in the footer makes it dark, and the browser remembers the choice. It works without JavaScript. The page itself makes no requests to other sites: no web fonts and no cookies. On multisway.com Cloudflare adds its Web Analytics script (see [Visits](#visits)). The other exception is the sign-up, which loads Cloudflare's check for scripts (Turnstile) once a visitor starts on the form. It is live at multisway.com, on Cloudflare Workers (see [Waitlist and hosting](#waitlist-and-hosting)).
 
 ## Preview
 
@@ -97,7 +97,7 @@ In the local preview, `preview.py` answers `/api/waitlist` itself: nothing is sa
 
 ### Cloudflare Workers
 
-The site runs as a Cloudflare Worker named `multisway`, connected to this repository (created 2026-11-30). `wrangler.jsonc` tells Cloudflare what to publish: the files in `dist/`, with `worker.js` in front of every request. `worker.js` runs the sign-up, writes the Turnstile site key into the form, answers byte-range requests for the videos (streaming the part, never holding a whole file), and adds the security headers to every answer: a Content-Security-Policy, HSTS, Referrer-Policy, X-Content-Type-Options, X-Frame-Options, Cross-Origin-Opener-Policy and Permissions-Policy. The policy lets in only this site, plus `challenges.cloudflare.com` for Turnstile, and the two inline theme scripts by hash: change either script and update `SCRIPT_HASHES` in `worker.js`. `workers_dev` and `preview_urls` are off, so only multisway.com serves it.
+The site runs as a Cloudflare Worker named `multisway`, connected to this repository (created 2026-11-30). `wrangler.jsonc` tells Cloudflare what to publish: the files in `dist/`, with `worker.js` in front of every request. `worker.js` runs the sign-up, writes the Turnstile site key into the form, answers byte-range requests for the videos (streaming the part, never holding a whole file), and adds the security headers to every answer: a Content-Security-Policy, HSTS, Referrer-Policy, X-Content-Type-Options, X-Frame-Options, Cross-Origin-Opener-Policy and Permissions-Policy. The policy lets in only this site, plus `challenges.cloudflare.com` for Turnstile, the script of Cloudflare Web Analytics, and the two inline theme scripts by hash: change either script and update `SCRIPT_HASHES` in `worker.js`. `workers_dev` and `preview_urls` are off, so only multisway.com serves it.
 
 The deploy tool is pinned: `package.json` and `package-lock.json` fix wrangler at one version, and `npm run deploy` runs that one.
 
@@ -147,6 +147,12 @@ Leave `RESEND_API_KEY` out of `.dev.vars`, so a local sign-up stops before Resen
 The function and `worker.js` were tested in Node with Resend and Cloudflare's file serving stubbed out (new address, repeat, bad address, hidden field, another site's post, missing key, Resend failing, no JavaScript).
 
 The page doesn't state a minimum macOS version, only that touch needs macOS 27. Add it before a public release if the store page or download doesn't already say so.
+
+## Visits
+
+Cloudflare Web Analytics counts visits since the product owner's decision on 2026-12-27. There is no code for it in the pages: Cloudflare puts its script in as they are delivered (dashboard, **Web Analytics → Manage site**), the local preview doesn't have it, and `worker.js` lets exactly that script through. It reports to `/cdn-cgi/rum` on this site. It uses no cookies. The dashboard shows visits and page views, not people: somebody who comes twice counts twice, and visitors with an ad blocker aren't counted.
+
+The privacy page says what is counted. Keep the two in step, also if the setting that leaves out visitors in the EU is chosen.
 
 ## What every claim rests on
 

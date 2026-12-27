@@ -25,10 +25,17 @@ import MEDIA_SIZES from './media-sizes.json';
  */
 const SCRIPT_HASHES = ["'sha256-UWCy6h1dfp6T6OAtHLtwKsDuFhxfQvR6DYEKK7IFoBw='", "'sha256-cywFOl/wykBlEOERjXhKWOhA4cpImkYOkGFwxjvQRzk='"];
 const TURNSTILE = 'https://challenges.cloudflare.com';
+/**
+ * Cloudflare Web Analytics. Cloudflare puts this script into the pages itself (Web Analytics in the dashboard, automatic
+ * setup) and it reports to /cdn-cgi/rum on this site, which connect-src 'self' covers. The docs name the first address.
+ * The script that is really put in has a version after it (beacon.min.js/v…), which only the second one, with its slash,
+ * lets through. Nothing else from that host may load.
+ */
+const BEACON = 'https://static.cloudflareinsights.com/beacon.min.js';
 
 const CSP = [
   "default-src 'self'",
-  `script-src 'self' ${SCRIPT_HASHES.join(' ')} ${TURNSTILE}`,
+  `script-src 'self' ${SCRIPT_HASHES.join(' ')} ${TURNSTILE} ${BEACON} ${BEACON}/`,
   `frame-src ${TURNSTILE}`,
   "connect-src 'self'",
   "img-src 'self' data:",

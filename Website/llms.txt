@@ -11,7 +11,7 @@
   - macOS 27.3 or later: System & App Protection Override
   - macOS 27.0 to 27.2: Device Control and Data Access
   - macOS 26 or earlier: Accessibility
-- Privacy: no account and no analytics. It goes online only for updates. It doesn’t read your photos, messages, mail or passwords.
+- Privacy: the app has no account and no analytics. It goes online only for updates. It doesn’t read your photos, messages, mail or passwords.
 - Website: https://multisway.com/
 - Source code: https://github.com/StewardMelvinTang/Multisway
 - Developer: Melvin Tang (https://github.com/StewardMelvinTang)
