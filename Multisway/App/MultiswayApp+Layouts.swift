@@ -97,6 +97,12 @@ extension MultiswayApp {
             layoutEditor.makeKeyAndOrderFront(nil)
             return
         }
+        // It would take no clicks while an alert is open, and the features that stand still for it would do so in vain.
+        if let alert = NSApplication.shared.modalWindow {
+            NSSound.beep()
+            alert.orderFrontRegardless()
+            return
+        }
         let displays = WindowDisplay.connected
         let screens = NSScreen.screens
         guard let id = layoutDisplay, let display = displays.first(where: { $0.id == id }),
@@ -190,9 +196,12 @@ extension MultiswayApp {
 extension MultiswayApp {
     /// The right-click menu of a tab: Split Right, Split Below, Merge with … Zone.
     func showTabMenu(for id: WindowID, in zone: ZoneID, view: NSView, at point: NSPoint) {
+        // Asked for twice before the first answer came: only the last one opens.
+        let request = UUID()
+        tabMenuRequest = request
         windows.splitAvailability(id, in: zone, layout: displayLayouts, displays: WindowDisplay.connected) {
             [weak self, weak view] availability in
-            guard let self, let view, view.window?.isVisible == true else { return }
+            guard let self, let view, view.window?.isVisible == true, self.tabMenuRequest == request else { return }
             let menu = NSMenu()
             menu.autoenablesItems = false
             for side in ZoneSplitSide.allCases {
@@ -240,11 +249,15 @@ extension MultiswayApp {
             #if DEBUG
             if MenuProbe.enabled { menu.delegate = MenuProbe.shared }
             #endif
-            // The menu tracks modally; the stack bar and the divider grips hold still until it closes.
-            self.dividers.setTabMenuShowing(true)
-            self.stackBar.presentMenu(menu, at: point, in: view)
-            self.dividers.setTabMenuShowing(false)
-            self.refreshStackBar()
+            // The menu tracks modally; the stack bar and the divider grips hold still until it closes. Not from this
+            // block: it is on the main queue, which would stand still too.
+            MainLoop.openMenu { [weak self, weak view] in
+                guard let self, let view, view.window?.isVisible == true, self.tabMenuRequest == request else { return }
+                self.dividers.setTabMenuShowing(true)
+                self.stackBar.presentMenu(menu, at: point, in: view)
+                self.dividers.setTabMenuShowing(false)
+                self.refreshStackBar()
+            }
         }
     }
 

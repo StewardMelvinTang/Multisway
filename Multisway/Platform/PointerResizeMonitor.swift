@@ -12,6 +12,8 @@ import Carbon
 final class PointerResizeMonitor {
     private struct Pending {
         let token: UUID
+        let window: CGWindowID?
+        let since = ProcessInfo.processInfo.systemUptime
         var events: [CGEvent]
         var latest: CGPoint?
         var released = false
@@ -30,6 +32,7 @@ final class PointerResizeMonitor {
     private var resizeInFlight = false
     private lazy var keys = DragKeys("PointerResize keys") { [weak self] key, _ in
         guard key == kVK_Escape, let self else { return false }
+        if let pending = self.pending { self.drop(pending, because: "Escape") }
         self.cancel()
         return true
     }
@@ -59,7 +62,7 @@ final class PointerResizeMonitor {
 
     /// Stops any resize in progress and puts the window back.
     func cancel() {
-        if let pending { reject(pending.token) }
+        if let pending { reject(pending.token, because: "another press came first, or it was cancelled") }
         if let active {
             windows.finishPointerResize(active, cancelled: true)
             self.active = nil
@@ -96,7 +99,6 @@ final class PointerResizeMonitor {
         let point = event.location
         switch type {
         case .tapDisabledByTimeout:
-            EventAccess.timedOut("PointerResize")
             cancel()
             if allowed || ownsButton { tap?.turnOn() }
             return false
@@ -108,7 +110,13 @@ final class PointerResizeMonitor {
             ownsButton = false
             guard allowed, chord.matches(event.flags), AccessibilityPermission.isGranted, let sample = event.copy(),
                   WindowDisplay.connected.contains(where: { $0.usableBounds.contains(point) }) else { return false }
-            begin(sample, at: point, windowNumber: pressedWindow(at: point))
+            let window = pressedWindow(at: point)
+            // The desktop, a menu, or an app that is left alone: known without asking, so nothing has to wait.
+            guard let (_, pid, _) = windows.windowServerHit(at: point, hint: window),
+                  !AppExceptions.excludes(pid: pid, .pointer) else { return false }
+            let patience = FilterTap.patience(for: event)
+            guard patience > 0.05 else { return false }
+            begin(sample, at: point, windowNumber: window, patience: patience)
             return true
         case .rightMouseDragged:
             guard ownsButton else { return false }
@@ -136,13 +144,18 @@ final class PointerResizeMonitor {
         }
     }
 
-    private func begin(_ sample: CGEvent, at point: CGPoint, windowNumber: CGWindowID?) {
+    private func begin(_ sample: CGEvent, at point: CGPoint, windowNumber: CGWindowID?, patience: TimeInterval) {
         let token = UUID()
-        pending = Pending(token: token, events: [sample])
+        pending = Pending(token: token, window: windowNumber, events: [sample])
         ownsButton = true
-        windows.beginPointerResize(token, at: point, windowNumber: windowNumber) { [weak self] accepted in
+        windows.beginPointerResize(token, at: point, windowNumber: windowNumber, patience: patience) { [weak self] accepted in
             guard let self, let current = self.pending, current.token == token else { return }
-            guard accepted else { self.reject(token); return }
+            guard accepted else { self.reject(token, because: "nothing to resize there"); return }
+            // A drag with the left button that began meanwhile must not be cut off by this one.
+            guard !FilterTap.isOvertaken(sample, since: current.since) else {
+                self.drop(current, because: "by now another button is used")
+                return
+            }
             // Before `pending` goes, so the keys stay on.
             self.active = token
             self.pending = nil
@@ -155,23 +168,32 @@ final class PointerResizeMonitor {
                 self.finish(at: current.latest ?? point)
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(180)) { [weak self] in
-            self?.reject(token)
+        MainLoop.run(after: patience) { [weak self] in
+            self?.reject(token, because: "the app didn't answer in time")
         }
     }
 
+    /// Nobody gets the press any more, nor what still belongs to it.
+    private func drop(_ current: Pending, because reason: String) {
+        EventAccess.dropping("PointerResize", because: reason)
+        pending = nil
+        windows.finishPointerResize(current.token, cancelled: false)
+        ownsButton = !current.released
+    }
+
     /// Gives the held-back events to the app, as if Multisway had not been there.
-    private func reject(_ token: UUID) {
+    private func reject(_ token: UUID, because reason: String) {
         guard let current = pending, current.token == token else { return }
+        if let down = current.events.first, FilterTap.isOutdated(down, window: current.window, since: current.since) {
+            return drop(current, because: "\(reason), and by now something else is there")
+        }
         pending = nil
         // A late acceptance on the worker is cleared by this, which is queued after it.
         windows.finishPointerResize(token, cancelled: false)
         // If the button is still down, its remaining events now pass through untouched.
         ownsButton = false
-        for event in current.events {
-            EventAccess.posting("PointerResize replay", event.type, to: .cgSessionEventTap)
-            FilterTap.giveBack(event, replayTag: Self.replayTag)
-        }
+        EventAccess.givingBack("PointerResize", current.events, because: reason)
+        FilterTap.giveBack(current.events, replayTag: Self.replayTag)
     }
 
     private func flush() {

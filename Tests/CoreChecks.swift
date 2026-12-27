@@ -2651,9 +2651,8 @@ struct CoreChecks {
         // Why a press by the green button wasn't taken over; nothing to say about the other buttons.
         precondition(TitleBarClick.isLikelyGreenButton(at: CGPoint(x: 160, y: 114), frame: CGRect(x: 100, y: 100, width: 800, height: 600)))
         precondition(!TitleBarClick.isLikelyGreenButton(at: CGPoint(x: 114, y: 114), frame: CGRect(x: 100, y: 100, width: 800, height: 600)))
-        precondition(TitleBarClick.passReason(nil, likely: true) != nil && TitleBarClick.passReason(nil, likely: false) == nil)
-        precondition(TitleBarClick.passReason(hit("AXButton", "AXMinimizeButton"), likely: true) == nil)
-        precondition(TitleBarClick.passReason(hit("AXButton", "AXFullScreenButton", enabled: false), likely: true) == "the green button is disabled")
+        precondition(TitleBarClick.passReason(hit("AXButton", "AXMinimizeButton")) == nil)
+        precondition(TitleBarClick.passReason(hit("AXButton", "AXFullScreenButton", enabled: false)) == "the green button is disabled")
     }
 
     static func checkMaximizeToggle() {

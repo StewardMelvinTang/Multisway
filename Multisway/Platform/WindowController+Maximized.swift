@@ -377,37 +377,60 @@ extension WindowController {
 
     // MARK: Clicks on the title bar (Green button maximizes, Double-click title bar to maximize)
 
-    static let hitQueue = DispatchQueue(label: "com.multisway.title-bar-hit", qos: .userInteractive)
+    /// Concurrent: an app that hangs must not hold up the question to another one.
+    static let hitQueue = DispatchQueue(label: "com.multisway.title-bar-hit", qos: .userInteractive, attributes: .concurrent)
 
-    /// What is under a press at `point` (Quartz coordinates) in app `pid`'s window: asked of the app's own
-    /// element (the system-wide lookup can assert off the main thread), with short timeouts. Touches no state.
-    func titleBarHit(at point: CGPoint, pid: pid_t, completion: @escaping @MainActor @Sendable (TitleBarClick.Hit?) -> Void) {
-        // Its own queue: a placement waiting on the worker must not hold a click back past `holdLimit`. Reads only.
-        Self.hitQueue.async {
-            var result: TitleBarClick.Hit?
-            defer {
-                let hit = result
-                DispatchQueue.main.async { completion(hit) }
+    /// Counts the calls of `titleBarHit`. Only one press is asked about at a time, so nobody waits for an older one.
+    private static let newestHit = OSAllocatedUnfairLock(initialState: 0)
+
+    /// What is under a press at `point` (Quartz coordinates) in app `pid`'s window, and that window. An app that is too busy
+    /// to answer is asked again until `patience` is over.
+    func titleBarHit(at point: CGPoint, pid: pid_t, patience: TimeInterval,
+                     completion: @escaping @MainActor @Sendable (TitleBarClick.Hit?, Window?) -> Void) {
+        let deadline = DispatchTime.now() + patience - 0.02
+        let number = Self.newestHit.withLock { $0 += 1; return $0 }
+        @Sendable func ask(timeout: Float) {
+            let answers = AppAnswers(timeout: timeout, until: deadline)
+            let (hit, window) = titleBarHit(at: point, pid: pid, answers: answers)
+            if answers.isMissing, DispatchTime.now() < deadline, Self.newestHit.withLock({ $0 == number }) {
+                Self.hitQueue.asyncAfter(deadline: .now() + .milliseconds(20)) { ask(timeout: 0.15) }
+            } else {
+                // Half an answer is none: it could say that a window in full screen isn't.
+                let answer = answers.isMissing ? nil : hit
+                MainLoop.run { completion(answer, window) }
             }
-            guard self.permissionAvailable() else { return }
-            let app = AXUIElementCreateApplication(pid)
-            _ = AXUIElementSetMessagingTimeout(app, 0.06)
-            var found: AXUIElement?
-            guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &found) == .success,
-                  let element = found else { return }
-            _ = AXUIElementSetMessagingTimeout(element, 0.06)
-            var hit = TitleBarClick.Hit()
-            hit.role = self.attribute(element, kAXRoleAttribute, as: String.self)
-            hit.subrole = self.attribute(element, kAXSubroleAttribute, as: String.self)
-            hit.enabled = self.attribute(element, kAXEnabledAttribute, as: Bool.self) ?? true
-            let window = hit.role == kAXWindowRole ? element : self.attribute(element, kAXWindowAttribute, as: AXUIElement.self)
-            if let window {
-                _ = AXUIElementSetMessagingTimeout(window, 0.06)
-                hit.windowSubrole = self.attribute(window, kAXSubroleAttribute, as: String.self)
-                hit.windowIsFullScreen = self.attribute(window, "AXFullScreen", as: Bool.self) == true
-            }
-            result = hit
         }
+        // Its own queue: a placement waiting on the worker must not hold a click back.
+        Self.hitQueue.async { ask(timeout: 0.06) }
+    }
+
+    /// Asked once, of the app's own element (the system-wide lookup can assert off the main thread). Touches no state.
+    private func titleBarHit(at point: CGPoint, pid: pid_t, answers: AppAnswers) -> (TitleBarClick.Hit?, Window?) {
+        guard permissionAvailable() else { return (nil, nil) }
+        let app = AXUIElementCreateApplication(pid)
+        let timeout = answers.timeout
+        _ = AXUIElementSetMessagingTimeout(app, timeout)
+        var found: AXUIElement?
+        let error = AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &found)
+        answers.note(error)
+        guard error == .success, let element = found else { return (nil, nil) }
+        _ = AXUIElementSetMessagingTimeout(element, timeout)
+        var hit = TitleBarClick.Hit()
+        hit.role = attribute(element, kAXRoleAttribute, as: String.self, answers: answers)
+        hit.subrole = attribute(element, kAXSubroleAttribute, as: String.self, answers: answers)
+        hit.enabled = attribute(element, kAXEnabledAttribute, as: Bool.self, answers: answers) ?? true
+        let window = hit.role == kAXWindowRole ? element : attribute(element, kAXWindowAttribute, as: AXUIElement.self, answers: answers)
+        if let window {
+            _ = AXUIElementSetMessagingTimeout(window, timeout)
+            hit.windowSubrole = attribute(window, kAXSubroleAttribute, as: String.self, answers: answers)
+            hit.windowIsFullScreen = attribute(window, "AXFullScreen", as: Bool.self, answers: answers) == true
+        }
+        if let subrole = hit.subrole, TitleBarClick.greenButtonSubroles.contains(subrole) {
+            // The answer is there already. This may not cost it its time.
+            _ = AXUIElementSetMessagingTimeout(element, 0.05)
+            hit.frame = frame(ofButton: element)
+        }
+        return (hit, window.map { Window(pid: pid, element: $0) })
     }
 
     /// For the log: the app whose window's green button probably lies at `point` when the press landed on something above it
@@ -430,16 +453,16 @@ extension WindowController {
         }
     }
 
-    /// The click the tap took over: maximize the window under `point` through the same command as ⌃⌥↩
-    /// (`toggleMaximize`), or take it to native full screen (⌥-click on the green button). The window comes forward
-    /// too, as a click on it would bring it.
+    /// The click the tap took over: maximize `target` through the same command as ⌃⌥↩ (`toggleMaximize`), or take it to
+    /// native full screen (⌥-click on the green button). The window comes forward too, as a click on it would bring it.
     /// `fps`: the refresh rate of the screen the click is on (`refreshRate(at:)`): the animation writes at most that often.
-    func performTitleBarClick(_ verdict: TitleBarClick.Verdict, at point: CGPoint, pid: pid_t, layout: DisplayLayouts,
+    func performTitleBarClick(_ verdict: TitleBarClick.Verdict, on target: Window, layout: DisplayLayouts,
                               displays: [WindowDisplay], fps: Int) {
         let (revision, motionRevision) = displayState.withLock {
             $0.inputRevision += 1
             return ($0.revision, $0.inputRevision)
         }
+        let pid = target.pid
         queue.async {
             self.focusGeneration += 1
             self.commandDisplayRevision = revision
@@ -453,21 +476,13 @@ extension WindowController {
                 self.settledDisplays = displays
                 self.settledLayouts = layout
             }
-            let app = AXUIElementCreateApplication(pid)
-            _ = AXUIElementSetMessagingTimeout(app, 0.25)
-            var found: AXUIElement?
-            guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &found) == .success,
-                  let element = found,
-                  let windowElement = self.attribute(element, kAXRoleAttribute, as: String.self) == kAXWindowRole
-                    ? element : self.attribute(element, kAXWindowAttribute, as: AXUIElement.self) else {
-                return failed("the app didn't give its window")
-            }
+            _ = AXUIElementSetMessagingTimeout(target.element, 0.25)
             switch verdict {
             case .fullScreen:
-                _ = AXUIElementSetAttributeValue(windowElement, "AXFullScreen" as CFString, kCFBooleanTrue)
+                _ = AXUIElementSetAttributeValue(target.element, "AXFullScreen" as CFString, kCFBooleanTrue)
                 self.log.notice("Title bar: ⌥-click on the green button of pid \(pid, privacy: .public)'s window: native full screen")
             case .maximize:
-                guard let window = self.standardWindow(windowElement, pid: pid) else { return failed("not a standard window") }
+                guard let window = self.standardWindow(target.element, pid: pid) else { return failed("not a standard window") }
                 // In front first, so the change (animated, with that option on) is seen.
                 _ = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
                 _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)

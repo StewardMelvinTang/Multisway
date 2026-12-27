@@ -19,28 +19,20 @@ struct PointerResizeTarget {
 // The window is resized live; a snapped window that ends up a different size leaves stack switching
 // until it returns to its zone's frame, exactly as after a native edge resize.
 extension WindowController {
-    func beginPointerResize(_ token: UUID, at point: CGPoint, windowNumber: CGWindowID?,
+    func beginPointerResize(_ token: UUID, at point: CGPoint, windowNumber: CGWindowID?, patience: TimeInterval,
                             completion: @escaping @MainActor @Sendable (Bool) -> Void) {
-        let deadline = DispatchTime.now() + .milliseconds(165)
         let revision = displayState.withLock {
             $0.inputRevision += 1
             return $0.revision
         }
-        queue.async {
+        findHeldWindow(token, at: point, windowNumber: windowNumber, patience: patience, revision: revision,
+                       settable: kAXSizeAttribute) { held in
             var accepted = false
             defer {
                 let result = accepted
-                DispatchQueue.main.async { completion(result) }
+                MainLoop.run { completion(result) }
             }
-            guard DispatchTime.now() < deadline, self.displaysAreReady,
-                  self.displayState.withLock({ $0.revision == revision }), self.permissionAvailable(),
-                  let (_, pid, frame) = self.windowServerHit(at: point, hint: windowNumber), frame.contains(point),
-                  !AppExceptions.excludes(pid: pid, .pointer),
-                  let (window, original) = self.windowForDrag(server: (pid, frame), deadline: deadline),
-                  DispatchTime.now() < deadline else { return }
-            var resizable = DarwinBoolean(false)
-            guard AXUIElementIsAttributeSettable(window.element, kAXSizeAttribute as CFString, &resizable) == .success,
-                  resizable.boolValue else { return }
+            guard let (window, _, original) = held else { return }
             if let previous = self.dragTarget { self.clearDrag(previous.token) }
             if let previous = self.nativeDrag { self.clearDrag(previous.token) }
             self.focusGeneration += 1
@@ -59,7 +51,7 @@ extension WindowController {
             var written = false
             defer {
                 let result = written
-                DispatchQueue.main.async { completion(result) }
+                MainLoop.run { completion(result) }
             }
             guard var target = self.pointerResize, target.token == token,
                   target.revision == self.displayState.withLock({ $0.revision }), self.permissionAvailable() else { return }
@@ -86,6 +78,7 @@ extension WindowController {
     /// Ends the resize. `cancelled` (Escape) puts the window back at the frame it had when it was grabbed.
     func finishPointerResize(_ token: UUID, cancelled: Bool) {
         queue.async {
+            if self.heldPress == token { self.heldPress = nil }
             guard let target = self.pointerResize, target.token == token else { return }
             self.pointerResize = nil
             self.commandDisplayRevision = target.revision

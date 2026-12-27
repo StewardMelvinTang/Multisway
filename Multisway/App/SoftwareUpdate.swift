@@ -22,7 +22,7 @@ final class SoftwareUpdate: NSObject {
     private(set) var unavailableReason: String?
 
     #if SPARKLE
-    private var controller: SPUStandardUpdaterController?
+    private var updater: SPUUpdater?
     #endif
 
     /// True in builds that include Sparkle (Debug and Release), whether or not it is configured.
@@ -37,7 +37,7 @@ final class SoftwareUpdate: NSObject {
     /// True once the updater has started with a valid feed and key.
     var isRunning: Bool {
         #if SPARKLE
-        controller != nil
+        updater != nil
         #else
         false
         #endif
@@ -46,7 +46,7 @@ final class SoftwareUpdate: NSObject {
     /// False while a check or an update is already in progress, or when the updater isn't running.
     var canCheckForUpdates: Bool {
         #if SPARKLE
-        controller?.updater.canCheckForUpdates ?? false
+        updater?.canCheckForUpdates ?? false
         #else
         false
         #endif
@@ -56,14 +56,14 @@ final class SoftwareUpdate: NSObject {
     var automaticallyChecksForUpdates: Bool {
         get {
             #if SPARKLE
-            controller?.updater.automaticallyChecksForUpdates ?? false
+            updater?.automaticallyChecksForUpdates ?? false
             #else
             false
             #endif
         }
         set {
             #if SPARKLE
-            controller?.updater.automaticallyChecksForUpdates = newValue
+            updater?.automaticallyChecksForUpdates = newValue
             #endif
         }
     }
@@ -71,7 +71,7 @@ final class SoftwareUpdate: NSObject {
     /// Starts the updater once, at launch. Does nothing without Sparkle or without a feed.
     func start() {
         #if SPARKLE
-        guard controller == nil else { return }
+        guard updater == nil else { return }
         let info = Bundle.main.infoDictionary ?? [:]
         switch UpdateConfiguration.validate(feedURL: info["SUFeedURL"] as? String,
                                             publicKey: info["SUPublicEDKey"] as? String) {
@@ -79,11 +79,11 @@ final class SoftwareUpdate: NSObject {
             unavailableReason = problem.explanation
             Self.log.info("Updater not started: \(String(describing: problem), privacy: .public)")
         case .success:
-            let controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil,
-                                                          userDriverDelegate: self)
+            let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main,
+                                     userDriver: UpdateWindows(hostBundle: .main, delegate: self), delegate: self)
             do {
-                try controller.updater.start()
-                self.controller = controller
+                try updater.start()
+                self.updater = updater
                 unavailableReason = nil
             } catch {
                 unavailableReason = "The updater couldn’t start."
@@ -97,18 +97,68 @@ final class SoftwareUpdate: NSObject {
 
     @objc func checkForUpdates(_ sender: Any?) {
         #if SPARKLE
-        guard let controller else { return }
+        guard let updater else { return }
         // A menu bar app is never frontmost on its own; bring Sparkle's window forward with it.
         NSApplication.shared.activate()
-        controller.checkForUpdates(sender)
+        updater.checkForUpdates()
         #endif
     }
 }
 
 #if SPARKLE
+extension SoftwareUpdate: SPUUpdaterDelegate {
+    /// Now macOS asks for an administrator's password if this user may not replace the app. Sparkle waits for it on the main
+    /// thread, and every click would wait too.
+    func updater(_ updater: SPUUpdater, willExtractUpdate item: SUAppcastItem) {
+        // Sparkle asks if the app or its folder can't be written to, and if the app belongs to somebody else.
+        let app = Bundle.main.bundleURL, files = FileManager.default
+        let isWritable = [app, app.deletingLastPathComponent()].allSatisfy { files.isWritableFile(atPath: $0.path) }
+        let owner = try? files.attributesOfItem(atPath: app.path)[.ownerAccountID] as? uid_t
+        if !isWritable || owner != getuid() { FilterTap.rest() }
+    }
+}
+
 extension SoftwareUpdate: SPUStandardUserDriverDelegate {
     /// Multisway is a menu bar app (LSUIElement). Sparkle then shows a scheduled update without taking
     /// the focus from the app in use, instead of warning that a background app should handle it.
     nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
+}
+
+/// Sparkle's own windows. Three of its messages are alerts with a loop of their own, which Sparkle opens from the main
+/// queue: an error, no newer version, and an update installed without a restart. While one of them waited for its OK,
+/// the rest of Multisway would stand still (`MainLoop`).
+final class UpdateWindows: SPUStandardUserDriver {
+    override func showUpdaterError(_ error: any Error, acknowledgement: @escaping () -> Void) {
+        showAlert { super.showUpdaterError(error, acknowledgement: acknowledgement) }
+    }
+
+    override func showUpdateNotFoundWithError(_ error: any Error, acknowledgement: @escaping () -> Void) {
+        // If this Mac or its macOS is too old for the newest version, there is a button that opens the website.
+        let reason = (error as NSError).userInfo[SPUNoUpdateFoundReasonKey] as? NSNumber
+        let mayOpenPage = reason.map { $0.int32Value >= SPUNoUpdateFoundReason.systemIsTooOld.rawValue } ?? false
+        showAlert(handsBackFocus: !mayOpenPage) { super.showUpdateNotFoundWithError(error, acknowledgement: acknowledgement) }
+    }
+
+    override func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
+        // After a restart there is no message.
+        guard !relaunched else { return super.showUpdateInstalledAndRelaunched(relaunched, acknowledgement: acknowledgement) }
+        showAlert { super.showUpdateInstalledAndRelaunched(relaunched, acknowledgement: acknowledgement) }
+    }
+
+    private func showAlert(handsBackFocus: Bool = true, _ alert: @escaping () -> Void) {
+        nonisolated(unsafe) let alert = alert
+        MainLoop.openAlert {
+            // The answer to a click some seconds ago. Whoever has gone on in another app or on another Space still sees it in
+            // front of everything, but goes on typing there.
+            MainLoop.run(after: 0) {
+                let app = NSApplication.shared, window = app.modalWindow
+                if app.isHidden { app.unhideWithoutActivation() }
+                window?.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+                window?.orderFrontRegardless()
+            }
+            alert()
+            if handsBackFocus { (NSApplication.shared.delegate as? MultiswayApp)?.handBackFocus() }
+        }
+    }
 }
 #endif

@@ -422,6 +422,7 @@ final class ZoneDividers {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hidesOnDeactivate = false
+        panel.worksWhenModal = true
         panel.hasShadow = false
         panel.acceptsMouseMovedEvents = automatic
         panel.collectionBehavior = [.transient, .ignoresCycle]

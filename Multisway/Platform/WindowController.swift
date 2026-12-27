@@ -150,7 +150,8 @@ enum WindowCommand: Sendable {
 // Members are module-internal so those files can share them; treat everything below the
 // public entry points as queue-confined: only touch it from `queue`.
 final class WindowController: @unchecked Sendable {
-    struct Window {
+    /// (macOS allows an element to be used on any thread.)
+    struct Window: @unchecked Sendable {
         let pid: pid_t
         let element: AXUIElement
 
@@ -218,6 +219,8 @@ final class WindowController: @unchecked Sendable {
     /// worked out: from the release on it no longer holds anything back.
     var nativeDragReleased: UUID?
     var edgeResize: EdgeResize?
+    /// The newest press with the hold keys, until nobody wants its window any more (`findHeldWindow`).
+    var heldPress: UUID?
     var focusGeneration = 0
     struct DisplayState {
         var revision = 0

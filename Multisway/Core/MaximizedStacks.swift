@@ -218,6 +218,8 @@ enum TitleBarClick {
         var windowIsFullScreen = false
         /// The element's AXEnabled (a disabled green button: a window that can't be resized).
         var enabled = true
+        /// Where the element is, only for a green button.
+        var frame: CGRect?
     }
 
     enum Verdict: Equatable, Sendable {
@@ -243,9 +245,8 @@ enum TitleBarClick {
     }
 
     /// Why a press that `verdict` passes on wasn't taken over, for the log. Nil when there is nothing to explain: it
-    /// was on something else (the close button, a toolbar). `likely`: `isLikelyGreenButton`.
-    static func passReason(_ hit: Hit?, likely: Bool) -> String? {
-        guard let hit else { return likely ? "the app didn't say what is under the pointer" : nil }
+    /// was on something else (the close button, a toolbar).
+    static func passReason(_ hit: Hit) -> String? {
         guard let subrole = hit.subrole, greenButtonSubroles.contains(subrole) else { return nil }
         if hit.windowIsFullScreen { return "the window is in full screen" }
         if !hit.enabled { return "the green button is disabled" }

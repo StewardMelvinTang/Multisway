@@ -113,32 +113,58 @@ extension WindowController {
         }
     }
 
-    func beginPointerMove(_ token: UUID, at point: CGPoint, windowNumber: CGWindowID?,
+    /// The window under a press with the hold keys: its number, and its frame.
+    typealias HeldWindow = (window: Window, number: CGWindowID, frame: CGRect)
+
+    /// Looks for the window under a held press whose `attribute` other apps may set, on `queue`. `found` runs there too,
+    /// with nil when there is none.
+    ///
+    /// An app that is too busy to answer is asked again, as long as the press may be held (`patience`) and somebody still
+    /// wants it (`heldPress`). A clear no ends it at once, so the app gets its click back without delay.
+    func findHeldWindow(_ token: UUID, at point: CGPoint, windowNumber: CGWindowID?, patience: TimeInterval, revision: Int,
+                        settable attribute: String, found: @escaping @Sendable (HeldWindow?) -> Void) {
+        // The monitor gives the press back when its own time is up. This has to be over a little earlier.
+        let deadline = DispatchTime.now() + patience - 0.02
+        @Sendable func look(timeout: Float) {
+            // Only the window that was pressed: if it is gone by now, the one behind it isn't meant.
+            guard self.heldPress == token, DispatchTime.now() < deadline, self.displaysAreReady,
+                  self.displayState.withLock({ $0.revision == revision }), self.permissionAvailable(),
+                  let (number, pid, frame) = self.windowServerHit(at: point, hint: windowNumber), frame.contains(point),
+                  windowNumber == nil || number == windowNumber,
+                  !AppExceptions.excludes(pid: pid, .pointer) else { return found(nil) }
+            let answers = AppAnswers(timeout: timeout, until: deadline)
+            if let (window, original) = self.windowForDrag(server: (pid, frame), deadline: deadline, answers: answers) {
+                var settable = DarwinBoolean(false)
+                let error = AXUIElementIsAttributeSettable(window.element, attribute as CFString, &settable)
+                answers.note(error)
+                if error == .success, DispatchTime.now() < deadline { return found(settable.boolValue ? (window, number, original) : nil) }
+            }
+            guard answers.isMissing else { return found(nil) }
+            self.queue.asyncAfter(deadline: .now() + .milliseconds(20)) { look(timeout: 0.15) }
+        }
+        queue.async {
+            self.heldPress = token
+            look(timeout: 0.045)
+        }
+    }
+
+    func beginPointerMove(_ token: UUID, at point: CGPoint, windowNumber: CGWindowID?, patience: TimeInterval,
                           completion: @escaping @MainActor @Sendable (Bool) -> Void) {
-        let deadline = DispatchTime.now() + .milliseconds(165)
         let (revision, motionRevision) = displayState.withLock {
             $0.inputRevision += 1
             return ($0.revision, $0.inputRevision)
         }
-        queue.async {
+        findHeldWindow(token, at: point, windowNumber: windowNumber, patience: patience, revision: revision,
+                       settable: kAXPositionAttribute) { held in
             var accepted = false
             defer {
                 let result = accepted
-                DispatchQueue.main.async { completion(result) }
+                MainLoop.run { completion(result) }
             }
-            guard DispatchTime.now() < deadline, self.displaysAreReady,
-                  self.displayState.withLock({ $0.revision == revision }), self.permissionAvailable(),
-                  let (number, pid, frame) = self.windowServerHit(at: point, hint: windowNumber), frame.contains(point),
-                  !AppExceptions.excludes(pid: pid, .pointer),
-                  let (window, original) = self.windowForDrag(server: (pid, frame), deadline: deadline),
-                  DispatchTime.now() < deadline else { return }
-            var movable = DarwinBoolean(false)
-            guard AXUIElementIsAttributeSettable(window.element, kAXPositionAttribute as CFString, &movable) == .success,
-                  movable.boolValue, DispatchTime.now() < deadline else { return }
+            guard let (window, number, original) = held else { return }
             if let previous = self.dragTarget { self.clearDrag(previous.token) }
             if let previous = self.nativeDrag { self.clearDrag(previous.token) }
-            guard DispatchTime.now() < deadline,
-                  self.displayState.withLock({ $0.revision == revision && $0.ready }) else { return }
+            guard self.displayState.withLock({ $0.revision == revision && $0.ready }) else { return }
             self.focusGeneration += 1
             _ = AXUIElementSetMessagingTimeout(window.element, 0.075)
             let member = self.id(for: window).flatMap(self.stacks.member)
@@ -155,7 +181,7 @@ extension WindowController {
             let moved = self.currentDrag(token).map {
                 self.setPosition($0.gesture.movedOrigin(at: point), of: $0.window)
             } ?? false
-            DispatchQueue.main.async { completion(moved) }
+            MainLoop.run { completion(moved) }
         }
     }
 
@@ -286,6 +312,7 @@ extension WindowController {
 
     func cancelDrag(_ token: UUID) {
         queue.async {
+            if self.heldPress == token { self.heldPress = nil }
             if self.edgeResize?.token == token {
                 self.applyEdgeResize(token, finished: true, cancelled: true)
             }

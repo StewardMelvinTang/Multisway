@@ -126,7 +126,8 @@ enum EventAccess {
     }
 
     /// Called by the filtering taps for every event. macOS holds an event (and every event after it, the
-    /// pointer's moves included) until the tap answers; one answered late is logged, at most every 2 s.
+    /// pointer's moves included) until the tap answers; one answered late is logged, at most every 2 s. One with a mark
+    /// was kept and sent again by Multisway or another tool: it is late, but the pointer didn't wait for it.
     static func answered(_ name: String, _ type: CGEventType, _ event: CGEvent) {
         let now = DispatchTime.now().uptimeNanoseconds
         guard event.timestamp > 0, now > event.timestamp else { return }
@@ -135,7 +136,8 @@ enum EventAccess {
         let time = ProcessInfo.processInfo.systemUptime
         guard time - (lastLate[name] ?? 0) >= 2 else { return }
         lastLate[name] = time
-        log.notice("Tap \(name, privacy: .public): type \(type.rawValue, privacy: .public) answered \(Int(late), privacy: .public) ms after it happened; the pointer waited that long")
+        let why = event.getIntegerValueField(.eventSourceUserData) == 0 ? "the pointer waited that long" : "it was kept and sent again"
+        log.notice("Tap \(name, privacy: .public): type \(type.rawValue, privacy: .public) answered \(Int(late), privacy: .public) ms after it happened; \(why, privacy: .public)")
     }
     private static var lastLate: [String: Double] = [:]
 
@@ -147,6 +149,17 @@ enum EventAccess {
     /// Called before every `CGEvent.post`. The post itself reports nothing back.
     static func posting(_ name: String, _ type: CGEventType, to location: CGEventTapLocation) {
         log.notice("Post \(name, privacy: .public): type \(type.rawValue, privacy: .public) to \(location == .cghidEventTap ? "HID" : "session", privacy: .public); post=\(CGPreflightPostEventAccess(), privacy: .public)")
+    }
+
+    /// Called when a tap gives back what it kept from the apps.
+    static func givingBack(_ name: String, _ events: [CGEvent], because reason: String) {
+        let types = events.map { String($0.type.rawValue) }.joined(separator: ", ")
+        log.notice("Tap \(name, privacy: .public): gives back type \(types, privacy: .public): \(reason, privacy: .public)")
+    }
+
+    /// Called when a press that a tap kept goes to nobody.
+    static func dropping(_ name: String, because reason: String) {
+        log.notice("Tap \(name, privacy: .public): drops the press it kept: \(reason, privacy: .public)")
     }
 
     /// Called when a tap sees an event Multisway posted itself (by its tag): proof that the post arrived.

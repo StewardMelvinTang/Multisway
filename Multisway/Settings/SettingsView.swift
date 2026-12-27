@@ -705,7 +705,7 @@ private struct AddAppMenu: View {
                     }
                 }
                 Divider()
-                Button("Choose…", action: choose)
+                Button("Choose…") { MainLoop.openAlert(choose) }
             }
             .fixedSize()
         }

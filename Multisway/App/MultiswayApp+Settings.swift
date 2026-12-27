@@ -171,6 +171,13 @@ extension MultiswayApp {
         }
     }
 
+    /// After an alert that no window of Multisway's stands behind: the app that was in front before gets the focus back.
+    func handBackFocus() {
+        guard NSApplication.shared.isActive, settingsWindow == nil, onboardingWindow == nil, layoutEditor == nil,
+              let pid = lastExternalPID else { return }
+        AppActivation.bringForward(pid)
+    }
+
     /// The menu bar shown while Settings is open: Multisway (About, Settings…, Hide, Quit), Edit and Window.
     static func mainMenu(target: MultiswayApp) -> NSMenu {
         let main = NSMenu()
