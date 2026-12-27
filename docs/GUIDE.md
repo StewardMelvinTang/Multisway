@@ -250,7 +250,7 @@ While Settings or the welcome screen is open, Multisway also shows in the Dock a
 
 If you turn off **General → Show in menu bar**, shortcuts, snapping and stacks keep working. Open Multisway again from Finder, Spotlight or Launchpad to get Settings back.
 
-The welcome screen appears the first time Multisway runs. Its animated tour shows snapping, stacking and switching, resizing neighbouring windows together by dragging a divider, and the tab bar (with the pill's switch button and **Settings → Window Stacks**). It then asks for [the permission](#the-permission) and lets you pick a starting layout. With Reduce Motion on, the tour shows a still frame. It comes back after **Settings → About → Reset Multisway…**.
+The welcome screen appears the first time Multisway runs, and again after **Settings → About → Reset Multisway…**. It is one sheet with five pages that slides from page to page: a greeting, a tour, [the permission](#the-permission), a starting layout (Equal Halves is chosen), and three things to remember with **Open at login**. The tour shows how to snap, stack and switch windows, move one by its tab, resize both sides at once, and turn the pill into a tab bar. A click on a step below the picture goes there. The welcome screen is light on every Mac. With Reduce Motion on, the pages change at once and the tour shows a still picture for each step.
 
 ## Create and resize layouts
 

@@ -341,6 +341,30 @@ struct CoreChecks {
         precondition(loaded.selected == edited)
         precondition(loaded.layouts.map { $0.id } == WindowLayout.presets.map { $0.id } + [edited.id])
         precondition(LayoutLibrary.restore(from: nil, legacyName: WindowLayout.wideRight.name).selected == .wideRight)
+        // The welcome screen draws every built-in layout as three columns with two parts each.
+        for layout in WindowLayout.presets {
+            let shape = LayoutShape(layout), cells = zip(shape.cells, shape.numbers).filter { $0.1 != nil }
+            precondition(cells.count == layout.zones.count, layout.name)
+            for (zone, cell) in zip(layout.zones, cells) {
+                precondition(abs(zone.frame.minX - cell.0.minX * 1000) < 1.5 && abs(zone.frame.minY - cell.0.minY * 1000) < 1.5
+                    && abs(zone.frame.width - cell.0.width * 1000) < 1.5 && abs(zone.frame.height - cell.0.height * 1000) < 1.5, layout.name)
+            }
+            // On the way to any other one the zones fill the picture, without a gap and without lying on each other.
+            for other in WindowLayout.presets {
+                let way = shape.path(to: LayoutShape(other))
+                for step in 0...4 {
+                    let cells = way.from.mixed(with: way.to, Double(step) / 4).cells
+                    precondition(cells.allSatisfy { $0.width > -0.001 && $0.height > -0.001 })
+                    precondition(abs(cells.reduce(0) { $0 + $1.width * $1.height } - 1) < 0.000001)
+                }
+            }
+        }
+        // One that somebody has changed is shown as it was, if it can't be drawn like that.
+        var changed = WindowLayout.halves
+        changed.root = changed.root.replacingZone("left", axis: .rows)
+        precondition(LayoutShape(changed).numbers.compactMap { $0 }.count == 3)
+        changed.root = changed.root.replacingZone("left", axis: .rows)
+        precondition(LayoutShape(changed) == LayoutShape(.halves))
         // The first start, and the one after Reset Multisway: Equal Halves on every display.
         precondition(LayoutLibrary.restore(from: nil).selected == .halves)
         precondition(WorkspaceLibrary.restore(from: nil).layouts(in: .restore(from: nil)).layout(for: "any display") == .halves)

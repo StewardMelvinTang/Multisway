@@ -159,6 +159,14 @@ Settings refresh (December 27, 2026, `feature/settings-refresh`): short explanat
 - The app icons in the pictures are our own drawings. The marks of GitHub, YouTube and Instagram on the About page come from Simple Icons (CC0 1.0). They belong to their owners and lead only to our own pages there.
 - Reset (`MultiswayApp+Reset.swift`) deletes the whole settings domain as the last thing before Multisway quits, and a small shell command opens it again. Everything Multisway stores has to stay in that domain, or reset has to learn about it. A Debug build has the same domain as the installed copy: don't press the button there.
 
+Welcome screen (December 27, 2026, `feature/welcome-screen`): one drawn sheet with five pages side by side on a grid of 41 pt (`OnboardingView`). It slides, and the footer stands still. What to know before changing it:
+- All five pages exist all the time. Those out of sight are disabled and hidden from VoiceOver. Nothing runs in them: the tour's clock goes only while its page is in place and the window can be seen (`TourPage.runs`), and macOS is asked about the permission once a second only on the page for it.
+- `TourScene(at:)` turns the script's time into positions, `TourStage` draws them. A click on a step mixes the scene it leaves with the one it goes to, so nothing jumps.
+- `LayoutShape` describes a layout with five numbers. So one built-in layout can turn into another without zones lying on each other. A new one that isn't built like that needs another picture. CoreChecks notices it.
+- On the pages for the permission and the end the blue button means something new. Until the page has arrived it does nothing, so a double click on Continue opens nothing.
+- The Shift key on the last page goes down with the real one from macOS 15 on.
+- Colors are the website's (`Sheet`). The window is light on every Mac.
+
 Event taps (December 27, 2026): every tap that can keep clicks or keys from the apps is a `FilterTap`. macOS passes events through such a tap one by one and waits for each answer. What to know before changing it (measured on macOS 27.3):
 - End a tap with `FilterTap.end`. It waits until no event is in the tap, then switches it off, then removes it. Switched off too early, the next event overtakes one that still waits. Removed too early, the waiting one is lost. That happened to a click now and then when the green button's tap was made anew. Until it is gone the tap still asks its monitor, so a stopped monitor has to let everything through.
 - Give a held press back with `FilterTap.giveBack`. What was already on its way goes behind it. Otherwise a release that waits in the tap reaches the app before its press, and the app thinks the button is still down.

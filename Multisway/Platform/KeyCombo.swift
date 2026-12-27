@@ -41,13 +41,12 @@ struct KeyCombo: Codable, Hashable, Sendable {
         self.modifiers = modifiers
     }
 
-    var displayString: String {
-        var text = ""
-        if modifiers & UInt32(controlKey) != 0 { text += "⌃" }
-        if modifiers & UInt32(optionKey) != 0 { text += "⌥" }
-        if modifiers & UInt32(shiftKey) != 0 { text += "⇧" }
-        if modifiers & UInt32(cmdKey) != 0 { text += "⌘" }
-        return text + Self.keyName(Int(keyCode))
+    var displayString: String { parts.joined() }
+
+    /// The keys one by one: ⌃, ⌥, E.
+    var parts: [String] {
+        let held = [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")].filter { modifiers & UInt32($0.0) != 0 }
+        return held.map(\.1) + [Self.keyName(Int(keyCode))]
     }
 
     private static let functionKeys: Set<Int> = [kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8,
