@@ -7,7 +7,10 @@
 - Platform: macOS (a native Mac app, built in Swift 6, SwiftUI and AppKit, with no third-party dependencies).
 - Price and license: free and open source, under the Apache License 2.0. All of the code is on GitHub.
 - Status: not released yet. A private beta comes first; people join the waitlist on the website. Anyone with Xcode 27.3 or later can build it from the source code today.
-- Permission: macOS asks for your OK before an app can move other apps' windows. From macOS 27.3 this is called System & App Protection Override, on macOS 27.0 to 27.2 Device Control and Data Access, and on older versions Accessibility.
+- Permission: Multisway needs your permission to move and resize windows. It opens System Settings for you and shows you where to click. The setting has a different name depending on your macOS version:
+  - macOS 27.3 or later: System & App Protection Override
+  - macOS 27.0 to 27.2: Device Control and Data Access
+  - macOS 26 or earlier: Accessibility
 - Privacy: no account and no analytics. It goes online only for updates. It doesn’t read your photos, messages, mail or passwords.
 - Website: https://multisway.com/
 - Source code: https://github.com/StewardMelvinTang/Multisway

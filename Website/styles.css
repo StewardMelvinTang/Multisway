@@ -2008,6 +2008,12 @@ img, video, svg, canvas, .player, .clip { -webkit-user-drag: none; }
 
 .faq-answer p:not(:last-child) { padding-bottom: 0.7em; }
 
+/* A list under an answer: a small dot in the page's blue, and a long line goes on under its own words. */
+.faq-answer ul { display: grid; gap: 0.35em; max-width: 40rem; padding: 0 48px 26px 0; color: var(--muted); font-size: 18px; }
+.faq-answer li { position: relative; padding-left: 20px; }
+.faq-answer li::before { content: ""; position: absolute; left: 3px; top: calc(0.5lh - 3px); width: 6px; height: 6px; border-radius: 50%; background: var(--head); }
+.faq-answer strong { color: var(--text); font-weight: 600; }
+
 @media (max-width: 960px) {
   #faq .container { grid-template-columns: minmax(0, 1fr); }
   #faq .section-head { position: static; }
@@ -2015,7 +2021,7 @@ img, video, svg, canvas, .player, .clip { -webkit-user-drag: none; }
 
 @media (max-width: 520px) {
   .faq summary { padding-block: 18px; font-size: 18px; }
-  .faq-answer p { padding-right: 8px; font-size: 17px; }
+  .faq-answer :is(p, ul) { padding-right: 8px; font-size: 17px; }
 }
 
 /* The privacy page and the 404 page: one readable column of short sections. */
