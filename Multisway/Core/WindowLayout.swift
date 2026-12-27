@@ -90,6 +90,42 @@ indirect enum ZoneNode: Equatable, Codable, Sendable {
         }
     }
 
+    /// What the zones are called, in the order of `leaves`. A name goes by the edges of the screen that the zone touches,
+    /// however the layout was put together. One that lies between others is in the center (columns) or in the middle (rows).
+    var titles: [String] {
+        // The splits around each zone, from the outside in, and on which side of each it is.
+        typealias Side = (axis: SplitAxis, isFirst: Bool)
+        var places: [[Side]] = []
+        func visit(_ node: ZoneNode, _ place: [Side]) {
+            guard case .split(_, let axis, _, let first, let second) = node else { return places.append(place) }
+            visit(first, place + [(axis, true)])
+            visit(second, place + [(axis, false)])
+        }
+        visit(self, [])
+        func word(_ place: [Side], _ axis: SplitAxis, _ first: String, _ between: String, _ last: String) -> String? {
+            let sides = Set(place.filter { $0.axis == axis }.map(\.isFirst))
+            return sides.count == 2 ? between : sides.first.map { $0 ? first : last }
+        }
+        let names = places.map { place in
+            let words = [word(place, .rows, "Upper", "Middle", "Lower"), word(place, .columns, "Left", "Center", "Right")]
+            return words.allSatisfy { $0 == nil } ? "Full" : words.compactMap { $0 }.joined(separator: " ")
+        }
+        guard Set(names).count < names.count else { return names }
+        // Several lie between others, for example in four columns. Their order tells them apart.
+        return names.enumerated().map { index, name in
+            let alike = names.indices.filter { names[$0] == name }
+            guard alike.count > 1, let number = alike.firstIndex(of: index) else { return name }
+            // The split between each one and the next.
+            let axes = zip(alike, alike.dropFirst()).compactMap { one, next in
+                zip(places[one], places[next]).first { $0 != $1 }?.0.axis
+            }
+            guard alike.count <= 3, Set(axes).count == 1 else { return "\(name) \(number + 1)" }
+            let isFirst = number == 0, isLast = number == alike.count - 1
+            guard isFirst || isLast else { return name }
+            return axes[0] == .columns ? "\(name) \(isFirst ? "Left" : "Right")" : "\(isFirst ? "Upper" : "Lower") \(name)"
+        }
+    }
+
     /// The zones that merge when dragging from zone `a` to zone `b`: every leaf of the smallest
     /// subtree that contains both. That region is always a rectangle, so the result stays a split tree.
     func mergeGroup(_ a: String, _ b: String) -> [String]? {
@@ -261,34 +297,30 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
     }
 
     func geometry(in bounds: CGRect) -> (zones: [Zone], dividers: [Divider]) {
+        let titles = root.titles
         var zones: [Zone] = []
         var dividers: [Divider] = []
-        func visit(_ node: ZoneNode, in frame: CGRect, horizontal: String?, vertical: String?) {
+        func visit(_ node: ZoneNode, in frame: CGRect) {
             switch node {
             case .zone(let id):
-                let title = [vertical, horizontal].compactMap { $0 }.joined(separator: " ")
-                zones.append(Zone(id: id, title: title.isEmpty ? "Full" : title, frame: frame))
+                zones.append(Zone(id: id, title: titles[zones.count], frame: frame))
             case .split(let id, let axis, let fraction, let first, let second):
                 if axis == .columns {
                     let width = (frame.width * fraction).rounded(.down)
                     dividers.append(Divider(id: id, axis: axis, fraction: fraction, bounds: frame,
                                             coordinate: frame.minX + width))
-                    visit(first, in: CGRect(x: frame.minX, y: frame.minY, width: width, height: frame.height),
-                          horizontal: "Left", vertical: vertical)
-                    visit(second, in: CGRect(x: frame.minX + width, y: frame.minY, width: frame.width - width, height: frame.height),
-                          horizontal: "Right", vertical: vertical)
+                    visit(first, in: CGRect(x: frame.minX, y: frame.minY, width: width, height: frame.height))
+                    visit(second, in: CGRect(x: frame.minX + width, y: frame.minY, width: frame.width - width, height: frame.height))
                 } else {
                     let height = (frame.height * fraction).rounded(.down)
                     dividers.append(Divider(id: id, axis: axis, fraction: fraction, bounds: frame,
                                             coordinate: frame.minY + height))
-                    visit(first, in: CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: height),
-                          horizontal: horizontal, vertical: "Upper")
-                    visit(second, in: CGRect(x: frame.minX, y: frame.minY + height, width: frame.width, height: frame.height - height),
-                          horizontal: horizontal, vertical: "Lower")
+                    visit(first, in: CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: height))
+                    visit(second, in: CGRect(x: frame.minX, y: frame.minY + height, width: frame.width, height: frame.height - height))
                 }
             }
         }
-        visit(root, in: bounds, horizontal: nil, vertical: nil)
+        visit(root, in: bounds)
         return (zones, dividers)
     }
 

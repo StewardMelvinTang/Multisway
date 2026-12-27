@@ -72,7 +72,7 @@ enum StackBackground: String, CaseIterable {
         switch self {
         case .glass: "Liquid Glass"
         case .frosted: "Frosted"
-        case .plain: "Plain"
+        case .plain: "Solid"
         }
     }
 
@@ -320,19 +320,12 @@ enum HighlightPreference {
     static var color: Color { Color(nsColor: nsColor) }
 }
 
-/// Colours for Multisway's own screens (the welcome screen): deep ink with a calm blue accent and
-/// slate greys. The app icon keeps its own artwork; see Multisway-Icon-Pack/README.md.
+/// Multisway's own colors, in the permission guide and in the sidebar of Settings. The welcome screen has the website's
+/// (`Sheet`).
 enum Brand {
     static let accent = Color(red: 0.36, green: 0.56, blue: 0.92)
-    static let accentBright = Color(red: 0.56, green: 0.72, blue: 0.98)
     static let accentDeep = Color(red: 0.24, green: 0.44, blue: 0.84)
-    static let slate = Color(red: 0.36, green: 0.44, blue: 0.58)
-    static let slateDeep = Color(red: 0.20, green: 0.26, blue: 0.38)
-    static let ink950 = Color(red: 0x0A / 255, green: 0x11 / 255, blue: 0x1E / 255)
-    static let ink900 = Color(red: 0x10 / 255, green: 0x1B / 255, blue: 0x2D / 255)
-    static let ink800 = Color(red: 0x1A / 255, green: 0x29 / 255, blue: 0x42 / 255)
     static let ink700 = Color(red: 0x26 / 255, green: 0x38 / 255, blue: 0x56 / 255)
-    static let mist = Color(red: 0xF4 / 255, green: 0xF7 / 255, blue: 0xFB / 255)
 }
 
 /// Rebuild stacks after Multisway relaunches from the saved stacks (`SavedStacks`). On by default.
@@ -393,7 +386,8 @@ enum MacTiling {
     }
 }
 
-/// Settings → Window Stacks → Maximized Windows. Stack maximized windows and Green button maximizes are off by default.
+/// Stack maximized windows (Settings → Window Stacks → Behavior) and Green button maximizes (Settings → Snapping & Movement →
+/// Maximizing), both off by default.
 /// (An earlier build also had "doubleClickTitleBarMaximizes"; it is no longer read, and a stored value is left alone. So are the
 /// "titleBarTakeoverOverride.…" keys, from when Multisway left the green button to other tools.)
 enum MaximizedWindowsPreference {

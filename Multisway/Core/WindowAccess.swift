@@ -71,6 +71,21 @@ struct PermissionText: Equatable, Sendable {
         }
     }
 
+    /// Beside Apple's five points about what the app could do.
+    static let everyWindowManager = "macOS requires this permission for any app that manages windows."
+
+    /// The welcome screen: what to do now, and a sentence about it.
+    func welcome(_ access: WindowAccess) -> (title: String, detail: String) {
+        switch access {
+        case .all: ("Permission is on", "You can change it any time in System Settings.")
+        case .someApps: ("Allow all apps", "Multisway can only arrange the windows of apps it may control.")
+        case .none: (addsApps ? "Click every OK, then Allow" : "Turn on the switch next to Multisway", Self.everyWindowManager)
+        }
+    }
+
+    /// The welcome screen's answer to "Why is this required?".
+    static let why = "macOS has a single permission for controlling other apps, and the warning lists everything it allows. Multisway uses it to move, resize and switch windows."
+
     /// The menu's line while something is missing. A click on it opens Settings → Permissions.
     func menuTitle(_ access: WindowAccess) -> String {
         access == .someApps ? "Multisway Can Control Only Some Apps…" : "Allow Multisway to Arrange Windows…"

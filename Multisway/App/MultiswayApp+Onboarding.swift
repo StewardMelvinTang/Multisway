@@ -70,8 +70,9 @@ extension MultiswayApp {
                                   finish: { [weak self] in self?.onboardingWindow?.close() })
         let window = Self.hostedWindow(size: OnboardingView.windowSize, title: "Welcome to Multisway", rootView: view)
         window.delegate = self
-        window.appearance = NSAppearance(named: .darkAqua)
-        window.backgroundColor = NSColor(srgbRed: 0x0A / 255, green: 0x11 / 255, blue: 0x1E / 255, alpha: 1)
+        // Light for everyone, like the sheet in it.
+        window.appearance = NSAppearance(named: .aqua)
+        window.backgroundColor = NSColor(Sheet.paper)
         window.standardWindowButton(.miniaturizeButton)?.isHidden = true
         window.standardWindowButton(.zoomButton)?.isHidden = true
         window.center()

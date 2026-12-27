@@ -101,6 +101,7 @@ final class TouchCatcher {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
+        panel.worksWhenModal = true
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.moveToActiveSpace, .transient, .ignoresCycle]
         // Set explicitly either way: a clear window otherwise lets clicks through wherever it draws nothing.

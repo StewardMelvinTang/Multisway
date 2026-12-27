@@ -1,6 +1,9 @@
 Multisway is free and open source, under the Apache License 2.0:
 https://github.com/StewardMelvinTang/Multisway/blob/main/LICENSE
 
+The marks of GitHub, YouTube and Instagram on the About page are from Simple Icons, https://simpleicons.org,
+under CC0 1.0. They are trademarks of their owners.
+
 It installs updates with Sparkle, https://sparkle-project.org.
 Sparkle's license, with those of the code inside it:
 

@@ -1683,9 +1683,9 @@ enum DebugSnapshots {
                 await snapshot(view, size: OnboardingView.windowSize, titled: true, report: &report,
                                to: folder.appendingPathComponent("welcome-\(page.rawValue + 1)-\(page).png"))
                 if page == .tour {
-                    // The tour at several moments of its script: dragging, snapped, stacking, switching,
-                    // resizing with the divider, the switch button, the tab bar, a tab clicked.
-                    for moment in [1.5, 3.4, 6.1, 8.2, 10.9, 11.7, 12.6, 13.4, 14.3] {
+                    // The tour at several moments of its script: a window dragged, the second one dropped on it, a tab clicked,
+                    // one dragged to the other zone, the line dragged, the tab bar.
+                    for moment in [2.4, 6.2, 9.7, 14.6, 18.1, 23.3] {
                         await snapshot(view, size: OnboardingView.windowSize, delay: moment, titled: true, report: &report,
                                        to: folder.appendingPathComponent("welcome-2-tour-at-\(moment)s.png"))
                     }

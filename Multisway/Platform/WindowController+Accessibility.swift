@@ -2,6 +2,37 @@ import AppKit
 @preconcurrency import ApplicationServices
 import os
 
+/// One round of questions to an app. Tells one that is too busy to answer from one that says no: both leave a question
+/// without a value.
+final class AppAnswers {
+    /// How long the app may take for each answer.
+    let timeout: Float
+    /// After this, nothing is asked any more.
+    private let deadline: DispatchTime
+    private let began = ProcessInfo.processInfo.systemUptime
+    private var failed = false
+    private var ranOut = false
+
+    init(timeout: Float, until deadline: DispatchTime = .distantFuture) {
+        self.timeout = timeout
+        self.deadline = deadline
+    }
+
+    /// True when there is no time for another question.
+    var isOver: Bool {
+        if DispatchTime.now() >= deadline { ranOut = true }
+        return ranOut
+    }
+
+    /// An answer didn't come in time. The same error without any waiting comes from an app that never answers such
+    /// questions, a game for example.
+    var isMissing: Bool { ranOut || failed && ProcessInfo.processInfo.systemUptime - began >= Double(timeout) * 0.9 }
+
+    func note(_ error: AXError) {
+        if error == .cannotComplete { failed = true }
+    }
+}
+
 // Low-level Accessibility I/O: window lookup, frame reads and bounded, verified frame writes.
 // Every write re-checks `displaysAreCurrent` so a display change cancels in-flight placement.
 extension WindowController {
@@ -26,36 +57,37 @@ extension WindowController {
         return standardWindow(element, pid: pid)
     }
 
-    func standardWindow(_ element: AXUIElement, pid: pid_t) -> Window? {
+    func standardWindow(_ element: AXUIElement, pid: pid_t, answers: AppAnswers? = nil) -> Window? {
         guard pid != ProcessInfo.processInfo.processIdentifier,
-              attribute(element, kAXRoleAttribute, as: String.self) == kAXWindowRole,
-              attribute(element, kAXSubroleAttribute, as: String.self) == kAXStandardWindowSubrole,
-              attribute(element, "AXFullScreen", as: Bool.self) != true,
-              attribute(element, kAXMinimizedAttribute, as: Bool.self) != true else { return nil }
+              attribute(element, kAXRoleAttribute, as: String.self, answers: answers) == kAXWindowRole,
+              attribute(element, kAXSubroleAttribute, as: String.self, answers: answers) == kAXStandardWindowSubrole,
+              attribute(element, "AXFullScreen", as: Bool.self, answers: answers) != true,
+              attribute(element, kAXMinimizedAttribute, as: Bool.self, answers: answers) != true else { return nil }
         return Window(pid: pid, element: element)
     }
 
-    func readFrame(of window: Window, timeout: Float = 0.075) -> CGRect? {
-        guard case .frame(let frame) = frame(of: window, timeout: timeout) else { return nil }
+    func readFrame(of window: Window, timeout: Float = 0.075, answers: AppAnswers? = nil) -> CGRect? {
+        guard case .frame(let frame) = frame(of: window, timeout: timeout, answers: answers) else { return nil }
         return frame
     }
 
-    func windowForDrag(server: (pid: pid_t, frame: CGRect),
-                               deadline: DispatchTime = .now() + .milliseconds(150)) -> (Window, CGRect)? {
+    func windowForDrag(server: (pid: pid_t, frame: CGRect), deadline: DispatchTime = .now() + .milliseconds(150),
+                       answers: AppAnswers = AppAnswers(timeout: 0.045)) -> (Window, CGRect)? {
         let app = application(server.pid)
-        _ = AXUIElementSetMessagingTimeout(app, 0.045)
+        let timeout = answers.timeout
+        _ = AXUIElementSetMessagingTimeout(app, timeout)
         func match(_ element: AXUIElement) -> (Window, CGRect)? {
             let candidate = Window(pid: server.pid, element: element)
-            guard let frame = readFrame(of: candidate, timeout: 0.045),
+            guard let frame = readFrame(of: candidate, timeout: timeout, answers: answers),
                   frame.matchesWindowFrame(server.frame, tolerance: 6), DispatchTime.now() < deadline,
-                  let window = standardWindow(element, pid: server.pid) else { return nil }
+                  let window = standardWindow(element, pid: server.pid, answers: answers) else { return nil }
             return (window, frame)
         }
         // Native window attributes avoid descending into a browser's renderer AX tree.
-        if let focused = attribute(app, kAXFocusedWindowAttribute, as: AXUIElement.self),
+        if let focused = attribute(app, kAXFocusedWindowAttribute, as: AXUIElement.self, answers: answers),
            let candidate = match(focused) { return candidate }
         if DispatchTime.now() < deadline,
-           let elements = attribute(app, kAXWindowsAttribute, as: [AXUIElement].self) {
+           let elements = attribute(app, kAXWindowsAttribute, as: [AXUIElement].self, answers: answers) {
             var found: (Window, CGRect)?
             for element in elements {
                 guard DispatchTime.now() < deadline else { return nil }
@@ -119,22 +151,34 @@ extension WindowController {
         return app
     }
 
-    func attribute<T>(_ element: AXUIElement, _ name: String, as type: T.Type) -> T? {
+    func attribute<T>(_ element: AXUIElement, _ name: String, as type: T.Type, answers: AppAnswers? = nil) -> T? {
+        if answers?.isOver == true { return nil }
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        let error = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        answers?.note(error)
+        guard error == .success else { return nil }
         // AXUIElement is a CF type and needs a type-ID check before conversion.
         if type == AXUIElement.self, let value, CFGetTypeID(value) != AXUIElementGetTypeID() { return nil }
         return value as? T
     }
 
-    func frame(of window: Window, timeout: Float = 0.25, checkingParked: Bool = false) -> FrameRead {
+    /// Where a button is, asked once. ("AXFrame" isn't in Apple's headers.)
+    func frame(ofButton element: AXUIElement) -> CGRect? {
+        guard let value = attribute(element, "AXFrame", as: AnyObject.self), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var frame = CGRect.zero
+        return AXValueGetValue(value as! AXValue, .cgRect, &frame) ? frame : nil
+    }
+
+    func frame(of window: Window, timeout: Float = 0.25, checkingParked: Bool = false, answers: AppAnswers? = nil) -> FrameRead {
         if checkingParked, NSRunningApplication(processIdentifier: window.pid)?.isHidden == true { return .parked }
+        if answers?.isOver == true { return .unavailable }
         let element = window.element
         _ = AXUIElementSetMessagingTimeout(element, timeout)
         var attributes: CFArray?
         let geometry = [kAXPositionAttribute, kAXSizeAttribute]
         let keys = checkingParked ? geometry + [kAXMinimizedAttribute, "AXFullScreen"] : geometry
         let result = AXUIElementCopyMultipleAttributeValues(element, keys as CFArray, [], &attributes)
+        answers?.note(result)
         if result == .invalidUIElement { return .closed }
         guard result == .success, let values = attributes as? [AnyObject], values.count == keys.count else { return .unavailable }
         if checkingParked, values.dropFirst(2).contains(where: { ($0 as? Bool) == true }) { return .parked }

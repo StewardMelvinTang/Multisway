@@ -6,27 +6,40 @@ import OSLog
 /// macOS passes events through such a tap one by one and waits for each answer. So it must not simply be taken away:
 /// an event that waits in it at that moment is lost, and if it is only switched off, the next event overtakes the
 /// waiting one (measured on macOS 27.3). `end` waits for a quiet moment.
+///
+/// What an answer about an event waits for has to come by the run loop, as the events do: see `MainLoop`.
 @MainActor
 final class FilterTap {
+    /// How long an event may be kept while the app under it is asked about it. Then the app gets it, unchanged.
+    ///
+    /// Waiting costs nothing where the event is almost certainly for Multisway: an app that is too busy to answer is
+    /// also too busy to use the event, because its main thread does both.
+    nonisolated static let patience: TimeInterval = 1
+    /// The presses that were held lately, since when, and when each was given back.
+    private static var heldLately: [(type: CGEventType, point: CGPoint, since: TimeInterval, givenBack: TimeInterval?)] = []
     /// All there are. macOS has only a pointer to each, so it has to stay until `remove`.
     private static var all: [FilterTap] = []
     /// When each kind of event last came to any of these taps, from where it may still be on its way to the next.
     private static var last: [UInt32: TimeInterval] = [:]
     /// How many events were given back.
     private static var givenBack: Int64 = 0
+    /// Where the pointer was before events were given back that are still on their way.
+    private static var restingPointer: CGPoint?
     private let name: String
     private let types: [CGEventType]
     private let replayTag: Int64?
     private let keeps: (CGEventType, CGEvent) -> Bool
     private var port: CFMachPort?
     private var source: CFRunLoopSource?
-    private var ending: DispatchWorkItem?
+    private var ending: Timer?
     /// Switched off by `end`, not by macOS.
     private var isOff = false
+    /// Switched off by `rest`.
+    private var isResting = false
     /// When this tap last had an answer for macOS. The next event waits here since then at the longest.
     private var answeredAt: TimeInterval = 0
     /// Events given back that have not come through this tap yet, and when the last of them was sent.
-    private var returning: [(type: CGEventType, mark: Int64, point: CGPoint)] = []
+    private var returning: [(type: CGEventType, mark: Int64, point: CGPoint, clickState: Int64)] = []
     private var givenBackAt: TimeInterval = 0
 
     /// `keeps` is asked about each event of `types`, before any app gets it: true keeps it from them. It is not asked
@@ -68,7 +81,7 @@ final class FilterTap {
     /// Switches it on again, also while it is ending. False if it is gone.
     @discardableResult
     func turnOn() -> Bool {
-        ending?.cancel()
+        ending?.invalidate()
         ending = nil
         isOff = false
         guard let port, CFMachPortIsValid(port) else { return false }
@@ -87,19 +100,84 @@ final class FilterTap {
         }
     }
 
-    /// Sends the apps an event that was kept from them. Until it has come through the taps with the same `replayTag`,
-    /// what else they let through goes behind it: a release that already waits there must not come before its press.
-    static func giveBack(_ event: CGEvent, replayTag: Int64) {
-        givenBack += 1
-        // The number tells them apart. An event keeps its first mark, for example another tool's: then this does nothing
-        // (measured on macOS 27.3).
-        event.setIntegerValueField(.eventSourceUserData, value: replayTag << 8 | givenBack & 0xff)
-        let mark = event.getIntegerValueField(.eventSourceUserData)
+    /// How long `press` may be held by the monitor that gets it now: `patience`, less what another monitor has already taken.
+    /// One that was given back comes to the next monitor as a press of its own, or again to the same one by another tool.
+    static func patience(for press: CGEvent) -> TimeInterval {
+        heldLately.removeAll { now - $0.since > 2 * patience }
+        for last in heldLately where last.type == press.type && hypot(last.point.x - press.location.x, last.point.y - press.location.y) < 1 {
+            if let givenBack = last.givenBack, now - givenBack < 0.5 { return max(0, patience - (givenBack - last.since)) }
+        }
+        heldLately.append((press.type, press.location, now, nil))
+        return patience
+    }
+
+    /// Whether a press held `since` then has nothing to do with what is on screen by now: another window is where it was made
+    /// than the one it was for (`window`), or `isOvertaken`. Given back, it would hit the wrong thing.
+    static func isOutdated(_ press: CGEvent, window: CGWindowID?, since: TimeInterval) -> Bool {
+        pressedWindow(at: press.location) != window || isOvertaken(press, since: since)
+    }
+
+    /// Whether another button has been pressed since, or `isTooLate`.
+    static func isOvertaken(_ press: CGEvent, since: TimeInterval) -> Bool {
+        let others: [CGEventType] = [press.type == .rightMouseDown ? .leftMouseDown : .rightMouseDown, .otherMouseDown]
+        return isTooLate(since: since) || others.contains {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) < now - since
+        }
+    }
+
+    /// Nothing is held for longer than `patience`. So Multisway was frozen meanwhile, and newer clicks may have gone past.
+    static func isTooLate(since: TimeInterval) -> Bool { now - since > patience + 0.3 }
+
+    /// Sends the apps the events that were kept from them, in their order. Until they have come through the taps with the
+    /// same `replayTag`, what else those let through goes behind them: a release that already waits there must not come
+    /// before its press.
+    static func giveBack(_ held: [CGEvent], replayTag: Int64) {
+        // Of moves in a row only the last counts: the others would send the pointer along the whole way once more.
+        let events = held.indices.filter { !(isDrag(held[$0].type) && held.indices.contains($0 + 1) && held[$0 + 1].type == held[$0].type) }.map { held[$0] }
         let taps = all.filter { $0.replayTag == replayTag }
-        for tap in taps { tap.returning.append((event.type, mark, event.location)) }
-        event.post(tap: .cgSessionEventTap)
+        let onTheirWay = taps.contains { !$0.returning.isEmpty && now < $0.givenBackAt + 0.1 }
+        let pointer = onTheirWay ? restingPointer : CGEvent(source: nil)?.location
+        restingPointer = pointer
+        if let press = events.first, let index = heldLately.lastIndex(where: { $0.type == press.type && $0.point == press.location }) {
+            heldLately[index].givenBack = now
+        }
+        for event in events {
+            givenBack += 1
+            // The number tells them apart. An event keeps its first mark, for example another tool's: then this does
+            // nothing (measured on macOS 27.3).
+            event.setIntegerValueField(.eventSourceUserData, value: replayTag << 8 | givenBack & 0xff)
+            let mark = event.getIntegerValueField(.eventSourceUserData)
+            for tap in taps { tap.returning.append((event.type, mark, event.location, event.getIntegerValueField(.mouseEventClickState))) }
+            event.post(tap: .cgSessionEventTap)
+        }
         // Only now, so it is later than what is already on its way.
         for tap in taps { tap.givenBackAt = now }
+        if let last = events.last { putPointerBack(to: pointer, after: last) }
+    }
+
+    /// The pointer goes along with an event that is sent late. When the button is up again it has moved on since, and
+    /// goes back to where it was a moment ago. While the button is down, each of its moves is an event of its own.
+    private static func putPointerBack(to pointer: CGPoint?, after event: CGEvent) {
+        guard event.type == .leftMouseUp || event.type == .rightMouseUp, let pointer, pointer != event.location else { return }
+        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pointer, mouseButton: .left)?
+            .post(tap: .cgSessionEventTap)
+    }
+
+    /// Switches all of them off for a moment, before the main thread waits for something that isn't in Multisway's hands.
+    /// They come back after a second, or when the thread is free again. Until then every click would wait with it. A drag
+    /// that is going on ends here, because its release goes past.
+    static func rest() {
+        for tap in all where tap.isOn && tap.ending == nil {
+            if let event = CGEvent(source: nil) { _ = tap.keeps(.tapDisabledByTimeout, event) }
+            tap.isResting = true
+            if let port = tap.port { CGEvent.tapEnable(tap: port, enable: false) }
+            // What it gave back just now goes past it too.
+            tap.returning = []
+            MainLoop.run(after: 1) {
+                tap.isResting = false
+                if tap.ending == nil { tap.turnOn() }
+            }
+        }
     }
 
     /// When Multisway quits. There is no time to wait then.
@@ -110,12 +188,10 @@ final class FilterTap {
 
     /// After 10 ms without an event of this tap's kinds, and with none waiting in it.
     private func whenQuiet(_ step: @escaping () -> Void) {
-        let look = DispatchWorkItem { [self] in
+        ending = MainLoop.run(after: 0.01) { [self] in
             let quiet = types.allSatisfy { Self.now - Self.last[$0.rawValue, default: 0] >= 0.01 }
             if quiet, port?.hasWaitingEvent != true { step() } else { whenQuiet(step) }
         }
-        ending = look
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(10), execute: look)
     }
 
     private func remove() {
@@ -130,8 +206,9 @@ final class FilterTap {
 
     private func receive(_ type: CGEventType, _ event: CGEvent) -> Bool {
         guard type != .tapDisabledByTimeout, type != .tapDisabledByUserInput else {
-            // `end` switches it off by itself. Nobody needs to know about that.
-            return (ending == nil || type == .tapDisabledByTimeout) && keeps(type, event)
+            if type == .tapDisabledByTimeout { EventAccess.timedOut(name) }
+            // `end` and `rest` switch it off by themselves. Nobody needs to know about that.
+            return (ending == nil && !isResting || type == .tapDisabledByTimeout) && keeps(type, event)
         }
         Self.last[type.rawValue] = Self.now
         defer { answeredAt = Self.now }
@@ -155,11 +232,7 @@ final class FilterTap {
             EventAccess.posting("\(name) release", release.type, to: .cgSessionEventTap)
             let pointer = CGEvent(source: nil)?.location
             release.post(tap: .cgSessionEventTap)
-            // The pointer may go along, but it has moved on since.
-            if let pointer, pointer != release.location {
-                CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pointer, mouseButton: .left)?
-                    .post(tap: .cgSessionEventTap)
-            }
+            Self.putPointerBack(to: pointer, after: release)
         }
         return kept
     }
@@ -173,20 +246,28 @@ final class FilterTap {
             return false
         }
         if mark >> 8 == replayTag { return false }
+        // Another tap of Multisway gave it back and still waits for it, so that one comes after this one, which has had it before.
+        if Self.all.contains(where: { $0 !== self && $0.waits(for: type, mark, at: event.location) }) { return false }
         let time = Self.time(of: event)
         if let missing = returning.first, missing.type == type, (givenBackAt..<givenBackAt + 0.5).contains(time),
-           hypot(missing.point.x - event.location.x, missing.point.y - event.location.y) < 1 {
-            // Another tool kept the one that is missing, and sends this one instead.
+           hypot(missing.point.x - event.location.x, missing.point.y - event.location.y) < 1,
+           event.getIntegerValueField(.mouseEventClickState) <= missing.clickState {
+            // Another tool kept the one that is missing, and sends this one instead. Its time alone doesn't prove that: a
+            // program's event gets one only when macOS comes to it. But the next click of a double-click has a higher number.
             returning.removeFirst()
             return false
         }
         if keeps(type, event) { return true }
         // An event that a program sends gets its time only when macOS passes it on, so a bit later counts too. The limits
         // are for a tool that keeps what is given back, or sends it anew at another place: that has to end.
-        guard let replayTag, !returning.isEmpty, returning.count < 500, time < givenBackAt + 0.1,
+        guard let replayTag, !returning.isEmpty, returning.count < 2_000, time < givenBackAt + 0.1,
               let copy = event.copy() else { return false }
-        Self.giveBack(copy, replayTag: replayTag)
+        Self.giveBack([copy], replayTag: replayTag)
         return true
+    }
+
+    private func waits(for type: CGEventType, _ mark: Int64, at point: CGPoint) -> Bool {
+        returning.contains { $0.type == type && $0.mark == mark && hypot($0.point.x - point.x, $0.point.y - point.y) < 1 }
     }
 
     /// The release that belongs to a press or a drag on which macOS gave up, if the button or the key was let go. Nil if

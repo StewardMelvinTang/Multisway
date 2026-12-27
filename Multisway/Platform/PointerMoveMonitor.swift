@@ -28,7 +28,10 @@ final class PointerMoveMonitor {
 
     private struct PendingGrab {
         let token: UUID
+        /// The press, with the window it is on. Nil when the app already has it.
         let down: CGEvent?
+        let window: CGWindowID?
+        let since = ProcessInfo.processInfo.systemUptime
         var drag: CGEvent?
         var up: CGEvent?
         var releaseFlags: CGEventFlags = []
@@ -87,13 +90,7 @@ final class PointerMoveMonitor {
     }
 
     func cancel() {
-        if let pendingGrab { windows.cancelDrag(pendingGrab.token) }
-        if let up = pendingGrab?.up {
-            if forwardsMouseUp { replay(up) }
-            ownsButton = false
-            forwardsMouseUp = false
-        }
-        pendingGrab = nil
+        if let pendingGrab { rejectGrab(pendingGrab.token, because: "the move was cancelled") }
         if let gesture { windows.cancelPointerMove(gesture.token) }
         clearGesture()
     }
@@ -141,7 +138,6 @@ final class PointerMoveMonitor {
         let flags = event.flags
         switch type {
         case .tapDisabledByTimeout:
-            EventAccess.timedOut("PointerMove")
             cancel()
             if allowed || ownsButton { tap?.turnOn() }
             return false
@@ -149,7 +145,7 @@ final class PointerMoveMonitor {
             stop()
             return false
         case .leftMouseDown:
-            if let pendingGrab { rejectGrab(pendingGrab.token) }
+            if let pendingGrab { rejectGrab(pendingGrab.token, because: "another press came first") }
             if ownsButton { cancel(); ownsButton = false }
             sawDrag = false
             firstDragOrigin = (point, pressedWindow(at: point))
@@ -205,6 +201,7 @@ final class PointerMoveMonitor {
     private func pressed(_ key: Int, flags: CGEventFlags) -> Bool {
         switch key {
         case kVK_Escape:
+            if let pendingGrab { drop(pendingGrab, because: "Escape") }
             cancel()
             return true
         case kVK_Return:
@@ -225,14 +222,23 @@ final class PointerMoveMonitor {
         guard AccessibilityPermission.isGranted, let sample = event.copy() else { return false }
         let displays = WindowDisplay.connected
         guard displays.contains(where: { $0.usableBounds.contains(point) }) else { return false }
+        // The desktop, a menu, or an app that is left alone: known without asking, so nothing has to wait.
+        guard let (_, pid, _) = windows.windowServerHit(at: point, hint: windowNumber),
+              !AppExceptions.excludes(pid: pid, .pointer) else { return false }
+        let patience = includesMouseDown ? FilterTap.patience(for: event) : FilterTap.patience
+        guard patience > 0.05 else {
+            // It was held for long enough already. So its first move isn't held either.
+            sawDrag = true
+            return false
+        }
         let token = UUID()
-        pendingGrab = PendingGrab(token: token, down: includesMouseDown ? sample : nil,
+        pendingGrab = PendingGrab(token: token, down: includesMouseDown ? sample : nil, window: windowNumber,
                                   drag: includesMouseDown ? nil : sample, flags: event.flags)
         ownsButton = true
         forwardsMouseUp = !includesMouseDown
-        windows.beginPointerMove(token, at: point, windowNumber: windowNumber) { [weak self] accepted in
+        windows.beginPointerMove(token, at: point, windowNumber: windowNumber, patience: patience) { [weak self] accepted in
             guard let self, let pending = self.pendingGrab, pending.token == token else { return }
-            guard accepted else { self.rejectGrab(token); return }
+            guard accepted else { self.rejectGrab(token, because: "nothing to move there"); return }
             self.failedMoves = 0
             // Before `pendingGrab` goes, so the keys stay on.
             self.gesture = Gesture(token: token, start: point, displays: displays,
@@ -242,29 +248,46 @@ final class PointerMoveMonitor {
             if let drag = pending.drag { self.update(at: drag.location, flags: pending.flags) }
             if let up = pending.up {
                 self.finish(at: up.location, flags: pending.releaseFlags)
-                if self.forwardsMouseUp { self.replay(up) }
+                if self.forwardsMouseUp { self.replay([up], because: "the app already had its press") }
                 self.ownsButton = false
                 self.forwardsMouseUp = false
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(180)) { [weak self] in
-            self?.rejectGrab(token)
+        MainLoop.run(after: patience) { [weak self] in
+            self?.rejectGrab(token, because: "the app didn't answer in time")
         }
         return true
     }
 
-    private func rejectGrab(_ token: UUID) {
+    /// Not to be moved: the app gets what was held, and the rest of the drag.
+    private func rejectGrab(_ token: UUID, because reason: String) {
         guard let pending = pendingGrab, pending.token == token else { return }
+        if let down = pending.down, FilterTap.isOutdated(down, window: pending.window, since: pending.since) {
+            return drop(pending, because: "\(reason), and by now something else is there")
+        }
         pendingGrab = nil
-        ownsButton = false
         windows.cancelDrag(token)
+        ownsButton = false
         forwardsMouseUp = false
-        for event in [pending.down, pending.drag, pending.up].compactMap({ $0 }) { replay(event) }
+        // The app was asked. The next move of this drag must not ask it again.
+        sawDrag = pending.up == nil
+        replay([pending.down, pending.drag, pending.up].compactMap { $0 }, because: reason)
     }
 
-    private func replay(_ event: CGEvent) {
-        EventAccess.posting("PointerMove replay", event.type, to: .cgSessionEventTap)
-        FilterTap.giveBack(event, replayTag: Self.replayTag)
+    /// Nobody gets the press any more, nor what still belongs to it. An app that already has it gets its release.
+    private func drop(_ pending: PendingGrab, because reason: String) {
+        EventAccess.dropping("PointerMove", because: reason)
+        pendingGrab = nil
+        windows.cancelDrag(pending.token)
+        guard let up = pending.up else { return }
+        if forwardsMouseUp { replay([up], because: "the app already had its press") }
+        ownsButton = false
+        forwardsMouseUp = false
+    }
+
+    private func replay(_ events: [CGEvent], because reason: String) {
+        EventAccess.givingBack("PointerMove", events, because: reason)
+        FilterTap.giveBack(events, replayTag: Self.replayTag)
     }
 
     private func update(at point: CGPoint, flags: CGEventFlags, move: Bool = true) {

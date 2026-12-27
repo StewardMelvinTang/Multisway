@@ -35,7 +35,6 @@ final class DragKeys {
     /// True to keep the event from the app in front.
     private func receive(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if type == .tapDisabledByTimeout { EventAccess.timedOut(name) }
             // Switched on again by this, if it is still needed.
             forgetReleased()
             return false

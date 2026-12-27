@@ -83,14 +83,20 @@ extension MultiswayApp {
         alert.informativeText = "The layouts and their current assignments will remain available."
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         alert.addButton(withTitle: "Delete").hasDestructiveAction = true
-        NSApplication.shared.activate()
-        guard alert.runModal() == .alertSecondButtonReturn else { return }
-        workspaces.profiles.removeAll { $0.id == id }
-        persistWorkspaces()
-        rebuildWorkspaceMenu()
+        MainLoop.openAlert { [weak self] in
+            NSApplication.shared.activate()
+            guard alert.runModal() == .alertSecondButtonReturn, let self else { return }
+            self.workspaces.profiles.removeAll { $0.id == id }
+            self.persistWorkspaces()
+            self.rebuildWorkspaceMenu()
+        }
     }
 
-    func promptForWorkspaceName(existing: WorkspaceProfile?, save: (String) -> Void) {
+    func promptForWorkspaceName(existing: WorkspaceProfile?, save: @escaping @MainActor @Sendable (String) -> Void) {
+        MainLoop.openAlert { [weak self] in self?.askForWorkspaceName(existing: existing, save: save) }
+    }
+
+    private func askForWorkspaceName(existing: WorkspaceProfile?, save: (String) -> Void) {
         let alert = NSAlert()
         alert.messageText = existing == nil ? "Save Current Workspace" : "Rename Workspace"
         alert.informativeText = "A workspace saves layout assignments for your displays."

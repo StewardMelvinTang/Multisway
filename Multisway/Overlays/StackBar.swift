@@ -1396,7 +1396,14 @@ private final class StackPill: NSObject {
         // Lifting the finger after the menu would also be a tap on the app's button: held back a moment.
         suppressClick = true
         _ = openMenu(id, in: view, at: location, how: "touch: long press")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.suppressClick = false }
+        acceptClicksSoon()
+    }
+
+    /// Ends `suppressClick` after a long press: a moment later, and not before the menu is closed (`menuOpen`).
+    private func acceptClicksSoon() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            if self?.menuOpen == false { self?.suppressClick = false }
+        }
     }
 
     /// The tab menu of app `id` at `location` in `view`, from a long press or a right-click (`how`, for the log).
@@ -1441,6 +1448,7 @@ private final class StackPill: NSObject {
                     scheduleTouchCheck()
                 }
             } else {
+                if suppressClick { acceptClicksSoon() }
                 menuGate.closed(at: now)
                 if let menuPID { touchState.acted(on: [menuPID], at: now) }
                 menuPID = nil
@@ -1882,6 +1890,8 @@ private final class StackPill: NSObject {
         // window shadow would outline the whole panel.
         window.hasShadow = false
         window.hidesOnDeactivate = false
+        // Tabs work also while an alert of Multisway's own waits for an answer.
+        window.worksWhenModal = true
         window.collectionBehavior = [.moveToActiveSpace, .transient, .ignoresCycle]
         window.isReleasedWhenClosed = false
         let host = StackBarHost(rootView: StackBarContent(model: model, onSelect: { [weak self] id in
