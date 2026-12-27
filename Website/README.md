@@ -28,13 +28,13 @@ The page has the look of the new trailer (since December 2026): a calm studio in
 - **The title is the app** (`.board`): two zones, each a stack of windows with its tab bar on top, the front tab in one piece with its window. It opens once in 1.2 seconds with CSS alone (the left window opens in blue, then the blue goes over to the right one). Then the tabs work: a press brings that tab's window forward, a press on a window selects it (`site.js`), and where a visitor's text comes out wider than planned the words get smaller until they fit their windows. The blue window is a second copy of the words, white on blue, cut to shape; its words come from `data-word`, so the title is in the page once. On a phone the zones stand one above the other.
 - **Tab bars.** The windows under "Open source" are Multisway's own tab bar. The header has the app icon, GitHub and the sign-up, and no menu: the title right below it is a row of tabs already, and the footer links to the sections.
 - **The sign-up's picture** (`.desk`) is the desktop picture from the trailer, loaded only as it comes near. A veil of night blue lies over it, thicker behind the words, and what stands on it has fixed colours in both themes.
-- **Features.** From 1080 px up the words stand beside their clip and change sides; below that the clip lies under them, across the full column.
+- **Features.** The first one, `stack`, has its words above a clip across the full column at every width, because it is what Multisway is about. From 1080 px up the words of the other three stand beside their clip and change sides; below that they look like the first.
 - **Keys.** Each key is its own cap, and it goes down and turns blue while the visitor holds that key.
 - **Type:** the system font (SF Pro on Apple devices), as before; no font is loaded. The film's headlines are set in Inter, which looks much the same at these sizes.
 
 ## Trailer and clips
 
-The page shows the 91-second trailer (with music and sound effects) straight under the hero, and four silent clips, one per feature: `stack`, `switch`, `shape` and `move`: beside the feature's words from 1080 px up, across the column on narrower windows. They come from the launch film of December 2026; `stack` has a scene of its own in the same look, which begins on an ordinary desktop with two free windows. Each video has a small H.264 file (`media/trailer.mp4` at 1080p, `media/<clip>.mp4` at 1440×714) and a sharp HEVC file (named in the video's `data-sharp`); the page uses the sharp one on screens that can show it. The film is light only, so there is one version of each, on the light page and on the dark one. [CLIPS.md](CLIPS.md) has the file names and sizes, the rule for choosing a file, Cloudflare's 25 MiB limit for one file, the rules new files have to keep, and what every clip shows.
+The page shows the 91-second trailer (with music and sound effects) straight under the hero, and four silent clips, one per feature: `stack`, `switch`, `shape` and `move`: `stack` across the column, the others beside their words from 1080 px up and across the column on narrower windows. They come from the launch film of December 2026; `stack` has a scene of its own in the same look, which begins on an ordinary desktop with two free windows. Each video has a small H.264 file (`media/trailer.mp4` at 1080p, `media/<clip>.mp4` at 1440×714) and a sharp HEVC file (named in the video's `data-sharp`); the page uses the sharp one on screens that can show it. The film is light only, so there is one version of each, on the light page and on the dark one. [CLIPS.md](CLIPS.md) has the file names and sizes, the rule for choosing a file, Cloudflare's 25 MiB limit for one file, the rules new files have to keep, and what every clip shows.
 
 How the page uses them (`site.js`):
 
@@ -51,7 +51,7 @@ How the page uses them (`site.js`):
 - **Grid cells:** on a Mac with a pointer, the cell of the fine grid under it lights up and fades, under the title, round the code window and round the sign-up. Not on touch screens or with Reduce Motion.
 - **Other features:** the zone under the pointer lights up, as a zone does under a dragged window.
 - **Sign-up:** drawn once when it first comes into view, the field first and then the button.
-- **Questions:** each answer slides open and shut. Without JavaScript the `<details>` elements open and close on their own.
+- **Questions:** each answer slides open and shut. Without JavaScript the `<details>` elements open and close on their own. `/#macos-warning` opens "Why does macOS warn me about my data?". The app links to it, so that address must never change.
 
 ## How much the page says
 
@@ -60,7 +60,7 @@ The page is meant to be understood at a glance, so the visuals carry it and the 
 - **Hero:** the title, what Multisway is in one line, and two short sentences. The names on the title's tabs (Reference.pdf, Inbox and so on) are the windows in the trailer; they are part of the drawing and hidden from screen readers.
 - **Each feature:** a heading, one sentence, the clip, then three points of a few words each, shown as the trailer's hint capsules.
 - **Other features:** six zones of one layout, each with a small drawing, a title and a sentence or two.
-- **Questions:** eleven, with answers of one to five short sentences.
+- **Questions:** twelve, with answers of one to five short sentences.
 - **Removed:** the Requirements section, at the product owner's request (the permission the app needs is one answer under "Questions"); the hero clip, "How it works", "Made for the Mac" and the tour dialog from the first version.
 - **Kept on purpose:** the one small line in the footer that says the trailer and clips are animated to resemble the real app and some scenes are illustrative. It is what keeps those views honest; removing it is the product owner's call.
 

@@ -677,6 +677,27 @@
     });
   });
 
+  // An address that names a question (multisway.com/#macos-warning) opens its answer. The browser scrolls to it.
+  const openNamed = () => {
+    const item = location.hash && document.getElementById(location.hash.slice(1));
+    if (item && item.matches('.faq details')) item.open = true;
+  };
+  openNamed();
+  window.addEventListener('hashchange', openNamed);
+  // On a first visit WebKit sometimes stays at the top. Once everything is there, go to the place the address names,
+  // unless the visitor has moved on already.
+  if (location.hash) {
+    const named = document.getElementById(location.hash.slice(1));
+    const moves = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
+    let moved = false;
+    const note = () => { moved = true; };
+    moves.forEach((type) => window.addEventListener(type, note, { passive: true, once: true }));
+    window.addEventListener('load', () => {
+      if (named && !moved) named.scrollIntoView({ behavior: 'instant' });
+      moves.forEach((type) => window.removeEventListener(type, note));
+    }, { once: true });
+  }
+
   // Light or dark. The page is light, whatever the system is set to, until the visitor uses the switch;
   // it keeps their choice (the small script in the page's head applies it before the first paint).
   const root = document.documentElement;

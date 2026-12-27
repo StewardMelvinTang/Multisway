@@ -1321,7 +1321,7 @@ img, video, svg, canvas, .player, .clip { -webkit-user-drag: none; }
 
 /* Features. Each is a frame of the trailer: the caption, the Mac under it, and the hints in glass. */
 
-.feature + .feature { margin-top: clamp(68px, 6.4vw, 94px); }
+.feature + .feature { margin-top: clamp(92px, 10vw, 112px); }
 
 .feature-head {
   margin-bottom: clamp(24px, 3vw, 40px);
@@ -1439,25 +1439,26 @@ img, video, svg, canvas, .player, .clip { -webkit-user-drag: none; }
 
 .nowrap { white-space: nowrap; }
 
-/* With room for it, the words stand beside their clip and change sides from one feature to the next, so that a feature
+/* With room for it, the first feature, the one Multisway is about, keeps the full width, with its words above. In the
+   others the words stand beside their clip and change sides from one to the next, with enough air between them that each
    is seen as a whole. In the page the order stays: the words, the clip, the hints. */
 @media (min-width: 1080px) {
-  .feature {
+  .feature + .feature {
     --words: max(274px, calc(7 * var(--g))); /* 7 steps of the page's 30, one of air, and 22 for the clip */
     display: grid;
     grid-template: ". clip" 1fr "head clip" auto "hints clip" auto ". clip" 1fr / var(--words) minmax(0, 1fr);
     column-gap: var(--g);
+    margin-top: clamp(116px, 10.3vw, 160px);
   }
   .feature:nth-of-type(even) { grid-template: "clip ." 1fr "clip head" auto "clip hints" auto "clip ." 1fr / minmax(0, 1fr) var(--words); }
-  .feature + .feature { margin-top: clamp(64px, 5.4vw, 84px); }
-  .feature .clip { grid-area: clip; }
-  .feature-head { grid-area: head; margin: 0; text-align: left; }
-  .feature h3 { font-size: min(2.6rem, calc(0.14 * var(--words))); line-height: 1.08; } /* "Shape the layout" on one line */
-  .feature-head p { margin: 14px 0 0; font-size: 18px; }
-  .feature .points { grid-area: hints; flex-direction: column; align-items: flex-start; gap: 12px; margin-top: 26px; }
+  .feature + .feature .clip { grid-area: clip; }
+  .feature + .feature .feature-head { grid-area: head; margin: 0; text-align: left; }
+  .feature + .feature h3 { font-size: min(2.6rem, calc(0.14 * var(--words))); line-height: 1.08; } /* "Shape the layout" on one line */
+  .feature + .feature .feature-head p { margin: 14px 0 0; font-size: 18px; }
+  .feature + .feature .points { grid-area: hints; flex-direction: column; align-items: flex-start; gap: 12px; margin-top: 26px; }
   /* As large as the longest hint allows on one line: 250 px of text, and the rest of the column for its two ends. */
-  .feature .points li { min-height: 48px; padding: 0 clamp(12px, calc((var(--words) - 250px) / 2), 17px); font-size: min(16px, calc(0.0568 * var(--words))); }
-  .feature .points li.keys { padding-left: 12px; }
+  .feature + .feature .points li { min-height: 48px; padding: 0 clamp(12px, calc((var(--words) - 250px) / 2), 17px); font-size: min(16px, calc(0.0568 * var(--words))); }
+  .feature + .feature .points li.keys { padding-left: 12px; }
 }
 
 /* Other features: six zones of one layout. The zone under the pointer lights up, as it does in the
@@ -1992,12 +1993,20 @@ img, video, svg, canvas, .player, .clip { -webkit-user-drag: none; }
 
 .faq-answer { overflow: hidden; }
 
+/* An address that names a question shows its answer without JavaScript too, where the browser knows ::details-content
+   (site.js opens it otherwise). */
+@media (scripting: none) {
+  .faq details:target::details-content { content-visibility: visible; block-size: auto; }
+}
+
 .faq-answer p {
   max-width: 40rem;
   padding: 0 48px 26px 0;
   color: var(--muted);
   font-size: 18px;
 }
+
+.faq-answer p:not(:last-child) { padding-bottom: 0.7em; }
 
 @media (max-width: 960px) {
   #faq .container { grid-template-columns: minmax(0, 1fr); }
