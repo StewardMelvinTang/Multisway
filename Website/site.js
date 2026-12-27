@@ -684,17 +684,23 @@
   };
   openNamed();
   window.addEventListener('hashchange', openNamed);
-  // On a first visit WebKit sometimes stays at the top. Once everything is there, go to the place the address names,
-  // unless the visitor has moved on already.
-  if (location.hash) {
-    const named = document.getElementById(location.hash.slice(1));
+  // On a first visit WebKit sometimes stays at the top, and a browser that is still gliding there can end up beside the
+  // place. So once everything is there, the page holds the place the address names for a moment, unless the visitor
+  // has moved on already.
+  const named = location.hash && document.getElementById(location.hash.slice(1));
+  if (named) {
     const moves = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
     let moved = false;
     const note = () => { moved = true; };
-    moves.forEach((type) => window.addEventListener(type, note, { passive: true, once: true }));
+    moves.forEach((type) => window.addEventListener(type, note, { passive: true }));
     window.addEventListener('load', () => {
-      if (named && !moved) named.scrollIntoView({ behavior: 'instant' });
-      moves.forEach((type) => window.removeEventListener(type, note));
+      const end = performance.now() + 700;
+      const hold = () => {
+        if (!moved) named.scrollIntoView({ behavior: 'instant' });
+        if (!moved && performance.now() < end) requestAnimationFrame(hold);
+        else moves.forEach((type) => window.removeEventListener(type, note));
+      };
+      hold();
     }, { once: true });
   }
 
