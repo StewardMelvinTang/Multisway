@@ -6,6 +6,7 @@ struct CoreChecks {
     static func main() {
         checkLayouts()
         checkCustomLayout()
+        checkZoneNames()
         checkSharedWindowEdges()
         checkWorkspaceProfiles()
         checkDisplayAssignments()
@@ -271,6 +272,78 @@ struct CoreChecks {
         let insetEdge = layout.sharedEdge(at: CGPoint(x: insetSpan.minX + 1, y: insetSpan.midY), of: insetSpan, in: bounds,
                                           spans: [spanKeys], topInset: { $0.count > 1 ? 30 : 0 })
         precondition(insetEdge?.divider.axis == .columns && insetEdge?.leading == true)
+    }
+
+    /// A zone's name says where it is, and no two zones of a layout have the same one.
+    static func checkZoneNames() {
+        func names(_ root: ZoneNode) -> [String] { WindowLayout(id: "x", name: "X", root: root).zones.map(\.title) }
+        func split(_ axis: SplitAxis, _ first: ZoneNode, _ second: ZoneNode) -> ZoneNode {
+            .split(id: UUID().uuidString, axis: axis, fraction: 0.5, first: first, second: second)
+        }
+        /// `count` zones along `axis`, each split off the rest.
+        func row(_ axis: SplitAxis, _ count: Int) -> ZoneNode {
+            count == 1 ? .zone(UUID().uuidString) : split(axis, .zone(UUID().uuidString), row(axis, count - 1))
+        }
+        let zone = ZoneNode.zone("zone")
+        let builtIn: [(WindowLayout, [String])] = [
+            (.fullScreen, ["Full"]), (.halves, ["Left", "Right"]), (.wideRight, ["Left", "Right"]), (.wideLeft, ["Left", "Right"]),
+            (.thirds, ["Left", "Center", "Right"]), (.centerFocus, ["Left", "Center", "Right"]),
+            (.threeZones, ["Left", "Upper Right", "Lower Right"]), (.twoLeftWideRight, ["Upper Left", "Lower Left", "Right"]),
+            (.quarters, ["Upper Left", "Lower Left", "Upper Right", "Lower Right"]),
+            (.rows, ["Upper", "Lower"]), (.mainAndStrip, ["Upper", "Lower"]),
+            (.sixGrid, ["Upper Left", "Lower Left", "Upper Center", "Lower Center", "Upper Right", "Lower Right"])
+        ]
+        precondition(Set(builtIn.map(\.0.id)) == Set(WindowLayout.presets.map(\.id)))
+        for (layout, expected) in builtIn { precondition(names(layout.root) == expected, "\(layout.name): \(names(layout.root))") }
+        let own: [(ZoneNode, [String])] = [
+            (row(.rows, 3), ["Upper", "Middle", "Lower"]),
+            (row(.columns, 4), ["Left", "Center Left", "Center Right", "Right"]),
+            // The same four columns, made by halving both halves.
+            (split(.columns, row(.columns, 2), row(.columns, 2)), ["Left", "Center Left", "Center Right", "Right"]),
+            (row(.rows, 4), ["Upper", "Upper Middle", "Lower Middle", "Lower"]),
+            (row(.columns, 5), ["Left", "Center Left", "Center", "Center Right", "Right"]),
+            (row(.columns, 6), ["Left", "Center 1", "Center 2", "Center 3", "Center 4", "Right"]),
+            // Three rows between two columns.
+            (split(.columns, zone, split(.columns, row(.rows, 3), zone)),
+             ["Left", "Upper Center", "Middle Center", "Lower Center", "Right"]),
+            // The lower right in two: the first of them is not at the left edge.
+            (split(.columns, zone, split(.rows, zone, row(.columns, 2))), ["Left", "Upper Right", "Lower Center", "Lower Right"]),
+            // Four above two.
+            (split(.columns, split(.rows, row(.columns, 2), zone), split(.rows, row(.columns, 2), zone)),
+             ["Upper Left", "Upper Center Left", "Lower Left", "Upper Center Right", "Upper Right", "Lower Right"])
+        ]
+        for (root, expected) in own { precondition(names(root) == expected, "\(expected): \(names(root))") }
+
+        // Whatever somebody builds, the name goes by the edges of the screen that the zone touches.
+        var seed: UInt64 = 7
+        func roll(_ count: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1
+            return Int((seed >> 33) % UInt64(count))
+        }
+        func random(_ zones: Int) -> ZoneNode {
+            guard zones > 1 else { return .zone(UUID().uuidString) }
+            let first = 1 + roll(zones - 1)
+            return .split(id: UUID().uuidString, axis: roll(2) == 0 ? .columns : .rows, fraction: 0.3 + Double(roll(5)) / 10,
+                          first: random(first), second: random(zones - first))
+        }
+        for _ in 0..<2_000 {
+            let layout = WindowLayout(id: "x", name: "X", root: random(1 + roll(WindowLayout.maximumZones)))
+            let zones = layout.zones, titles = zones.map(\.title)
+            precondition(Set(titles).count == titles.count, "\(titles)")
+            for zone in zones {
+                func check(_ start: Bool, _ end: Bool, _ first: String, _ between: String, _ last: String) {
+                    let words = zone.title.split(separator: " ").map(String.init)
+                    let expected = start && end ? [] : start ? [first] : end ? [last] : [between]
+                    // One that lies between others can also be the first or the last of those.
+                    let found = [first, between, last].filter(words.contains)
+                    precondition(expected == [between] ? found.contains(between) : found == expected, "\(zone.title) in \(titles)")
+                }
+                check(zone.frame.minX == 0, zone.frame.maxX == 1_000, "Left", "Center", "Right")
+                check(zone.frame.minY == 0, zone.frame.maxY == 1_000, "Upper", "Middle", "Lower")
+            }
+            // The menu and the preview on a real display say the same.
+            precondition(layout.geometry(in: CGRect(x: -137, y: 44, width: 1001, height: 743)).zones.map(\.title) == titles)
+        }
     }
 
     static func checkCustomLayout() {
