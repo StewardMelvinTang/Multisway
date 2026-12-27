@@ -13,7 +13,7 @@
 // 5. The title is a drawn window layout: its tabs work, and the cells of the grid behind it light
 //    up under the pointer.
 // 6. The header's tabs mark the section in view, the keycaps go down with the visitor's own keys,
-//    and the download button is drawn when it first comes into view.
+//    and a click on the download button opens a window with what to do next.
 
 (() => {
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -786,7 +786,7 @@
     return (pane.clientWidth - 1.25 * parseFloat(getComputedStyle(pane).paddingLeft)) / line.offsetWidth;
   });
 
-  // The grid behind the title and the download button: a canvas over the drawn lines. The cell under the
+  // The grid behind the title and round the code window: a canvas over the drawn lines. The cell under the
   // pointer lights up and fades, leaving a short trail. Nothing is drawn while the pointer is still,
   // and not at all on a touch screen or with Reduce Motion.
   function lightCells(area, grid) {
@@ -869,17 +869,239 @@
     window.addEventListener('blur', () => caps.forEach((list) => list.forEach((cap) => cap.removeAttribute('data-down'))));
   }
 
-  // The download button is drawn once, when it first comes into view: its zone, then the button. Only
-  // while it is still below the fold, so it never hides something that is already on screen.
-  const drawn = document.querySelector('.get-zone');
-  if (drawn && !reduceMotion.matches && 'IntersectionObserver' in window && drawn.getBoundingClientRect().top > window.innerHeight) {
-    drawn.dataset.draw = 'ready';
-    const watch = new IntersectionObserver((entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
-      watch.disconnect();
-      drawn.dataset.draw = 'done';
-    }, { threshold: 0.6 });
-    watch.observe(drawn);
+  // The download. The button is a plain link to the file, and nothing here holds that up. After the click a window shows
+  // what to do next, and the button says "Download again".
+  const started = document.querySelector('.started');
+  if (started && typeof started.showModal === 'function') {
+    const button = document.querySelector('.get-button');
+    const again = started.querySelector('.started-again');
+    const move = started.querySelector('.started-move');
+    const from = move.querySelector('.started-from');
+    const to = move.querySelector('.started-to');
+    const fly = move.querySelector('.started-fly');
+    const arrow = move.querySelector('canvas');
+    const cup = started.querySelector('.cup');
+
+    const down = button.querySelector('.get-arrow').outerHTML;
+    const tick = '<svg class="tick" viewBox="0 0 20 20"><path pathLength="1" d="M3.5 10.6l4.3 4.4 8.7-10"/></svg>';
+    const sayButton = stackLabels(button, [{ text: 'Download for Mac', icon: down }, { text: 'Download again', icon: down }]);
+    const sayAgain = stackLabels(again, [{ text: 'Download again' }, { text: 'Download started', icon: tick, brief: true }]);
+    let confirmed;
+    again.addEventListener('click', () => {
+      sayAgain(1);
+      clearTimeout(confirmed);
+      confirmed = setTimeout(sayAgain, 4500, 0);
+    });
+
+    // The folder's picture and the chalk arrow are made ready as the card comes near, not with the page.
+    let ready = false;
+    const drawArrow = () => {
+      const ctx = arrow.getContext('2d');
+      const scale = arrow.width / 196;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, arrow.width, arrow.height);
+      ctx.setTransform(scale, 0, 0, scale, -228 * scale, -108 * scale);
+      ctx.fillStyle = getComputedStyle(root).getPropertyValue('--head').trim();
+      chalk(ctx, [
+        { d: 'M238 186 C242 146 286 120 307 151 C322 180 290 207 279 181 C270 152 328 125 368 145 C389 156 402 170 409 187', width: 5.6 },
+        { d: 'M385 181 C394 185 402 188 410 189', width: 5.2 },
+        { d: 'M410 190 C412 180 413 171 416 161', width: 5.2 },
+      ]);
+    };
+    const prepare = () => {
+      if (ready) return;
+      ready = true;
+      to.firstElementChild.loading = 'eager';
+      drawArrow();
+      new MutationObserver(drawArrow).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+    };
+    if ('IntersectionObserver' in window) {
+      const near = new IntersectionObserver((entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        near.disconnect();
+        prepare();
+      }, { rootMargin: '600px 0px' });
+      near.observe(button);
+    }
+
+    // The icon goes into the folder once, along the arrow.
+    let flight = [];
+    const land = () => {
+      flight.forEach((part) => part.cancel());
+      flight = [];
+      if (reduceMotion.matches) return;
+      // The window is still growing to its full size, so what is measured is scaled back.
+      const box = move.getBoundingClientRect();
+      const scale = move.offsetWidth / box.width;
+      const middle = (element) => {
+        const its = element.getBoundingClientRect();
+        return { x: (its.left - box.left + its.width / 2) * scale, y: (its.top - box.top + its.height / 2) * scale };
+      };
+      const a = middle(from);
+      const b = middle(to);
+      const half = fly.offsetWidth / 2;
+      const path = Array.from({ length: 41 }, (_, step) => {
+        const t = step / 40;
+        const eased = t * t * (3 - 2 * t);
+        const x = a.x + (b.x - a.x) * eased - half;
+        const y = a.y + (b.y - a.y) * eased - 30 * Math.sin(Math.PI * eased) - half;
+        const size = t < 0.8 ? 1 : 1 - ((t - 0.8) / 0.2) * 0.6;
+        return { transform: `translate(${x}px, ${y}px) scale(${size})`, opacity: t < 0.9 ? 0.92 : 0.92 * (1 - (t - 0.9) / 0.1) };
+      });
+      flight = [
+        fly.animate(path, { duration: 900, delay: 420 }),
+        from.firstElementChild.animate([{ opacity: 0.4 }, { opacity: 0.4, offset: 0.75 }, { opacity: 1 }], { duration: 1180, delay: 420 }),
+        to.firstElementChild.animate([{ transform: 'none' }, { transform: 'scale(1.07)', offset: 0.4 }, { transform: 'none' }], { duration: 340, delay: 1220, easing: 'ease-out' }),
+      ];
+    };
+
+    // The page behind stays where it is: it can't scroll, and it keeps the width its scrollbar took.
+    let leaving;
+    const open = () => {
+      clearTimeout(leaving);
+      started.classList.remove('closing');
+      if (started.open) return;
+      prepare();
+      const scrollbar = window.innerWidth - root.clientWidth;
+      root.style.overflow = 'hidden';
+      if (scrollbar) root.style.paddingRight = `${scrollbar}px`;
+      started.showModal();
+      started.focus({ preventScroll: true }); // The window itself, so that its title and its text are read out.
+      started.scrollTop = 0;
+      land();
+    };
+    const close = () => {
+      if (!started.open || started.classList.contains('closing')) return;
+      if (reduceMotion.matches) {
+        started.close();
+        return;
+      }
+      started.classList.add('closing');
+      leaving = setTimeout(() => started.close(), window.innerWidth < 700 ? 180 : 150); // as long as its animation in styles.css
+    };
+    started.addEventListener('close', () => {
+      clearTimeout(leaving);
+      started.classList.remove('closing');
+      flight.forEach((part) => part.cancel());
+      root.style.overflow = '';
+      root.style.paddingRight = '';
+      button.focus({ preventScroll: true });
+    });
+    started.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      close();
+    });
+    started.querySelector('.started-close').addEventListener('click', close);
+    // A press beside the window closes it, but not one that began inside, as when text is selected.
+    let pressed;
+    started.addEventListener('pointerdown', (event) => { pressed = event.target; });
+    started.addEventListener('click', (event) => { if (event.target === started && pressed === started) close(); });
+    button.addEventListener('click', () => {
+      sayButton(1);
+      open();
+    });
+
+    // The cup fills and steams once when the pointer reaches it.
+    let pouring = false;
+    started.querySelector('.started-gift').addEventListener('pointerenter', (event) => {
+      if (event.pointerType !== 'mouse' || pouring || reduceMotion.matches) return;
+      pouring = true;
+      cup.querySelector('.cup-coffee').animate({ transform: ['translateY(10px)', 'translateY(0)'] }, { duration: 480, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+      const steam = Array.from(cup.querySelectorAll('.cup-steam'), (line, index) => line.animate(
+        { strokeDashoffset: [1, 0] },
+        { duration: 380, delay: 260 + index * 90, easing: 'ease-out', fill: 'backwards' },
+      ));
+      steam[steam.length - 1].onfinish = () => { pouring = false; };
+    });
+  }
+
+  // Puts several labels into one link, on top of each other, and returns the function that shows one of them. The link's
+  // name for screen readers changes only while it doesn't have the focus, so that a click doesn't cut off what is
+  // being read. A brief label is never the name.
+  function stackLabels(link, labels) {
+    link.innerHTML = '<span class="visually-hidden"></span><span class="labels" aria-hidden="true">' +
+      `${labels.map(({ text, icon = '' }) => `<span>${icon}${text}</span>`).join('')}</span>`;
+    const name = link.firstElementChild;
+    const all = Array.from(link.lastElementChild.children);
+    let now = 0;
+    name.textContent = labels[0].text;
+    all[0].toggleAttribute('data-on', true);
+    const rename = () => { if (!labels[now].brief && document.activeElement !== link) name.textContent = labels[now].text; };
+    link.addEventListener('blur', () => setTimeout(rename));
+    return (next) => {
+      if (next === now) return;
+      const before = all[now];
+      const after = all[next];
+      now = next;
+      all.forEach((label) => {
+        label.toggleAttribute('data-on', label === after);
+        label.getAnimations({ subtree: true }).forEach((animation) => animation.cancel());
+      });
+      rename();
+      if (reduceMotion.matches) return;
+      before.animate({ opacity: [1, 0], visibility: ['visible', 'visible'] }, { duration: 130, easing: 'ease-out' });
+      const tick = after.querySelector('.tick path');
+      if (!tick) {
+        after.animate({ opacity: [0, 1] }, { duration: 220, delay: 90, easing: 'ease-out', fill: 'backwards' });
+        return;
+      }
+      after.animate({ clipPath: ['inset(-20% 100% -20% -6%)', 'inset(-20% -6%)'] }, { duration: 330, delay: 60, easing: 'cubic-bezier(0.6, 0, 0.12, 1)', fill: 'backwards' });
+      tick.animate({ strokeDashoffset: [1, 0] }, { duration: 260, delay: 90, easing: 'ease-out', fill: 'backwards' });
+    };
+  }
+
+  // Chalk lines, grain by grain, as on the disk image's own picture (Scripts/dmg/background.html on main). The random
+  // numbers start from a fixed seed, so the arrow is the same every time.
+  function chalk(ctx, strokes) {
+    const seed = 20261226;
+    let state = seed;
+    const random = () => {
+      state = (state + 0x6D2B79F5) | 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    // The board's tooth: smooth noise, `size` units from one point to the next.
+    const at = (x, y) => {
+      let n = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + seed) | 0;
+      n = Math.imul(n ^ (n >>> 13), 1274126177);
+      return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+    };
+    const blend = (p, q, t) => p + (q - p) * t * t * (3 - 2 * t);
+    const tooth = (x, y, size) => {
+      const i = Math.floor(x / size);
+      const j = Math.floor(y / size);
+      const u = x / size - i;
+      const v = y / size - j;
+      return blend(blend(at(i, j), at(i + 1, j), u), blend(at(i, j + 1), at(i + 1, j + 1), u), v);
+    };
+    for (const { d, width } of strokes) {
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      line.setAttribute('d', d);
+      const length = line.getTotalLength();
+      const phase = random() * 9;
+      for (let s = 0; s < length; s += 0.12) {
+        const here = line.getPointAtLength(s);
+        const ahead = line.getPointAtLength(Math.min(length, s + 0.6));
+        const behind = line.getPointAtLength(Math.max(0, s - 0.6));
+        const run = Math.hypot(ahead.x - behind.x, ahead.y - behind.y) || 1;
+        const across = { x: -(ahead.y - behind.y) / run, y: (ahead.x - behind.x) / run };
+        const t = s / length;
+        const drift = 1.1 * Math.sin(s / 17 + phase) + 0.5 * Math.sin(s / 6.1 + phase * 2);
+        const press = 0.8 + 0.2 * Math.sin(s / 23 + phase) + 0.12 * Math.sin(s / 7 + phase);
+        const thick = width * press * Math.min(1, 0.72 + 5 * Math.min(t, 1 - t));
+        for (let grain = 0; grain < 9; grain += 1) {
+          const edge = random() * 2 - 1;
+          const x = here.x + across.x * (drift + (edge * thick) / 2) + (random() - 0.5) * 0.7;
+          const y = here.y + across.y * (drift + (edge * thick) / 2) + (random() - 0.5) * 0.7;
+          const caught = 0.66 * tooth(x, y, 0.8) + 0.34 * tooth(x + 40, y, 2.4);
+          if (caught < 0.31 + 0.24 * edge ** 4 + 0.1 * (1 - press)) continue;
+          ctx.globalAlpha = 0.45 + 0.5 * random();
+          const size = 0.3 + 0.38 * random();
+          ctx.fillRect(x, y, size, size);
+        }
+      }
+    }
   }
 
   // The name in the bar: a click makes its mark hop. Removing the class and reading a size first

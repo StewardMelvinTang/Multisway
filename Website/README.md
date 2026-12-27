@@ -3,7 +3,7 @@
 A static site: the landing page, a privacy page and a 404 page. The files run as they are:
 
 - `index.html`, `privacy/`, `404.html`, `styles.css` and `site.js`; `llms.txt`, `robots.txt` and `sitemap.xml` for search and answer engines;
-- `assets/` for the app icon, the mark in colour (one file per theme) and favicons;
+- `assets/` for the app icon, the mark in colour (one file per theme), favicons and the folder in the window after a download;
 - `media/` for the trailer and the clips;
 - `appcast.xml`, once there is a release: what the app reads to find new versions. `Scripts/publish.sh` on `main` puts it here, signed; never edit it;
 - `worker.js` and `wrangler.jsonc`, which run the site on Cloudflare;
@@ -25,10 +25,10 @@ Run this from the repository root, then open http://localhost:8765. Use this scr
 The page has the look of the new trailer (since December 2026): a calm studio in warm light grey, near-black type with the first word of a heading in blue, white glass for small things. The buttons are the glass ones of the page before it, at the owner's wish: lit from above, with a reflection across the top half and a darker lip they are pressed down onto. The colours are the ones measured from the film. Those that change with the theme are at the top of `styles.css`; the trailer's bar, the clips' pause button and the drawn app icons have fixed colours, written where they are used. The film exists only in light; the dark theme is made from the app icon, its ink for the studio and its light blue for the type.
 
 - **One grid.** `--g` is a step of the title's fine grid, in whole pixels, and the page is `--cols` steps wide: 30 from a small tablet up (40 px each at 1440), 13 on a phone. The header, the title, the trailer, the clips and the panels all share those edges.
-- **The drawing.** The film draws its headlines as a window layout: words in zones on the grid, one zone selected in solid blue, lines that run past the corners and a point where they meet. The page uses it three times and nowhere else: for the title, round the window under "Open source" and round the download button.
+- **The drawing.** The film draws its headlines as a window layout: words in zones on the grid, one zone selected in solid blue, lines that run past the corners and a point where they meet. The page uses it twice and nowhere else: for the title and round the window under "Open source".
 - **The title is the app** (`.board`): two zones, each a stack of windows with its tab bar on top, the front tab in one piece with its window. It opens once in 1.2 seconds with CSS alone (the left window opens in blue, then the blue goes over to the right one). Then the tabs work: a press brings that tab's window forward, a press on a window selects it (`site.js`), and where a visitor's text comes out wider than planned the words get smaller until they fit their windows. The blue window is a second copy of the words, white on blue, cut to shape; its words come from `data-word`, so the title is in the page once. On a phone the zones stand one above the other.
 - **Tab bars.** The windows under "Open source" are Multisway's own tab bar. The header has the app icon, GitHub and the download, and no menu: the title right below it is a row of tabs already, and the footer links to the sections.
-- **The download's picture** (`.desk`) is the desktop picture from the trailer, loaded only as it comes near. A veil of night blue lies over it, thicker behind the words, and what stands on it has fixed colours in both themes.
+- **The download** (`.get`) is one card: the app icon, the button, a link to the release notes and four facts. The owner chose it on 28 December 2026.
 - **Features.** The first one, `stack`, has its words above a clip across the full column at every width, because it is what Multisway is about. From 1080 px up the words of the other three stand beside their clip and change sides; below that they look like the first.
 - **Keys.** Each key is its own cap, and it goes down and turns blue while the visitor holds that key.
 - **Type:** the system font (SF Pro on Apple devices), as before; no font is loaded. The film's headlines are set in Inter, which looks much the same at these sizes.
@@ -49,9 +49,10 @@ How the page uses them (`site.js`):
 - **Reduce Motion:** visitors see each clip's still and a play button, and the answers under "Questions" open at once.
 - **Pause button:** every clip gets one, and the clip stops on the frame it shows. Where a browser refuses to play a clip by itself (an iPhone in Low Power Mode) it is a play button.
 - **Light and dark:** the page follows the system until a visitor uses the switch at the bottom of the footer; the choice is kept in the browser's local storage (not a cookie, and nothing is sent anywhere). A small script in the page's head applies it before the first paint. The dark colours are listed twice in `styles.css` (system setting, and the visitor's choice); keep the two lists the same.
-- **Grid cells:** on a Mac with a pointer, the cell of the fine grid under it lights up and fades, under the title, round the code window and round the download button. Not on touch screens or with Reduce Motion.
+- **Grid cells:** on a Mac with a pointer, the cell of the fine grid under it lights up and fades, under the title and round the code window. Not on touch screens or with Reduce Motion.
 - **Other features:** the zone under the pointer lights up, as a zone does under a dragged window.
-- **Download:** the button and its zone are drawn once when they first come into view. The section's old address, `#waitlist`, still leads to it.
+- **Download:** the button at the top, "Free Download", scrolls to the card; the card's button loads the file. A window (`.started`) then shows what to do next: open the disk image, drag the icon into Applications. It also has the link "Download again" and one to the owner's Buy Me a Coffee page. The × or Escape closes it, and so does a click beside it. The button is a plain link: without JavaScript it loads the file and no window opens. The section's old address, `#waitlist`, still leads to it.
+- **Version and size:** the page itself says "Latest" and "5 MB". `worker.js` writes the newest release's own number and size over them (`data-version`, `data-size`). It asks GitHub at most every half hour; a visitor waits for that half a second at most, and only when nothing is known yet. If GitHub gives no answer, the last one stays for a day, then the page's own words are back. The local preview always shows the page's own words.
 - **Questions:** each answer slides open and shut. Without JavaScript the `<details>` elements open and close on their own. `/#macos-warning` opens "Why does macOS warn me about my data?". The app links to it, so that address must never change.
 
 ## How much the page says
@@ -61,13 +62,13 @@ The page is meant to be understood at a glance, so the visuals carry it and the 
 - **Hero:** the title, what Multisway is in one line, and two short sentences. The names on the title's tabs (Reference.pdf, Inbox and so on) are the windows in the trailer; they are part of the drawing and hidden from screen readers.
 - **Each feature:** a heading, one sentence, the clip, then three points of a few words each, shown as the trailer's hint capsules.
 - **Other features:** six zones of one layout, each with a small drawing, a title and a sentence or two.
-- **Questions:** twelve, with answers of one to five short sentences.
+- **Questions:** eleven, with answers of one to five short sentences.
 - **Removed:** the Requirements section, at the product owner's request (the permission the app needs is one answer under "Questions"); the hero clip, "How it works", "Made for the Mac" and the tour dialog from the first version.
 - **Kept on purpose:** the one small line in the footer that says the trailer and clips are animated to resemble the real app and some scenes are illustrative. It is what keeps those views honest; removing it is the product owner's call.
 
 ## Before publishing
 
-- **The download:** the buttons load `Multisway.dmg` from GitHub's newest release. The address (`releases/latest/download/Multisway.dmg`) works only once there is a release, so publish that first.
+- **The download:** the card's button loads `Multisway.dmg` from GitHub's newest release. The address (`releases/latest/download/Multisway.dmg`) works only once there is a release, so publish that first.
 - **Trailer seeking:** the trailer plays from the site, so the host must answer byte-range requests, or visitors can't jump around in it. `worker.js` answers them for the videos; the check is in the steps below.
 - The canonical address and Open Graph tags name `https://multisway.com/`.
 
@@ -77,7 +78,7 @@ The page had a waitlist for the beta until the first release. Its form, its func
 
 ### Cloudflare Workers
 
-The site runs as a Cloudflare Worker named `multisway`, connected to this repository (created 2026-11-30). `wrangler.jsonc` tells Cloudflare what to publish: the files in `dist/`, with `worker.js` in front of every request. `worker.js` answers byte-range requests for the videos (streaming the part, never holding a whole file), and adds the security headers to every answer: a Content-Security-Policy, HSTS, Referrer-Policy, X-Content-Type-Options, X-Frame-Options, Cross-Origin-Opener-Policy and Permissions-Policy. The policy lets in only this site, the script of Cloudflare Web Analytics and the two inline theme scripts by hash: change either script and update `SCRIPT_HASHES` in `worker.js`. `workers_dev` and `preview_urls` are off, so only multisway.com serves it.
+The site runs as a Cloudflare Worker named `multisway`, connected to this repository (created 2026-11-30). `wrangler.jsonc` tells Cloudflare what to publish: the files in `dist/`, with `worker.js` in front of every request. `worker.js` answers byte-range requests for the videos (streaming the part, never holding a whole file), writes the newest version into the home page, and adds the security headers to every answer: a Content-Security-Policy, HSTS, Referrer-Policy, X-Content-Type-Options, X-Frame-Options, Cross-Origin-Opener-Policy and Permissions-Policy. The policy lets in only this site, the script of Cloudflare Web Analytics and the two inline theme scripts by hash: change either script and update `SCRIPT_HASHES` in `worker.js`. `workers_dev` and `preview_urls` are off, so only multisway.com serves it.
 
 The deploy tool is pinned: `package.json` and `package-lock.json` fix wrangler at one version, and `npm run deploy` runs that one.
 
@@ -157,7 +158,8 @@ The page claims only what the README, the guide or HANDOFF backs up, and no spee
 | Free and open source under Apache 2.0; the code is on GitHub; you can build it yourself with Xcode | The product owner's decision on 2026-12-03; `LICENSE` and the repository README on `main` |
 | The GitHub star count | `/api/stars` in `worker.js`, which asks GitHub's API (or shields.io when GitHub refuses) and keeps the answer for 30 minutes; the page shows it from 10 stars up; `preview.py` answers with a made-up count (1, or `STARS=1280`) |
 | The trailer's chapter titles and hints | The rows above. Also Guide "Drag a tab to another zone" (an icon dragged out of a pill; a window dropped on the line between two zones leaves its stack), "Close a window from its tab" (by touch) and "Several displays" |
-| "Download for free", also on the button at the end of the trailer | The release on GitHub |
+| "Free Download", "Download for Mac", and "Download for free" at the end of the trailer | The release on GitHub |
+| Version and size on the download card | The newest release on GitHub, through `worker.js`. "5 MB" in the page is version 1.0.0's file, 5.3 MB: change it if a file is much larger |
 
 ## Checked
 

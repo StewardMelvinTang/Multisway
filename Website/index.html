@@ -103,11 +103,6 @@
           },
           {
             "@type": "Question",
-            "name": "How do I get it?",
-            "acceptedAnswer": { "@type": "Answer", "text": "Download it for free, open the disk image and drag Multisway into Applications. It needs a Mac with Apple silicon and macOS 14 or later. You can also build it yourself with Xcode 27.3 or later: the code is on GitHub." }
-          },
-          {
-            "@type": "Question",
             "name": "Is it really free?",
             "acceptedAnswer": { "@type": "Answer", "text": "Yes. Multisway is open source under the Apache 2.0 license, so you can read every line of it on GitHub." }
           },
@@ -240,7 +235,7 @@
             <p class="lede">A free, open-source window manager for macOS</p>
           </div>
           <div class="hero-actions">
-            <a class="button" href="https://github.com/StewardMelvinTang/Multisway/releases/latest/download/Multisway.dmg">Download for free</a>
+            <a class="button" href="#download">Free Download</a>
             <!-- The star count comes from /api/stars (worker.js asks GitHub and keeps the answer for
                  half an hour); site.js fills it in from 10 stars up. -->
             <a class="button button-ghost gh-button" href="https://github.com/StewardMelvinTang/Multisway">
@@ -479,31 +474,51 @@
 
     <section class="section download" id="download" aria-labelledby="download-title">
       <!-- The section was the beta's waitlist before the release: links to #waitlist still lead here. -->
-      <div class="container" id="waitlist"><div class="desk">
-        <!-- A Mac's desktop: the picture from the trailer, with the button drawn on it the way a window stands in its zone. -->
-        <picture>
-          <source srcset="media/desk-2000.webp" media="(min-width: 700px)">
-          <img src="media/desk-900.webp" width="900" height="1384" alt="" loading="lazy" decoding="async">
-        </picture>
-        <span class="end-mark" aria-hidden="true"></span>
-        <h2 id="download-title"><span class="first">Download</span> Multisway</h2>
-        <p class="section-lede">It’s free. Open the disk image and drag Multisway into Applications.</p>
+      <div class="container" id="waitlist">
         <div class="get">
-          <div class="get-zone">
-            <div class="hero-grid get-grid" aria-hidden="true"></div>
-            <a class="button get-button" href="https://github.com/StewardMelvinTang/Multisway/releases/latest/download/Multisway.dmg">Download for free</a>
-            <svg class="board-lines wide" viewBox="0 0 10 2" aria-hidden="true">
-              <path class="guide" d="M-2.5 0h15M-2.5 2h15M0-.75v3.5M10-.75v3.5"/>
-              <path class="points" d="M0 0h0M10 0h0M0 2h0M10 2h0"/>
-            </svg>
-            <svg class="board-lines narrow" viewBox="0 0 8 2" aria-hidden="true">
-              <path class="guide" d="M-1 0h10M-1 2h10M0-.5v3M8-.5v3"/>
-              <path class="points" d="M0 0h0M8 0h0M0 2h0M8 2h0"/>
-            </svg>
+          <img class="get-icon" src="assets/app-icon-256.png" width="100" height="100" alt="" draggable="false">
+          <h2 id="download-title"><span class="first">Download</span> Multisway</h2>
+          <p class="get-line">Stack and switch windows on your Mac.</p>
+          <div class="get-actions">
+            <a class="button get-button" href="https://github.com/StewardMelvinTang/Multisway/releases/latest/download/Multisway.dmg"><svg class="get-arrow" viewBox="0 0 20 20" aria-hidden="true"><path class="get-tip" d="M10 2.5v10.2M5.6 8.4l4.4 4.4 4.4-4.4"/><path d="M3.5 17.3h13"/></svg>Download for Mac</a>
+            <a class="get-notes" href="https://github.com/StewardMelvinTang/Multisway/releases">Release notes</a>
           </div>
-          <p class="get-note">For Macs with Apple silicon, macOS 14 or later</p>
+          <!-- worker.js writes the newest release's number and size over "Latest" and "5 MB". Without an
+               answer from GitHub the page says what is written here. -->
+          <dl class="get-facts">
+            <div><dt>Price</dt><dd>Free</dd></div>
+            <div><dt>Version</dt><dd data-version>Latest</dd></div>
+            <div><dt>Size</dt><dd data-size>5 MB</dd></div>
+            <div><dt>System</dt><dd>macOS 14 or later <small>Apple silicon</small></dd></div>
+          </dl>
         </div>
-      </div></div>
+      </div>
+
+      <!-- Opens after a click on the button (site.js). The link itself loads the file, with or without this window. -->
+      <dialog class="started" aria-labelledby="started-title" aria-describedby="started-next" tabindex="-1">
+        <div class="started-sheet">
+          <h2 id="started-title">Your download has started</h2>
+          <div class="started-move" aria-hidden="true">
+            <div class="started-from"><img src="assets/app-icon-256.png" width="104" height="104" alt="" draggable="false"></div>
+            <canvas width="400" height="212"></canvas>
+            <div class="started-to"><img src="assets/applications-folder.svg" width="100" height="100" alt="" draggable="false" loading="lazy"></div>
+            <img class="started-fly" src="assets/app-icon-256.png" width="96" height="96" alt="" draggable="false">
+          </div>
+          <p class="started-next" id="started-next">Open the disk image and drag Multisway into Applications.</p>
+          <p><a class="started-again" href="https://github.com/StewardMelvinTang/Multisway/releases/latest/download/Multisway.dmg">Download again</a></p>
+          <p class="started-gift">
+            <svg class="cup" viewBox="0 0 28 28" aria-hidden="true">
+              <clipPath id="cup-shape"><path d="M5 11h15v5.5a6.5 6.5 0 0 1-6.5 6.5h-2A6.5 6.5 0 0 1 5 16.5z"/></clipPath>
+              <g clip-path="url(#cup-shape)"><rect class="cup-coffee" x="4" y="13.5" width="17" height="11"/></g>
+              <path class="cup-ink" d="M5 11h15v5.5a6.5 6.5 0 0 1-6.5 6.5h-2A6.5 6.5 0 0 1 5 16.5zM20 12.5h1.6a2.9 2.9 0 0 1 0 5.8H19.7M3 26h19"/>
+              <path class="cup-ink cup-steam" pathLength="1" d="M10 8c-1.7-1.5 1.5-2.7 0-4.7"/>
+              <path class="cup-ink cup-steam" pathLength="1" d="M15 8c-1.7-1.5 1.5-2.7 0-4.7"/>
+            </svg>
+            <span>Multisway is free. If you like it, you can <a href="https://buymeacoffee.com/melvintangdev">buy me a coffee</a>.</span>
+          </p>
+          <button class="started-close" type="button" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+        </div>
+      </dialog>
     </section>
 
     <section class="section" id="faq" aria-labelledby="faq-title">
@@ -515,10 +530,6 @@
           <details>
             <summary>What is Multisway?</summary>
             <div class="faq-answer"><p>Multisway is a free, open-source window manager for multitasking on macOS. It arranges your windows in zones, and each zone can hold several windows as tabs.</p></div>
-          </details>
-          <details>
-            <summary>How do I get it?</summary>
-            <div class="faq-answer"><p>Download it for free, open the disk image and drag Multisway into Applications. It needs a Mac with Apple silicon and macOS 14 or later. You can also build it yourself with Xcode 27.3 or later: the code is on <a href="https://github.com/StewardMelvinTang/Multisway">GitHub</a>.</p></div>
           </details>
           <details>
             <summary>Is it really free?</summary>

@@ -2,8 +2,8 @@
 
    The look is the trailer's. A calm studio in warm light grey, near-black type with the first word
    of a heading in blue, white glass for small things, and one drawing: words set in the zones of a
-   window layout, on a fine grid, one zone selected. The drawing appears three times, as the title, round
-   the code window and round the download button, and nowhere else. That button stands on the trailer's desktop picture.
+   window layout, on a fine grid, one zone selected. The drawing appears twice, as the title and round
+   the code window, and nowhere else.
 
    The trailer exists only in light. The dark theme is made from the app icon: its ink for the
    studio, its light blue for the type. */
@@ -448,7 +448,7 @@ img, video, svg, canvas, .player, .clip { -webkit-user-drag: none; }
    that the icon's edge stands on the edge of the page. */
 .brand-icon { flex: none; width: 38px; height: 38px; margin: -4px -1px -4px -3px; filter: var(--icon-edge); }
 
-.brand-mark, .end-mark {
+.brand-mark {
   display: block;
   flex: none;
   height: 24px;
@@ -572,8 +572,8 @@ img, video, svg, canvas, .player, .clip { -webkit-user-drag: none; }
 @media (min-width: 700px) and (max-height: 760px) { .hero { --air: 44px; } }
 
 /* The fine grid. It lies under the drawing with its lines on the zones' edges, and fades out softly over
-   --foot steps below it, behind the name and the buttons. The same grid lies round the code window and the
-   download button. site.js adds a canvas and lights the cells the pointer crosses. */
+   --foot steps below it, behind the name and the buttons. The same grid lies round the code window.
+   site.js adds a canvas and lights the cells the pointer crosses. */
 .hero-grid {
   --foot: 4.6;
   position: absolute;
@@ -1702,94 +1702,259 @@ img, video, svg, canvas, .player, .clip { -webkit-user-drag: none; }
   .oss-checks { grid-template-columns: 1fr; }
 }
 
-/* Download: the trailer's last card. The mark, the line, and the button as the drawing's second appearance:
-   it stands in a zone, like a window. */
+/* Download: one card with the button and four facts, and a window that opens after the click. */
 
-.download { position: relative; overflow: hidden; overflow: clip; text-align: center; }
-
-.end-mark { height: 76px; margin: 0 auto 30px; }
-
-/* The picture is light in one place and dark in another, so a veil of its own night blue lies over it, and what
-   stands on it has fixed colours in both themes. */
-.desk {
-  --window-radius: clamp(12px, 1.6vw, 20px);
-  --mark: url("assets/mark-on-dark.svg");
-  --head: #BCD4FF;
-  --guide: rgba(255, 255, 255, 0.62);
-  --point: #FFFFFF;
-  --fine: rgba(255, 255, 255, 0.11);
-  --grid-lit: 255, 255, 255;
-  --focus: #FFFFFF;
+.get {
   position: relative;
   isolation: isolate;
+  display: grid;
+  justify-items: center;
   overflow: hidden;
-  overflow: clip;
-  padding: clamp(52px, 5.6vw, 76px) 18px clamp(52px, 6vw, 84px);
-  border-radius: var(--window-radius);
-  box-shadow: 0 34px 64px -34px rgba(15, 29, 64, 0.55), 0 12px 26px -16px rgba(15, 29, 64, 0.3);
-  color: #FFFFFF;
+  padding: 44px 52px 26px;
+  border-radius: 28px;
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--hairline), 0 30px 60px -44px rgba(15, 29, 64, 0.45);
+  text-align: center;
 }
 
-.desk picture { position: absolute; inset: 0; z-index: -2; }
-.desk img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 12%; }
-
-.desk::before {
+/* The fine grid at the top of the card and of the window, fading out downwards. */
+.get::before, .started-sheet::before {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: linear-gradient(180deg, rgba(12, 22, 54, 0.66), rgba(12, 22, 54, 0.62) 46%, rgba(12, 22, 54, 0.3) 68%, rgba(12, 22, 54, 0.6));
+  background:
+    linear-gradient(var(--fine) 1px, transparent 1px) 0 -1px / var(--g) var(--g),
+    linear-gradient(90deg, var(--fine) 1px, transparent 1px) -1px 0 / var(--g) var(--g);
+  -webkit-mask: radial-gradient(ellipse 62% 70% at 50% 0, #000, transparent);
+  mask: radial-gradient(ellipse 62% 70% at 50% 0, #000, transparent);
 }
 
-/* With room beside the words the mountains keep their light, and the veil gathers behind the words. */
-@media (min-width: 900px) {
-  .desk::before {
-    background:
-      radial-gradient(ellipse 44% 66% at 50% 42%, rgba(12, 22, 54, 0.66), rgba(12, 22, 54, 0.5) 52%, rgba(12, 22, 54, 0)),
-      linear-gradient(180deg, rgba(12, 22, 54, 0.4), rgba(12, 22, 54, 0.26) 45%, rgba(12, 22, 54, 0.14) 74%, rgba(12, 22, 54, 0.52));
-  }
+.get-icon { display: block; width: 100px; height: 100px; filter: var(--icon-edge); }
+.get h2 { margin-top: 14px; }
+.get h2, .started h2 { text-wrap: balance; }
+.get-line { margin-top: 12px; color: var(--muted); font-size: 20px; line-height: 1.45; text-wrap: balance; }
+
+.get-actions { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 24px 0 16px; }
+.get-button { gap: 0.45em; min-width: 12.6em; min-height: 60px; padding-inline: 24px; font-size: 20px; }
+
+.get-arrow {
+  flex: none;
+  width: 1.05em;
+  height: 1.05em;
+  margin-left: -0.15em;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-.desk .section-lede, .get-note { color: rgba(255, 255, 255, 0.88); }
-
-.download .section-lede { max-width: 33rem; margin-inline: auto; text-wrap: balance; }
-
-/* Ten steps wide, or eight on a phone. */
-.get {
-  --cols: 8;
-  --g: calc(min(100vw - 2 * var(--gutter) - 36px, 320px) / 8);
-  width: calc(var(--cols) * var(--g));
-  margin: 48px auto 0;
+.get-notes {
+  padding: 8px 14px;
+  border-radius: 999px;
+  color: var(--link);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-decoration: none;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
 }
 
-@supports (width: round(down, 1.5px, 1px)) {
-  .get { --g: round(down, calc(min(100vw - 2 * var(--gutter) - 36px, 320px) / 8), 1px); }
+@media (hover: hover) { .get-notes:hover { text-decoration-line: underline; } }
+
+/* The arrow dips once as the pointer reaches the button. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .get-button:hover .get-tip { animation: get-dip 420ms var(--ease-out); }
+}
+@keyframes get-dip { 40% { transform: translateY(2.4px); } }
+
+.get-facts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  width: 100%;
+  margin: 0;
+  padding-top: 22px;
+  border-top: 1px solid var(--hairline);
 }
 
-@media (min-width: 700px) {
-  .get { --cols: 10; --g: 40px; }
+.get-facts div { display: grid; align-content: start; justify-items: center; gap: 5px; }
+.get-facts div + div { border-left: 1px solid var(--hairline); }
+.get-facts dt { color: var(--muted); font-size: 15px; }
+.get-facts dd { margin: 0; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.018em; line-height: 1.35; white-space: nowrap; }
+.get-facts small { display: block; color: var(--muted); font-size: 15px; font-weight: 400; letter-spacing: 0; line-height: 1.5; }
+
+@media (max-width: 999px) {
+  .get { padding-inline: 32px; }
+  .get-facts dd { font-size: 17.5px; }
 }
 
-.get-zone { position: relative; display: grid; height: calc(2 * var(--g)); }
-
-/* It fades in under the last line above the button and stops short of the note below. */
-.get-grid { --foot: 2; inset: calc(-2 * var(--g)) calc(-16 * var(--g)); }
-
-.get-button {
-  align-self: center;
-  height: calc(100% - 18px);
-  min-height: 0;
-  margin: 0 9px;
-  padding: 0 16px;
-  font-size: 20px;
+/* On a phone the facts are rows, and the whole card fits the screen. */
+@media (max-width: 699px) {
+  .section.download { scroll-margin-top: -8px; }
+  .get { padding: 20px 20px 6px; border-radius: 22px; }
+  .get-icon { width: 84px; height: 84px; }
+  .get h2 { margin-top: 8px; font-size: min(2.1rem, 8.6vw); }
+  .get-line { margin-top: 6px; font-size: 17px; }
+  .get-actions { align-items: stretch; gap: 4px; width: 100%; margin: 16px 0 8px; }
+  .get-button { min-width: 0; min-height: 58px; }
+  .get-notes { padding-block: 11px; text-align: center; }
+  .get-facts { grid-template-columns: 1fr; padding-top: 2px; }
+  .get-facts div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 10px 2px; }
+  .get-facts div + div { border: 0; border-top: 1px solid var(--hairline); }
+  .get-facts dt { font-size: 16px; }
+  .get-facts dd { font-size: 17px; text-align: right; }
+  .get-facts small { line-height: 1.35; }
 }
 
-/* It is drawn once, when it first comes into view (site.js sets data-draw while it is below). */
-.get-zone[data-draw="ready"] :is(.board-lines, .get-button) { opacity: 0; }
-.get-zone[data-draw="done"] .get-button { animation: fade-in 260ms 200ms ease-out backwards; }
-.get-zone[data-draw="done"] .board-lines { animation: fade-in 240ms ease-out; }
+/* A link whose label changes after a click (stackLabels in site.js). The labels lie on top of each other, so the link is
+   as wide as the longest of them from the start. */
+.labels { display: inline-grid; align-items: center; justify-items: center; }
+.labels > * { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 0.45em; }
+.labels > :not([data-on]) { visibility: hidden; }
 
-.get-note { margin-top: calc(1.15 * var(--g)); font-size: 15px; text-wrap: balance; }
+.tick {
+  width: 1.05em;
+  height: 1.05em;
+  margin-left: -0.2em;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+}
+
+/* The window after the click: a window in the middle, or a sheet from the bottom edge on a phone. */
+.started {
+  --coffee: #A9673B;
+  width: min(520px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 28px;
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--hairline), 0 40px 90px -30px rgba(15, 29, 64, 0.55), 0 10px 30px -14px rgba(15, 29, 64, 0.3);
+  color: var(--text);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+:root[data-theme="dark"] .started { --coffee: #D79A68; box-shadow: inset 0 0 0 1px var(--hairline), 0 40px 90px -20px rgba(0, 0, 0, 0.8); }
+.started:focus { outline: none; }
+
+.started::backdrop { background: rgba(214, 217, 224, 0.62); -webkit-backdrop-filter: blur(9px); backdrop-filter: blur(9px); }
+:root[data-theme="dark"] .started::backdrop { background: rgba(5, 10, 20, 0.58); }
+
+.started-sheet { position: relative; isolation: isolate; display: grid; justify-items: center; padding: 64px 40px 0; text-align: center; }
+.started h2 { font-size: 30px; letter-spacing: -0.03em; line-height: 1.15; }
+
+/* What to do next, as the disk image shows it: the icon, the chalk arrow, the folder. The icon goes across once. */
+.started-move { position: relative; display: grid; grid-template-columns: 1fr 1fr; width: 100%; margin: 26px 0 20px; }
+.started-move img { display: block; }
+.started-from, .started-to { display: grid; place-items: center; width: 132px; height: 132px; }
+.started-to { justify-self: end; }
+.started-from img { width: 104px; height: 104px; }
+.started-to img { width: 100px; height: 100px; }
+.started-move canvas { position: absolute; left: 50%; top: 24px; width: 168px; height: 89px; margin-left: -84px; }
+.started-fly { position: absolute; left: 0; top: 0; width: 96px; height: 96px; opacity: 0; pointer-events: none; }
+
+.started-next { max-width: 21em; font-size: 18px; line-height: 1.45; text-wrap: balance; }
+
+.started-again {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 10px 12px;
+  color: var(--link);
+  font-size: 16px;
+  font-weight: 500;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+.started-gift {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: calc(100% + 80px);
+  margin-top: 20px;
+  padding: 18px 40px 20px;
+  border-top: 1px solid var(--hairline);
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.started-gift a { font-weight: 500; white-space: nowrap; }
+
+.cup { flex: none; width: 26px; height: 26px; margin-top: -3px; overflow: visible; color: var(--text); }
+.cup-ink { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.cup-steam { stroke: var(--coffee); stroke-dasharray: 1; }
+.cup-coffee { fill: var(--coffee); }
+
+.started-close {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.started-close::before { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: var(--hairline); }
+.started-close svg { position: relative; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.started-close:focus-visible { border-radius: 50%; outline-offset: -4px; }
+@media (hover: hover) { .started-close:hover { color: var(--text); } }
+
+@media (max-width: 699px) {
+  .started { width: 100%; max-height: calc(100dvh - 40px); margin: auto 0 0; border-radius: 26px 26px 0 0; }
+  .started-sheet { padding: 52px 22px 0; }
+  .started h2 { font-size: 25px; }
+  .started-move { width: min(306px, 100%); margin: 18px 0 12px; }
+  .started-from, .started-to { width: 108px; height: 108px; }
+  .started-from img { width: 84px; height: 84px; }
+  .started-to img { width: 82px; height: 82px; }
+  .started-move canvas { top: 24px; width: 104px; height: 55px; margin-left: -53px; }
+  .started-fly { width: 78px; height: 78px; }
+  .started-next { font-size: 17px; }
+  .started-gift { width: calc(100% + 44px); margin-top: 12px; padding: 16px 22px calc(18px + env(safe-area-inset-bottom)); }
+}
+
+@media (max-width: 359px) { .started-move canvas { top: 32px; width: 74px; height: 39px; margin-left: -38px; } }
+
+/* site.js adds .closing for the length of the way out. */
+@media (prefers-reduced-motion: no-preference) {
+  .started[open] { animation: started-in 280ms var(--ease-out); }
+  .started[open]::backdrop { animation: backdrop-in 220ms ease-out; }
+  .started.closing { animation: started-out 150ms ease-out forwards; }
+  .started.closing::backdrop { animation: backdrop-out 150ms ease-out forwards; }
+}
+
+@media (prefers-reduced-motion: no-preference) and (max-width: 699px) {
+  .started[open] { animation: sheet-in 340ms var(--ease-out); }
+  .started.closing { animation: sheet-out 180ms ease-in-out forwards; }
+}
+
+@keyframes started-in { from { opacity: 0; transform: translateY(14px) scale(0.975); } }
+@keyframes started-out { to { opacity: 0; transform: translateY(6px) scale(0.985); } }
+@keyframes backdrop-in { from { opacity: 0; } }
+@keyframes backdrop-out { to { opacity: 0; } }
+@keyframes sheet-in { from { transform: translateY(100%); } }
+@keyframes sheet-out { to { transform: translateY(100%); } }
 
 /* Questions: the heading stays beside the list on a wide window. */
 
@@ -1966,12 +2131,13 @@ img, video, svg, canvas, .player, .clip { -webkit-user-drag: none; }
   .site-header { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
   .oss-tabs, .chapters, .points li { background: var(--surface); }
   .pc-bar, .player-play { background: #FFFFFF; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .started::backdrop { background: rgba(40, 44, 54, 0.6); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 
 /* Windows' contrast themes drop gradients and shadows, so what is drawn with them gets a plain edge. */
 @media (forced-colors: active) {
   .player-play, .pc-bar, .clip-toggle { background: Canvas; }
-  .button, .player-play, .pc-bar, .clip-toggle, .points li, .oss-tabs, .oss-panel, kbd i { border: 1px solid; }
+  .button, .player-play, .pc-bar, .clip-toggle, .points li, .oss-tabs, .oss-panel, .get, .started, kbd i { border: 1px solid; }
   .oss-tab[aria-selected="true"], .chapter[aria-current="true"] { text-decoration: underline; }
   .pc-range { --track: linear-gradient(to right, Highlight var(--fill), Canvas var(--fill)); forced-color-adjust: none; }
   .pc-range::-webkit-slider-runnable-track { outline: 1px solid CanvasText; }
@@ -1983,14 +2149,11 @@ img, video, svg, canvas, .player, .clip { -webkit-user-drag: none; }
 
 /* On paper: the colours that carry something, and no soft shadows (a PDF draws them as grey boxes). */
 @media print {
-  .desk { --head: #2856B5; --guide: rgba(98, 130, 186, 0.66); --point: #1E3865; --mark: url("assets/mark.svg"); color: var(--text); box-shadow: none; }
-  .desk picture, .desk::before { display: none; }
-  .desk .section-lede, .get-note { color: var(--muted); }
-  .board, .get-zone, .brand-mark, .end-mark, .button, .oss-window { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .board, .brand-mark, .button, .oss-window { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   *, *::before, *::after { box-shadow: none !important; }
-  .points li, .clip, .player, kbd i { border: 1px solid var(--hairline); }
+  .points li, .clip, .player, .get, kbd i { border: 1px solid var(--hairline); }
   .board, .download .container, .clip, .player, .oss-window, .mini { break-inside: avoid; }
-  .get-zone :is(.get-button, .board-lines) { opacity: 1 !important; }
+  .get-facts dd { font-size: 16px; }
   .hero-grid { display: none; }
   .site-header { position: static; }
 }

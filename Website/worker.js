@@ -7,7 +7,9 @@
 //    visitor drags the scrubber, and Safari won't play a video at all without them. If Cloudflare's
 //    file serving answers the range itself (206), that is passed on; if it sends the whole file,
 //    the part is cut out of it as it streams, so a request never holds a whole video in memory;
-// 3. serves everything else straight from dist/.
+// 3. writes the newest version's number and size into the home page, from the repository's latest release, which is
+//    also what the download button loads;
+// 4. serves everything else straight from dist/.
 
 // Each video's size in bytes, written by build.sh: Cloudflare's file serving hands the Worker a
 // stream without a length, and a range answer has to state the whole file's size.
@@ -76,6 +78,8 @@ async function route(request, env, ctx) {
 
   // Other /api/ addresses stay a bare 404, not the 404 page.
   if (pathname.startsWith('/api/')) return new Response(null, { status: 404 });
+
+  if (pathname === '/' && (request.method === 'GET' || request.method === 'HEAD')) return home(request, env, ctx);
 
   const file = await env.ASSETS.fetch(request);
 
@@ -189,4 +193,90 @@ function shieldsCount(message) {
   const found = /^(\d+(?:\.\d+)?)(k)?$/i.exec(String(message || '').trim());
   if (!found) return undefined;
   return Math.round(Number(found[1]) * (found[2] ? 1000 : 1));
+}
+
+// The newest release. The page says "Latest" by itself, which is always true, because the button loads GitHub's latest
+// release. The Worker writes the number over it when it knows it. A visitor waits for GitHub half a second at most, and
+// only where no answer is kept yet; after that the kept one is used and renewed behind the scenes.
+const RELEASE_KEY = 'https://multisway.com/api/release';
+const RENEW = 30 * 60e3; // Ask GitHub again after half an hour, whether it answered the last time or not,
+const TRUST = 24 * 3600e3; // and don't show a number GitHub hasn't confirmed for a day.
+const PATIENCE = 500;
+
+async function release(ctx) {
+  const kept = await caches.default.match(RELEASE_KEY).then((answer) => answer?.json()).catch(() => null);
+  if (!kept || Date.now() - kept.asked > RENEW) {
+    const asking = askRelease(kept).catch(() => null);
+    ctx.waitUntil(asking);
+    if (!kept) return known(await Promise.race([asking, new Promise((done) => setTimeout(done, PATIENCE, null))]));
+  }
+  return known(kept);
+}
+
+const known = (it) => (it?.version && Date.now() - it.seen < TRUST ? it : null);
+
+async function askRelease(kept) {
+  const now = Date.now();
+  let found = null;
+  try {
+    const answer = await fetch(`${REPOSITORY}/releases/latest`, {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'multisway-site' },
+      signal: AbortSignal.timeout(10e3),
+    });
+    if (answer.ok) {
+      const { tag_name: tag, assets } = await answer.json();
+      const file = Array.isArray(assets) ? assets.find((asset) => asset?.name === 'Multisway.dmg') : null;
+      found = { version: versionOf(tag), size: file?.size };
+    } else console.error('release: GitHub answered', answer.status);
+  } catch (error) {
+    console.error('release: could not reach GitHub', error);
+  }
+  if (!found?.version) {
+    // GitHub's API often turns shared addresses away. The release's own page leads to its tag without it.
+    try {
+      const answer = await fetch('https://github.com/StewardMelvinTang/Multisway/releases/latest', {
+        redirect: 'manual', headers: { 'User-Agent': 'multisway-site' }, signal: AbortSignal.timeout(10e3),
+      });
+      found = { version: versionOf(/\/releases\/tag\/([^/?#]+)$/.exec(answer.headers.get('Location') || '')?.[1]) };
+    } catch (error) {
+      console.error('release: could not reach GitHub', error);
+    }
+  }
+  const it = found?.version ? { ...found, seen: now, asked: now } : { ...kept, asked: now };
+  await caches.default.put(RELEASE_KEY, new Response(JSON.stringify(it), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=604800' } }));
+  return it;
+}
+
+/** "1.0.0" for the tag v1.0.0, as the app's About page writes it. Nothing for any other text. */
+function versionOf(tag) {
+  return /^v?(\d{1,4}\.\d{1,4}(?:\.\d{1,4})?)$/.exec(typeof tag === 'string' ? tag : '')?.[1];
+}
+
+/** "5 MB", as Finder counts. Nothing for a size that can't be right. */
+function sizeOf(bytes) {
+  return Number.isFinite(bytes) && bytes >= 1e6 && bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : undefined;
+}
+
+/** The home page with the number in it. Its ETag names the number too, or a browser would keep a page with the old one. */
+async function home(request, env, ctx) {
+  const plain = new Request(request);
+  plain.headers.delete('If-None-Match');
+  plain.headers.delete('If-Modified-Since');
+  const [file, it] = await Promise.all([env.ASSETS.fetch(plain), release(ctx).catch(() => null)]);
+  if (file.status !== 200) return file;
+  const size = sizeOf(it?.size);
+  const headers = new Headers(file.headers);
+  const tag = `W/"${(file.headers.get('ETag') || '').replace(/^W\/|"/g, '')}-${it?.version || 'latest'}-${(size || '').replace(' ', '')}"`;
+  headers.set('ETag', tag);
+  headers.delete('Last-Modified');
+  if (request.headers.get('If-None-Match') === tag) {
+    file.body?.cancel();
+    return new Response(null, { status: 304, headers });
+  }
+  const page = new Response(file.body, { status: 200, headers });
+  if (!it) return page;
+  const write = (text) => ({ element(element) { element.setInnerContent(text); } });
+  const rewriter = new HTMLRewriter().on('[data-version]', write(it.version));
+  if (size) rewriter.on('[data-size]', write(size));
+  return rewriter.transform(page);
 }
