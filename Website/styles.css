@@ -1537,6 +1537,16 @@ img, video, svg, canvas, .player, .clip { -webkit-user-drag: none; }
 /* The window stands in a zone, drawn as in the title. */
 .oss { overflow-x: clip; }
 
+/* The drawing's lines run a step and a half past its window. The section gets that much more room, so that
+   the empty space beyond the lines is as large as between the other sections. */
+.section.oss {
+  --lines: calc(1.5 * var(--g));
+  padding-bottom: calc(var(--pad) + var(--lines));
+}
+
+/* Beside the words the lines reach up as well; on a narrow window the words stand above them. */
+@media (min-width: 961px) { .section.oss { padding-top: var(--lines); scroll-margin-top: calc(36px - var(--lines)); } }
+
 .oss-stage { position: relative; isolation: isolate; padding: clamp(12px, 2vw, 26px); background: var(--pale); }
 .oss-stage > .hero-grid { --foot: 3; inset: calc(-3 * var(--g)) calc(-8 * var(--g)); z-index: -1; }
 
