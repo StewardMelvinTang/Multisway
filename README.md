@@ -9,7 +9,7 @@
 <p align="center">A free, open-source window manager for macOS</p>
 
 <p align="center">
-  <a href="https://buymeacoffee.com/melvintanggames"><img src=".github/assets/buy-me-a-coffee.png" alt="Buy me a coffee" height="46"></a>
+  <a href="https://buymeacoffee.com/melvintangdev"><img src=".github/assets/buy-me-a-coffee.png" alt="Buy me a coffee" height="46"></a>
 </p>
 
 <p align="center">
