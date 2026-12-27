@@ -18,6 +18,8 @@ cp 1cc1c523b110d85f87ec3a0aaa4068e5.txt dist/
 cp -R assets media privacy dist/
 # Google and older browsers look for the icon at the site root first.
 cp assets/favicon.ico dist/favicon.ico
+# What the app reads to find new versions. Scripts/publish.sh (on main) puts it here with each release.
+[ ! -f appcast.xml ] || cp appcast.xml dist/
 find dist -name '._*' -delete
 find dist -name '.DS_Store' -delete
 # Each video's size in bytes, for worker.js's range answers: Cloudflare's file serving hands the
