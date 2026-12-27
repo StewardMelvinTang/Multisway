@@ -94,15 +94,6 @@ final class PermissionGuideWindow {
         return moved
     }
 
-    /// Opens Multisway again after it has quit.
-    private func restart() {
-        let later = Process()
-        later.executableURL = URL(filePath: "/bin/sh")
-        later.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
-        guard (try? later.run()) != nil else { return }
-        NSApplication.shared.terminate(nil)
-    }
-
     private func makePanel() -> NSPanel {
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.title = "Permission Guide"
@@ -116,7 +107,7 @@ final class PermissionGuideWindow {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         panel.isReleasedWhenClosed = false
         let host = GuideHost(rootView: PermissionGuideView(model: model, close: { [weak self] in self?.close() },
-                                                         restart: { [weak self] in self?.restart() }))
+                                                         restart: { MultiswayApp.restart() }))
         host.sizingOptions = .intrinsicContentSize
         panel.contentView = host
         self.host = host
@@ -162,6 +153,13 @@ struct PermissionGuideView: View {
                         row(index, click, guide)
                     }
                 }
+            }
+            if guide.step == .confirm {
+                Divider()
+                Text(PermissionText.everyWindowManager)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if !guide.addsApps, guide.step == .turnOn {
                 Divider()

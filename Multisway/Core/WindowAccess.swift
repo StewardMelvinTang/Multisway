@@ -71,6 +71,9 @@ struct PermissionText: Equatable, Sendable {
         }
     }
 
+    /// Beside Apple's five points about what the app could do.
+    static let everyWindowManager = "macOS requires this permission for any app that manages windows."
+
     /// The menu's line while something is missing. A click on it opens Settings → Permissions.
     func menuTitle(_ access: WindowAccess) -> String {
         access == .someApps ? "Multisway Can Control Only Some Apps…" : "Allow Multisway to Arrange Windows…"

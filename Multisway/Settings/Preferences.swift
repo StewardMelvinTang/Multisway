@@ -72,7 +72,7 @@ enum StackBackground: String, CaseIterable {
         switch self {
         case .glass: "Liquid Glass"
         case .frosted: "Frosted"
-        case .plain: "Plain"
+        case .plain: "Solid"
         }
     }
 
@@ -393,7 +393,8 @@ enum MacTiling {
     }
 }
 
-/// Settings → Window Stacks → Maximized Windows. Stack maximized windows and Green button maximizes are off by default.
+/// Stack maximized windows (Settings → Window Stacks → Behavior) and Green button maximizes (Settings → Snapping & Movement →
+/// Maximizing), both off by default.
 /// (An earlier build also had "doubleClickTitleBarMaximizes"; it is no longer read, and a stored value is left alone. So are the
 /// "titleBarTakeoverOverride.…" keys, from when Multisway left the green button to other tools.)
 enum MaximizedWindowsPreference {

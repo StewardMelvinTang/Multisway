@@ -85,7 +85,7 @@ struct SettingsActions {
     var pillModeChanged: () -> Void = {}
     var stackStyleChanged: () -> Void = {}
     var editLayouts: () -> Void = {}
-    var showWelcome: () -> Void = {}
+    var reset: () -> Void = {}
     var maximizedWindowsChanged: () -> Void = {}
 }
 
@@ -160,15 +160,23 @@ struct SettingsView: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
             Spacer()
-            HStack(spacing: 8) {
-                Image(nsImage: NSApp.applicationIconImage)
-                    .resizable()
-                    .frame(width: 26, height: 26)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Multisway").font(.system(size: 12, weight: .semibold))
-                    Text("Version \(AppInfo.version)").font(.system(size: 10)).foregroundStyle(.secondary)
+            Button {
+                model.pane = .about
+            } label: {
+                HStack(spacing: 8) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .frame(width: 26, height: 26)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Multisway").font(.system(size: 12, weight: .semibold))
+                        Text("Version \(AppInfo.version)").font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help("About Multisway")
+            .accessibilityLabel("About Multisway, version \(AppInfo.version)")
             .padding(.horizontal, 8)
             .padding(.bottom, 16)
         }
@@ -176,9 +184,25 @@ struct SettingsView: View {
         .padding(.top, 48)
         .frame(width: 236)
         .frame(maxHeight: .infinity)
-        // Only the sidebar paints a colour. The content column paints nothing, so its title strip and
+        // Only the sidebar has a surface of its own. The content column paints nothing, so its title strip and
         // the form below it both show the window's own background and can never differ from each other.
-        .background(Color(nsColor: .windowBackgroundColor))
+        // The mouse goes past it, so the window can be dragged there.
+        .background { SidebarMaterial().allowsHitTesting(false) }
+    }
+}
+
+/// What macOS puts behind a sidebar: frosted glass, through which the colors behind the window shine. While another window is
+/// in use it is plainer, as in the Finder.
+private struct SidebarMaterial: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.state = context.environment.controlActiveState == .inactive ? .inactive : .active
     }
 }
 
@@ -192,7 +216,26 @@ enum AppInfo {
     }
 }
 
-private struct Footnote: View {
+/// A section's title with a picture above it. As part of the header, the picture stands on the window itself, not on a card.
+private struct PictureHeader<Picture: View>: View {
+    let title: String
+    @ViewBuilder let picture: () -> Picture
+
+    init(_ title: String, @ViewBuilder picture: @escaping () -> Picture) {
+        self.title = title
+        self.picture = picture
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // VoiceOver would take the first of the two for the heading.
+            picture().accessibilityRemoveTraits(.isHeader)
+            Text(title).accessibilityAddTraits(.isHeader)
+        }
+    }
+}
+
+struct Footnote: View {
     let text: String
 
     init(_ text: String) { self.text = text }
@@ -256,16 +299,16 @@ private struct GeneralPane: View {
 /// Shown only in builds with Sparkle (Debug and Release). Reads and writes through `SoftwareUpdate`,
 /// the same object as the menu bar item's Check for Updates….
 private struct UpdatesSection: View {
-    private let updater = SoftwareUpdate.shared
-    @State private var automaticChecks = SoftwareUpdate.shared.automaticallyChecksForUpdates
+    @ObservedObject private var updater = SoftwareUpdate.shared
 
     var body: some View {
         Section("Updates") {
-            Toggle("Automatically check for updates", isOn: Binding(get: { automaticChecks }, set: { enabled in
-                updater.automaticallyChecksForUpdates = enabled
-                automaticChecks = updater.automaticallyChecksForUpdates
-            }))
-            .disabled(!updater.isRunning)
+            Toggle("Automatically check for updates", isOn: $updater.automaticallyChecksForUpdates)
+                .disabled(!updater.isRunning)
+            // Without automatic checks Sparkle installs nothing by itself either.
+            ExplainedToggle("Install updates automatically", isOn: $updater.automaticallyInstallsUpdates,
+                            help: "New versions are installed when Multisway quits.")
+                .disabled(!updater.automaticallyChecksForUpdates)
             LabeledContent("Version \(AppInfo.version) (\(AppInfo.build))") {
                 Button("Check Now") { updater.checkForUpdates(nil) }
                     .disabled(!updater.canCheckForUpdates)
@@ -308,7 +351,7 @@ private struct AppearancePane: View {
                         .frame(width: 132, height: 84)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 10) {
-                        Picker("Colour", selection: $highlight) {
+                        Picker("Color", selection: $highlight) {
                             ForEach(HighlightPreference.Style.allCases) { Text($0.label).tag($0) }
                         }
                         HStack {
@@ -412,6 +455,7 @@ private struct StacksPane: View {
     let actions: SettingsActions
     @AppStorage("showAutomaticStackBar") private var showAutomaticStackBar = true
     @AppStorage(AutoStackPreference.key) private var autoJoinStacks = true
+    @AppStorage(MaximizedWindowsPreference.stackKey) private var stackMaximized = false
     @AppStorage(RestoreStacksPreference.key) private var restoreStacks = true
     @AppStorage(BadgePreference.key) private var showBadges = true
     @AppStorage(StackAppearance.sizeKey) private var pillSize = 1.0
@@ -429,48 +473,50 @@ private struct StacksPane: View {
 
     var body: some View {
         Form {
-            Section("Style") {
+            Section {
                 Picker("Style", selection: $stackStyle) {
                     ForEach(StackStyle.allCases, id: \.self) { style in Text(style.label).tag(style) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                Footnote(stackStyle == .pill
-                    ? "A small bar of app icons floats near the top of the zone."
-                    : "Tabs run along the top of the zone, above its windows.")
+            } header: {
+                PictureHeader("Style") { StackPicture(style: stackStyle) }
             }
-            Section("Behaviour") {
+            Section("Behavior") {
                 Toggle("Restore stacks on launch", isOn: $restoreStacks)
-                Toggle("Add windows that fill a zone", isOn: $autoJoinStacks)
-                Footnote("A window that opens exactly in a zone joins its stack.")
-                Toggle("Drag tabs to other zones", isOn: $dragTabs)
+                ExplainedToggle("Stack windows that already fill a zone", isOn: $autoJoinStacks,
+                                help: "If a window already fits a zone exactly, it joins that stack. You don’t have to drag it there.")
+                ExplainedToggle("Stack maximized windows", isOn: $stackMaximized,
+                                help: "Maximized windows share one stack, so you can switch between them with tabs.")
+                ExplainedToggle("Drag tabs to other zones", isOn: $dragTabs,
+                                help: "Drag a tab to another zone to move its window. Drop it between two zones to take it out of the stack.")
             }
             Section("Tabs") {
                 Picker("Close buttons", selection: $closeButtons) {
                     ForEach(CloseButtonsPreference.Mode.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
                 }
-                LabeledContent("Badges") {
+                LabeledContent {
                     HStack(spacing: 16) {
                         Toggle("Unread", isOn: $showBadges)
                         Toggle("Sound", isOn: $soundBadge)
                     }
                     .toggleStyle(.checkbox)
+                    .disabled(stackStyle == .pill && !showAutomaticStackBar)
+                } label: {
+                    ExplainedLabel("Badges", help: "Unread shows a red dot when an app has a badge in the Dock. Sound shows a speaker while an app is playing.")
                 }
-                .disabled(stackStyle == .pill && !showAutomaticStackBar)
-                Footnote("Unread counts from the Dock, and a speaker on apps playing sound.")
             }
-            MaximizedWindowsSection(actions: actions)
             if stackStyle == .pill {
                 Section("Pill") {
                     Toggle("Show tabs", isOn: $showAutomaticStackBar)
-                    Toggle("Show tabs on every stack", isOn: $alwaysShow)
+                    ExplainedToggle("Show tabs on every stack", isOn: $alwaysShow, help: "When this is off, only the stack you’re using shows tabs.")
                         .disabled(!showAutomaticStackBar)
-                    Footnote("When this is off, only the stack you’re using shows tabs.")
-                    Picker("Position", selection: $pillPosition) {
+                    Picker(selection: $pillPosition) {
                         ForEach(StackPillPlacement.Position.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                    } label: {
+                        ExplainedLabel("Position", help: "Moves every pill. You can still drag one elsewhere.")
                     }
                     .pickerStyle(.segmented)
-                    Footnote("Moves every pill. You can still drag one elsewhere.")
                     percentSlider("Size", value: $pillSize, in: StackAppearance.sizeRange)
                     backgroundPicker
                     percentSlider("Opacity", value: $pillOpacity, in: StackAppearance.opacityRange)
@@ -495,6 +541,7 @@ private struct StacksPane: View {
         .formStyle(.grouped)
         .onChange(of: showAutomaticStackBar) { _, _ in actions.stackBarChanged() }
         .onChange(of: autoJoinStacks) { _, _ in actions.autoJoinChanged() }
+        .onChange(of: stackMaximized) { _, _ in actions.maximizedWindowsChanged() }
         .onChange(of: showBadges) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: soundBadge) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: closeButtons) { _, _ in actions.stackAppearanceChanged() }
@@ -510,12 +557,11 @@ private struct StacksPane: View {
     }
 
     /// One choice for the pill and the tab bar.
-    @ViewBuilder private var backgroundPicker: some View {
+    private var backgroundPicker: some View {
         Picker("Background", selection: Binding(get: { StackBackground.effective(background) }, set: { background = $0.rawValue })) {
             ForEach(StackBackground.available, id: \.self) { Text($0.label).tag($0) }
         }
         .pickerStyle(.segmented)
-        Footnote("Used for pills and tab bars. Plain has no blur and turns solid at 100% opacity.")
     }
 }
 
@@ -543,10 +589,13 @@ private struct MovementPane: View {
 
     var body: some View {
         Form {
-            Section("Snapping") {
+            Section {
                 Toggle("Restore size when dragged out", isOn: $restoreSize)
                 Footnote("Hold ⇧ while you drag a window to snap it into a zone. Add ⌘ to cover several zones. Press Esc to cancel.")
+            } header: {
+                PictureHeader("Snapping") { SnapPicture() }
             }
+            MaximizingSection(actions: actions)
             Section("Move and Resize from Anywhere") {
                 Toggle("Move by dragging anywhere", isOn: $pointerMoveEnabled)
                 Toggle("Resize by right-dragging", isOn: $pointerResizeEnabled)
@@ -812,6 +861,8 @@ private struct ShortcutsPane: View {
                         .foregroundStyle(.orange)
                 }
             }
+            // The field is a little higher than a row's text. This keeps the row as high as any other.
+            .padding(.vertical, -3)
         }
     }
 
@@ -921,41 +972,5 @@ private struct PermissionsPane: View {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
-    }
-}
-
-// MARK: - About
-
-private struct AboutPane: View {
-    let actions: SettingsActions
-
-    var body: some View {
-        VStack(spacing: 10) {
-            Spacer().frame(height: 26)
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 104, height: 104)
-            Text("Multisway").font(.system(size: 26, weight: .bold))
-            Text("Version \(AppInfo.version) (\(AppInfo.build))").foregroundStyle(.secondary)
-            Text("Snap windows into zones, stack them,\nand switch without losing your layout.")
-                .multilineTextAlignment(.center)
-                .padding(.top, 4)
-            HStack(spacing: 10) {
-                Button("Show Welcome Screen…", action: actions.showWelcome)
-                Link("multisway.com", destination: URL(string: "https://multisway.com")!)
-                // Sparkle's license has to come with every copy. The AppStore build has neither.
-                if let licenses = Bundle.main.url(forResource: "Licenses", withExtension: "txt") {
-                    Button("Licenses") { NSWorkspace.shared.open(licenses) }
-                        .buttonStyle(.link)
-                }
-            }
-            .padding(.top, 10)
-            Spacer()
-            Text("Made for people who keep one window in view while they work in another.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .padding(.bottom, 18)
-        }
-        .frame(maxWidth: .infinity)
     }
 }

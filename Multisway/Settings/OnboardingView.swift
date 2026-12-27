@@ -313,7 +313,7 @@ private struct TourPage: View {
                     ("Snap", "Hold ⇧ and drag a window by its title bar onto a zone."),
                     ("Stack", "Drop another window on the same zone. Tabs appear at the top."),
                     ("Switch", "Press \(previous) or \(next), or click a tab. The other zone doesn’t move."),
-                    ("Resize", "Drag a divider to resize neighbouring windows together. Its grip appears where they meet."),
+                    ("Resize", "Drag a divider to resize neighboring windows together. Its grip appears where they meet."),
                     ("Tab bar", "Prefer a strip of tabs? Click the pill’s switch button, or pick Tab bar in Settings → Window Stacks."),
                 ]
                 VStack(spacing: 10) {

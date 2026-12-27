@@ -12,9 +12,10 @@ import Sparkle
 /// the Mac App Store updates the app itself.
 ///
 /// The updater starts only in a release, which has a feed address and a key in its Info.plist
-/// (`UpdateConfiguration`). In every other build it stays off and the controls say why.
+/// (`UpdateConfiguration`). In every other build it stays off and the controls say why. Settings hears from it when
+/// Sparkle begins or ends a check, or changes one of the two settings itself.
 @MainActor
-final class SoftwareUpdate: NSObject {
+final class SoftwareUpdate: NSObject, ObservableObject {
     static let shared = SoftwareUpdate()
     private static let log = Logger(subsystem: "com.multisway.app", category: "SoftwareUpdate")
 
@@ -23,6 +24,7 @@ final class SoftwareUpdate: NSObject {
 
     #if SPARKLE
     private var updater: SPUUpdater?
+    private var changes: [NSKeyValueObservation] = []
     #endif
 
     /// True in builds that include Sparkle (Debug and Release), whether or not it is configured.
@@ -68,6 +70,23 @@ final class SoftwareUpdate: NSObject {
         }
     }
 
+    /// Sparkle's own setting (`SUAutomaticallyUpdate`), off until it is turned on: a new version is downloaded without asking
+    /// and installed when Multisway quits. Always false while automatic checks are off.
+    var automaticallyInstallsUpdates: Bool {
+        get {
+            #if SPARKLE
+            updater?.automaticallyDownloadsUpdates ?? false
+            #else
+            false
+            #endif
+        }
+        set {
+            #if SPARKLE
+            updater?.automaticallyDownloadsUpdates = newValue
+            #endif
+        }
+    }
+
     /// Starts the updater once, at launch. Does nothing without Sparkle or without a feed.
     func start() {
         #if SPARKLE
@@ -85,6 +104,10 @@ final class SoftwareUpdate: NSObject {
                 try updater.start()
                 self.updater = updater
                 unavailableReason = nil
+                changes = [\.canCheckForUpdates, \.automaticallyChecksForUpdates, \.automaticallyDownloadsUpdates].map {
+                    // Sparkle changes them on the main thread only.
+                    updater.observe($0) { [weak self] _, _ in MainActor.assumeIsolated { self?.objectWillChange.send() } }
+                }
             } catch {
                 unavailableReason = "The updater couldn’t start."
                 Self.log.error("Updater failed to start: \(error.localizedDescription, privacy: .public)")

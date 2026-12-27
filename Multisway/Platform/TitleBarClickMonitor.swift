@@ -1,7 +1,7 @@
 import AppKit
 import OSLog
 
-/// Green button maximizes (Settings → Window Stacks → Maximized Windows).
+/// Green button maximizes (Settings → Snapping & Movement → Maximizing).
 ///
 /// A filtering session event tap, installed only while the setting is on and Accessibility is granted, whatever other
 /// window tools are running. It needs no permission beyond Accessibility, like the move-from-anywhere tap. It stays

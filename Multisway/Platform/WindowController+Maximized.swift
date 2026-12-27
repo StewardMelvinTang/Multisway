@@ -2,7 +2,7 @@ import AppKit
 @preconcurrency import ApplicationServices
 import os
 
-// Stack maximized windows (Settings → Window Stacks → Maximized Windows). A window that fills its display's
+// Stack maximized windows (Settings → Window Stacks → Behavior). A window that fills its display's
 // usable area joins that display's whole-screen stack (`ZoneID.screen`), however it got there: ⌃⌥↩, the green
 // button, a title-bar double-click, macOS Fill, or another window tool. The stack is an ordinary stack whose
 // zone is the whole usable area (`WindowLayout.region`), so tabs, switching, refits, display recovery and saved
@@ -83,7 +83,7 @@ extension WindowController {
 
     func key(_ window: Window) -> WindowKey { WindowKey(pid: window.pid, element: window.element) }
 
-    /// Either Maximized Windows setting is on: then the last normal frames are kept and the app in front
+    /// Stack maximized windows or Green button maximizes is on: then the last normal frames are kept and the app in front
     /// is watched.
     var maximizedFeaturesOn: Bool {
         stacksMaximized || MaximizedWindowsPreference.greenButton
@@ -99,7 +99,7 @@ extension WindowController {
     }
 
     /// Records the last normal frame of a window that just got the focus (or of the app's focused window, for `pid`),
-    /// before another tool may maximize it. One frame read; only while a Maximized Windows setting is on.
+    /// before another tool may maximize it. One frame read; only while one of those two settings is on.
     func noteFocusedFrame(_ element: AXUIElement? = nil, pid: pid_t? = nil) {
         guard maximizedFeaturesOn, displaysAreReady else { return }
         var owner: pid_t = pid ?? 0

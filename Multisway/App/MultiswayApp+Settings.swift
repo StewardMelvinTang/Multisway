@@ -79,7 +79,7 @@ extension MultiswayApp {
             actions.pillModeChanged = { [weak self] in self?.applyPillVisibilityMode() }
             actions.stackStyleChanged = { [weak self] in self?.applyStackStyle() }
             actions.editLayouts = { [weak self] in self?.showLayoutEditor() }
-            actions.showWelcome = { [weak self] in self?.showOnboarding() }
+            actions.reset = { [weak self] in self?.reset() }
             let view = SettingsView(model: settingsModel, shortcuts: settings, actions: actions)
             window = Self.hostedWindow(size: SettingsView.windowSize, title: "Multisway Settings",
                                        miniaturizable: true, rootView: view)
@@ -136,7 +136,7 @@ extension MultiswayApp {
         NSApplication.shared.terminate(nil)
     }
 
-    /// Settings → Window Stacks → Maximized Windows changed: the whole-screen stacks are formed or let go, windows
+    /// Stack maximized windows or Green button maximizes changed: the whole-screen stacks are formed or let go, windows
     /// that already fill the screen join, and the title-bar click tap is installed or removed.
     func applyMaximizedWindows() {
         let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier

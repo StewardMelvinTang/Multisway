@@ -30,6 +30,8 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     var stacksRestoreRequested = false
     /// Whether macOS allowed Multisway when it last looked (`noticePermission`).
     var hadPermission = false
+    /// Multisway is quitting to start over (`reset`).
+    var startsOver = false
     /// Screen lock and screen saver, from system notifications.
     var screenLock = ScreenLockState()
     /// A live divider drag changed a layout that another display also uses.
@@ -116,7 +118,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         self?.refreshStackBar()
     })
 
-    /// Green button maximizes and Double-click title bar to maximize (Settings → Window Stacks → Maximized Windows).
+    /// Green button maximizes (Settings → Snapping & Movement → Maximizing).
     lazy var titleBarClicks = TitleBarClickMonitor(windows: windows, layout: { [weak self] in
         self?.displayLayouts ?? DisplayLayouts()
     })
@@ -378,6 +380,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         drag.stop()
         dividers.setAutomaticEnabled(false)
         dividers.hide()
+        if startsOver { forgetEverything() }
     }
 
     func menuWillOpen(_ menu: NSMenu) {

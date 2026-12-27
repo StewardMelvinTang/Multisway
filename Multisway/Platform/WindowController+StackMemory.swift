@@ -29,6 +29,11 @@ extension WindowController {
         queue.sync { self.saveStacks() }
     }
 
+    /// No stack is saved from now on.
+    func stopSavingStacks() {
+        queue.sync { self.saveStackData = nil }
+    }
+
     private func saveStacks() {
         guard stackMemoryReady, let save = saveStackData, permissionAvailable() else { return }
         let now = ProcessInfo.processInfo.systemUptime

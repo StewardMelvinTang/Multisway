@@ -1,8 +1,7 @@
 import CoreGraphics
 
-// Maximized windows: the whole-screen stack (Settings → Window Stacks → Maximized Windows → Stack maximized
-// windows) and the green button. Everything here is a plain value or a pure
-// decision, so it can be checked without real windows (Tests/CoreChecks.swift).
+// Maximized windows: the whole-screen stack (Settings → Window Stacks → Stack maximized windows) and the green button.
+// Everything here is a plain value or a pure decision, so it can be checked without real windows (Tests/CoreChecks.swift).
 
 extension ZoneID {
     /// The key of a display's whole-screen stack. It is never a layout zone's key (those are UUIDs or the

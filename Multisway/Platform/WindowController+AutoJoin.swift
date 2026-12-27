@@ -116,7 +116,7 @@ extension WindowController {
     /// strip counts too, so a window Multisway placed below a tab bar rejoins after a relaunch.
     /// A newcomer at the full zone of a stack is moved below the strip by the refit that follows.
     /// With Stack maximized windows on, a window that fills the screen joins its display's whole-screen stack
-    /// (`screenStack`), also when "Add windows that fill a zone" is off.
+    /// (`screenStack`), also when "Stack windows that already fill a zone" is off.
     private func matchingZone(for frame: CGRect, of window: Window, on display: WindowDisplay, layout: DisplayLayouts) -> ZoneID? {
         if let screen = screenStack(for: window, frame: frame, on: display, layout: layout) { return screen }
         guard AutoStackPreference.enabled else { return nil }

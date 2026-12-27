@@ -42,6 +42,9 @@ struct ShortcutRecorder: View {
                     .accessibilityLabel(recording ? "Stop Listening" : "Remove Shortcut")
                 }
             }
+            // Lines the row's name up with the text in the field. By itself an AppKit view stands on its upper edge, and
+            // the name ends up above it.
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
             if let message {
                 Text(message).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }

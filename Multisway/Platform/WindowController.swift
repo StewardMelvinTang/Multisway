@@ -269,8 +269,8 @@ final class WindowController: @unchecked Sendable {
     var maximizeCheckScheduled = false
     /// When a window that isn't in a stack last moved or resized (`considerMaximized`).
     var maximizeEventAt = 0.0
-    /// The last normal (not maximized, not full screen) frame seen for each window Multisway observes, while any
-    /// Maximized Windows setting is on: where an un-maximized window goes when Multisway didn't maximize it itself.
+    /// The last normal (not maximized, not full screen) frame seen for each window Multisway observes, while
+    /// `maximizedFeaturesOn`: where an un-maximized window goes when Multisway didn't maximize it itself.
     var lastNormal = LastNormalFrames<WindowKey>()
     /// The window whose next move is animated (Animate maximize and restore), and the input it belongs to.
     var animation: (window: Window, revision: Int, fps: Int)?

@@ -341,6 +341,9 @@ struct CoreChecks {
         precondition(loaded.selected == edited)
         precondition(loaded.layouts.map { $0.id } == WindowLayout.presets.map { $0.id } + [edited.id])
         precondition(LayoutLibrary.restore(from: nil, legacyName: WindowLayout.wideRight.name).selected == .wideRight)
+        // The first start, and the one after Reset Multisway: Equal Halves on every display.
+        precondition(LayoutLibrary.restore(from: nil).selected == .halves)
+        precondition(WorkspaceLibrary.restore(from: nil).layouts(in: .restore(from: nil)).layout(for: "any display") == .halves)
         var invalid = edited
         invalid.root = .split(id: "split", axis: .rows, fraction: 0.5, first: .zone("same"), second: .zone("same"))
         library.update(invalid)

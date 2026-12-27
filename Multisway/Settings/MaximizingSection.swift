@@ -1,12 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// Settings → Window Stacks → Maximized Windows: Stack maximized windows and Green button maximizes, off by default.
-/// Turning the green button on while another tool that can use it runs (`TitleBarTakeovers`) asks first; once it is on,
+/// Settings → Snapping & Movement → Maximizing: Green button maximizes, off by default, and its two options.
+/// Turning it on while another tool that can use the green button runs (`TitleBarTakeovers`) asks first. Once it is on,
 /// Multisway handles the green button whatever else runs. A title-bar double-click is always macOS's own (Desktop & Dock).
-struct MaximizedWindowsSection: View {
+struct MaximizingSection: View {
     let actions: SettingsActions
-    @AppStorage(MaximizedWindowsPreference.stackKey) private var stackMaximized = false
     @AppStorage(MaximizedWindowsPreference.greenButtonKey) private var greenButton = false
     @AppStorage(MaximizedWindowsPreference.animatesKey) private var animates = true
     @AppStorage(MaximizedWindowsPreference.restoresOnDragKey) private var restoresOnDrag = true
@@ -15,11 +14,7 @@ struct MaximizedWindowsSection: View {
     @State private var tools: [String] = []
 
     var body: some View {
-        Section("Maximized Windows") {
-            Toggle(isOn: $stackMaximized) {
-                Text("Stack maximized windows")
-                Text("Windows that fill the screen get tabs, like a zone.")
-            }
+        Section("Maximizing") {
             Toggle(isOn: Binding(get: { greenButton }, set: setGreenButton)) {
                 Text("Green button maximizes")
                 Text("Click to maximize or restore. ⌥-click for full screen.")
@@ -45,7 +40,6 @@ struct MaximizedWindowsSection: View {
                 .padding(.leading, 20)
             }
         }
-        .onChange(of: stackMaximized) { _, _ in actions.maximizedWindowsChanged() }
         .onChange(of: greenButton) { _, _ in actions.maximizedWindowsChanged() }
     }
 
