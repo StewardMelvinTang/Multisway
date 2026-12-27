@@ -65,20 +65,6 @@ class Handler(SimpleHTTPRequestHandler):
             return
         super().do_GET()
 
-    def do_POST(self):
-        # Stands in for functions/api/waitlist.js, which only runs on Cloudflare. Nothing is saved
-        # or sent: every address is answered as if it had joined.
-        if self.path != "/api/waitlist":
-            self.send_error(HTTPStatus.NOT_FOUND)
-            return
-        self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        body = '{"ok": true, "message": "You’re on the list. (Local preview: nothing was saved or sent.)"}'.encode()
-        self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
     def end_headers(self):
         # Always ask again, so a reload shows the file as it is now.
         self.send_header("Cache-Control", "no-cache")

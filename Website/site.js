@@ -8,14 +8,12 @@
 //    a scrubber, the time, sound and full screen. If the player has a data-embed address (see the
 //    comment there in index.html), the video is instead swapped for a poster that loads that host's
 //    player only on a click, and that player brings its own controls.
-// 3. The waitlist form is sent in the background, and the answer takes the form's place, so the
-//    visitor stays on the page.
-// 4. The answers under "Questions" slide open and shut.
-// 5. The switch in the footer turns dark mode on or off and remembers the choice.
-// 6. The title is a drawn window layout: its tabs work, and the cells of the grid behind it light
+// 3. The answers under "Questions" slide open and shut.
+// 4. The switch in the footer turns dark mode on or off and remembers the choice.
+// 5. The title is a drawn window layout: its tabs work, and the cells of the grid behind it light
 //    up under the pointer.
-// 7. The header's tabs mark the section in view, the keycaps go down with the visitor's own keys,
-//    and the sign-up is drawn when it first comes into view.
+// 6. The header's tabs mark the section in view, the keycaps go down with the visitor's own keys,
+//    and the download button is drawn when it first comes into view.
 
 (() => {
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -787,10 +785,8 @@
     const pane = line.parentElement;
     return (pane.clientWidth - 1.25 * parseFloat(getComputedStyle(pane).paddingLeft)) / line.offsetWidth;
   });
-  // The sign-up: its label is what would grow into the address first. It has 26 pixels.
-  keepInside(document.querySelector('.field-row'), Array.from(document.querySelectorAll('.field-row label')), (label) => 26 / label.offsetHeight);
 
-  // The grid behind the title and the sign-up: a canvas over the drawn lines. The cell under the
+  // The grid behind the title and the download button: a canvas over the drawn lines. The cell under the
   // pointer lights up and fades, leaving a short trail. Nothing is drawn while the pointer is still,
   // and not at all on a touch screen or with Reduce Motion.
   function lightCells(area, grid) {
@@ -873,9 +869,9 @@
     window.addEventListener('blur', () => caps.forEach((list) => list.forEach((cap) => cap.removeAttribute('data-down'))));
   }
 
-  // The sign-up is drawn once, when it first comes into view: the field opens, then the button. Only
+  // The download button is drawn once, when it first comes into view: its zone, then the button. Only
   // while it is still below the fold, so it never hides something that is already on screen.
-  const drawn = document.querySelector('.field-row');
+  const drawn = document.querySelector('.get-zone');
   if (drawn && !reduceMotion.matches && 'IntersectionObserver' in window && drawn.getBoundingClientRect().top > window.innerHeight) {
     drawn.dataset.draw = 'ready';
     const watch = new IntersectionObserver((entries) => {
@@ -897,102 +893,6 @@
     brand.addEventListener('animationend', () => brand.classList.remove('is-bouncing'));
   });
 
-  // The waitlist: send the form in the background and show the answer in its place. If the request
-  // can't be made at all, the message says so and the form stays usable.
-  const form = document.getElementById('waitlist-form');
-  if (form && window.fetch) {
-    const status = form.querySelector('.form-status');
-    const button = form.querySelector('button[type="submit"]');
-    const label = button.textContent;
-    const failed = 'That didn’t go through. Please try again in a moment.';
-
-    // Cloudflare Turnstile: the script comes from challenges.cloudflare.com, and only once the
-    // visitor starts on the form, so a visit that never touches it loads nothing from elsewhere.
-    // worker.js writes the site key into data-sitekey; without one (the local preview) the form
-    // goes without a token.
-    const siteKey = form.dataset.sitekey || '';
-    const slot = form.querySelector('[data-turnstile]');
-    let widget = null;
-    let loading = null;
-    const loadCheck = () => {
-      if (!siteKey || !slot) return Promise.resolve(null);
-      loading ??= new Promise((resolve) => {
-        const script = document.createElement('script');
-        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-        script.async = true;
-        script.addEventListener('load', () => {
-          try {
-            widget = window.turnstile.render(slot, {
-              sitekey: siteKey,
-              action: 'waitlist',
-              theme: 'light', // Like the field it stands under, in both themes.
-              appearance: 'interaction-only',
-              // It takes room only while it shows, so the page doesn't move when the check loads.
-              'before-interactive-callback': () => { slot.dataset.shown = ''; },
-              'after-interactive-callback': () => { delete slot.dataset.shown; },
-            });
-          } catch {
-            widget = null;
-          }
-          resolve(widget);
-        });
-        script.addEventListener('error', () => resolve(null));
-        document.head.append(script);
-      });
-      return loading;
-    };
-    form.addEventListener('focusin', loadCheck, { once: true });
-
-    // The token, once Turnstile has one: it usually does by the time the visitor has typed.
-    const tokenFor = async () => {
-      if ((await loadCheck()) === null || !window.turnstile) return '';
-      for (let i = 0; i < 150; i += 1) {
-        const token = window.turnstile.getResponse(widget);
-        if (token) return token;
-        await new Promise((done) => setTimeout(done, 100));
-      }
-      return '';
-    };
-
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      if (form.dataset.state === 'sending') return;
-      form.dataset.state = 'sending';
-      button.disabled = true;
-      button.textContent = 'Joining…';
-      status.textContent = '';
-
-      let ok = false;
-      let message = failed;
-      try {
-        const fields = new FormData(form);
-        const token = await tokenFor();
-        if (token) fields.set('cf-turnstile-response', token);
-        const response = await fetch(form.action, {
-          method: 'POST',
-          headers: { Accept: 'application/json' },
-          body: new URLSearchParams(fields),
-        });
-        const answer = await response.json();
-        ok = response.ok && answer.ok === true;
-        if (answer.message) message = answer.message;
-      } catch {
-        // Offline, or the answer wasn't JSON: keep the general message.
-      }
-
-      button.disabled = false;
-      button.textContent = label;
-      form.dataset.state = ok ? 'joined' : 'error';
-      status.textContent = message;
-      if (ok) {
-        // The answer's zone is a whole number of steps tall, on the lines of the grid behind it.
-        const step = parseFloat(getComputedStyle(form.querySelector('.field-grid')).backgroundSize);
-        if (step) status.style.minHeight = `${Math.ceil(status.offsetHeight / step) * step}px`;
-      }
-      // A token works once; a second try needs a fresh one.
-      if (!ok && widget !== null && window.turnstile) window.turnstile.reset(widget);
-    });
-  }
   // The GitHub star count, from this site's own /api/stars (worker.js asks GitHub and keeps the
   // answer for half an hour), so a visitor's browser never contacts GitHub. Without an answer, or
   // below MIN_STARS (a count of 1 or 2 reads as an empty room), the buttons keep their plain label.

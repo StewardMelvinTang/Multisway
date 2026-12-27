@@ -1,18 +1,14 @@
 // The Worker in front of the landing page on Cloudflare. Every request comes here first
 // (run_worker_first in wrangler.jsonc), so every answer carries the security headers below. It:
 //
-// 1. runs the sign-up at POST /api/waitlist (functions/api/waitlist.js);
-// 2. answers GET /api/stars with the GitHub repository's star count, kept for half an hour, so the
+// 1. answers GET /api/stars with the GitHub repository's star count, kept for half an hour, so the
 //    page can show it without the visitor's browser contacting GitHub;
-// 3. answers files under /media/ with byte ranges. A browser asks for part of a video when the
+// 2. answers files under /media/ with byte ranges. A browser asks for part of a video when the
 //    visitor drags the scrubber, and Safari won't play a video at all without them. If Cloudflare's
 //    file serving answers the range itself (206), that is passed on; if it sends the whole file,
 //    the part is cut out of it as it streams, so a request never holds a whole video in memory;
-// 4. writes the Turnstile site key (the TURNSTILE_SITE_KEY variable) into the waitlist form, so
-//    the key lives in the Worker's settings and not in the page's source;
-// 5. serves everything else straight from dist/.
+// 3. serves everything else straight from dist/.
 
-import { onRequestPost } from './functions/api/waitlist.js';
 // Each video's size in bytes, written by build.sh: Cloudflare's file serving hands the Worker a
 // stream without a length, and a range answer has to state the whole file's size.
 import MEDIA_SIZES from './media-sizes.json';
@@ -24,7 +20,6 @@ import MEDIA_SIZES from './media-sizes.json';
  *   printf '%s' "<the script's text>" | openssl dgst -sha256 -binary | base64
  */
 const SCRIPT_HASHES = ["'sha256-UWCy6h1dfp6T6OAtHLtwKsDuFhxfQvR6DYEKK7IFoBw='", "'sha256-cywFOl/wykBlEOERjXhKWOhA4cpImkYOkGFwxjvQRzk='"];
-const TURNSTILE = 'https://challenges.cloudflare.com';
 /**
  * Cloudflare Web Analytics. Cloudflare puts this script into the pages itself (Web Analytics in the dashboard, automatic
  * setup) and it reports to /cdn-cgi/rum on this site, which connect-src 'self' covers. The docs name the first address.
@@ -35,8 +30,8 @@ const BEACON = 'https://static.cloudflareinsights.com/beacon.min.js';
 
 const CSP = [
   "default-src 'self'",
-  `script-src 'self' ${SCRIPT_HASHES.join(' ')} ${TURNSTILE} ${BEACON} ${BEACON}/`,
-  `frame-src ${TURNSTILE}`,
+  `script-src 'self' ${SCRIPT_HASHES.join(' ')} ${BEACON} ${BEACON}/`,
+  "frame-src 'none'",
   "connect-src 'self'",
   "img-src 'self' data:",
   "media-src 'self'",
@@ -45,7 +40,7 @@ const CSP = [
   "object-src 'none'",
   "base-uri 'none'",
   "frame-ancestors 'none'",
-  "form-action 'self'",
+  "form-action 'none'",
 ].join('; ');
 
 const SECURITY_HEADERS = {
@@ -79,32 +74,13 @@ async function route(request, env, ctx) {
 
   if (pathname === '/api/stars') return stars(ctx);
 
-  if (pathname === '/api/waitlist') {
-    if (request.method === 'POST') return onRequestPost({ request, env });
-    return new Response('Method not allowed', { status: 405, headers: { Allow: 'POST' } });
-  }
-
   // Other /api/ addresses stay a bare 404, not the 404 page.
   if (pathname.startsWith('/api/')) return new Response(null, { status: 404 });
 
   const file = await env.ASSETS.fetch(request);
 
-  if ((file.headers.get('Content-Type') || '').startsWith('text/html')) return withSiteKey(file, env);
   if (!pathname.startsWith('/media/') || request.method !== 'GET') return file;
   return mediaRange(request, file);
-}
-
-/** The waitlist form gets the Turnstile site key as data-sitekey, which site.js reads. */
-function withSiteKey(file, env) {
-  const key = env.TURNSTILE_SITE_KEY;
-  if (!key) return file;
-  return new HTMLRewriter()
-    .on('form#waitlist-form', {
-      element(form) {
-        form.setAttribute('data-sitekey', key);
-      },
-    })
-    .transform(file);
 }
 
 /** A video file, cut to the byte range the browser asked for. */

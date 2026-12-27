@@ -33,9 +33,9 @@
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <!--
     For search engines and AI answer engines: the site's name, and what Multisway is: free and
-    open source (Apache 2.0, on GitHub), not released yet. No rating, price offer, release date or
-    macOS version until they are real and checked (HANDOFF: verify the minimum OS before listing
-    it). The FAQ items below must match the visible FAQ word for word.
+    open source (Apache 2.0, on GitHub), and where to download it. The download's address stays the
+    same for every version, so there is no version number here to keep up to date. No rating until
+    there is a real one. The FAQ items below must match the visible FAQ word for word.
   -->
   <script type="application/ld+json">
   {
@@ -57,7 +57,10 @@
         "description": "A free, open-source window manager for multitasking on macOS. Snap windows into zones, stack windows from any app, and switch between them with tabs.",
         "applicationCategory": "UtilitiesApplication",
         "applicationSubCategory": "Window manager",
-        "operatingSystem": "macOS",
+        "operatingSystem": "macOS 14 or later",
+        "processorRequirements": "Apple silicon",
+        "downloadUrl": "https://github.com/StewardMelvinTang/Multisway/releases/latest/download/Multisway.dmg",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
         "isAccessibleForFree": true,
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "featureList": [
@@ -100,8 +103,8 @@
           },
           {
             "@type": "Question",
-            "name": "When can I try it?",
-            "acceptedAnswer": { "@type": "Answer", "text": "There’s a private beta first. Join the waitlist and I’ll email you when there’s a spot. If you have Xcode 27.3 or later, you don’t have to wait: the code is on GitHub and you can build it yourself." }
+            "name": "How do I get it?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Download it for free, open the disk image and drag Multisway into Applications. It needs a Mac with Apple silicon and macOS 14 or later. You can also build it yourself with Xcode 27.3 or later: the code is on GitHub." }
           },
           {
             "@type": "Question",
@@ -179,7 +182,7 @@
         <span>Multisway</span>
       </a>
       <a class="header-gh" href="https://github.com/StewardMelvinTang/Multisway" aria-label="Multisway on GitHub"><svg class="gh-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg></a>
-      <a class="button button-small header-cta" href="#waitlist">Join the beta</a>
+      <a class="button button-small header-cta" href="#download">Download</a>
     </div>
   </header>
 
@@ -237,7 +240,7 @@
             <p class="lede">A free, open-source window manager for macOS</p>
           </div>
           <div class="hero-actions">
-            <a class="button" href="#waitlist">Join the beta waitlist</a>
+            <a class="button" href="https://github.com/StewardMelvinTang/Multisway/releases/latest/download/Multisway.dmg">Download for free</a>
             <!-- The star count comes from /api/stars (worker.js asks GitHub and keeps the answer for
                  half an hour); site.js fills it in from 10 stars up. -->
             <a class="button button-ghost gh-button" href="https://github.com/StewardMelvinTang/Multisway">
@@ -414,7 +417,7 @@
           <li class="mini">
             <svg class="mini-icon" viewBox="0 0 56 40" width="56" height="40" aria-hidden="true"><path class="pale" d="M36.7.6C23.5-.8 12.8 5.9 10 17.9L8.1 29.2l11.3-1.9C31.5 24.5 38.1 13.9 36.7.6z"/><path class="line heavy" d="M1.7 37 24 14.8"/></svg>
             <h3>Native and lightweight</h3>
-            <p>Built in Swift and SwiftUI, with no third-party dependencies.</p>
+            <p>Built in Swift and SwiftUI. The only third-party part is Sparkle, which installs updates.</p>
           </li>
         </ul>
       </div>
@@ -462,65 +465,44 @@
           <div class="oss-panel" id="oss-code" role="tabpanel" aria-labelledby="oss-tab-code" hidden>
             <div class="oss-title" aria-hidden="true"><span class="oss-lights"><i></i><i></i><i></i></span></div>
             <p class="oss-panel-title">Swift 6, SwiftUI and AppKit</p>
-            <div class="oss-langs" role="img" aria-label="Languages in the repository: Swift 96 percent, other 4 percent"><span></span><span></span></div>
+            <div class="oss-langs" role="img" aria-label="Languages in the repository: Swift 95 percent, other 5 percent"><span></span><span></span></div>
             <ul class="oss-legend">
-              <li><i class="swift"></i>Swift 96%</li>
-              <li><i></i>Python and shell 4%</li>
+              <li><i class="swift"></i>Swift 95%</li>
+              <li><i></i>Python and shell 5%</li>
             </ul>
-            <p class="oss-note">No third-party dependencies.</p>
+            <p class="oss-note">The only third-party part is Sparkle, which installs updates.</p>
           </div>
         </div>
         </div>
       </div>
     </section>
 
-    <section class="section waitlist" id="waitlist" aria-labelledby="waitlist-title">
-      <div class="container"><div class="desk">
-        <!-- A Mac's desktop: the picture from the trailer, with the sign-up drawn on it the way zones are. -->
+    <section class="section download" id="download" aria-labelledby="download-title">
+      <!-- The section was the beta's waitlist before the release: links to #waitlist still lead here. -->
+      <div class="container" id="waitlist"><div class="desk">
+        <!-- A Mac's desktop: the picture from the trailer, with the button drawn on it the way a window stands in its zone. -->
         <picture>
           <source srcset="media/desk-2000.webp" media="(min-width: 700px)">
           <img src="media/desk-900.webp" width="900" height="1384" alt="" loading="lazy" decoding="async">
         </picture>
         <span class="end-mark" aria-hidden="true"></span>
-        <h2 id="waitlist-title"><span class="first">Join</span> the private beta</h2>
-        <p class="section-lede">Multisway isn’t out yet. Leave your email and I’ll let you know when there’s a spot in the beta.</p>
-        <!--
-          The form posts to this site's own function, functions/api/waitlist.js, which saves the
-          address in Resend and sends a thank-you email. site.js sends it in the background and
-          shows the answer here; without JavaScript the browser posts it and gets a small page
-          back. The "hp_note" field is a trap for scripts: people never see it, and its name is one that
-          browser autofill does not recognise.
-          Keep the promise in .form-note true, or change it.
-        -->
-        <form class="waitlist-form" id="waitlist-form" action="/api/waitlist" method="post">
-          <!-- Two zones drawn like the title: the field, and one with the button standing in it, like a window. -->
-          <div class="field-row">
-            <div class="hero-grid field-grid" aria-hidden="true"></div>
-            <label for="waitlist-email">Email address</label>
-            <input id="waitlist-email" name="email" type="email" autocomplete="email" inputmode="email" spellcheck="false" placeholder="you@example.com" required>
-            <button class="button field-button" type="submit">Join the waitlist</button>
-            <svg class="board-lines wide" viewBox="0 0 18 2" aria-hidden="true">
-              <path class="guide" d="M-2.5 0h23M-2.5 2h23M0-.75v3.5M11-.75v3.5M18-.75v3.5"/>
-              <path class="points" d="M0 0h0M11 0h0M18 0h0M0 2h0M11 2h0M18 2h0"/>
+        <h2 id="download-title"><span class="first">Download</span> Multisway</h2>
+        <p class="section-lede">It’s free. Open the disk image and drag Multisway into Applications.</p>
+        <div class="get">
+          <div class="get-zone">
+            <div class="hero-grid get-grid" aria-hidden="true"></div>
+            <a class="button get-button" href="https://github.com/StewardMelvinTang/Multisway/releases/latest/download/Multisway.dmg">Download for free</a>
+            <svg class="board-lines wide" viewBox="0 0 10 2" aria-hidden="true">
+              <path class="guide" d="M-2.5 0h15M-2.5 2h15M0-.75v3.5M10-.75v3.5"/>
+              <path class="points" d="M0 0h0M10 0h0M0 2h0M10 2h0"/>
             </svg>
-            <svg class="board-lines narrow" viewBox="0 0 10 4" aria-hidden="true">
-              <path class="guide" d="M-1 0h12M-1 2h12M-1 4h12M0-.5v5M10-.5v5"/>
-              <path class="points" d="M0 0h0M10 0h0M0 2h0M10 2h0M0 4h0M10 4h0"/>
+            <svg class="board-lines narrow" viewBox="0 0 8 2" aria-hidden="true">
+              <path class="guide" d="M-1 0h10M-1 2h10M0-.5v3M8-.5v3"/>
+              <path class="points" d="M0 0h0M8 0h0M0 2h0M8 2h0"/>
             </svg>
           </div>
-          <!-- Cloudflare Turnstile, the check that keeps scripts off the list. site.js loads it from
-               challenges.cloudflare.com only once the visitor starts on the form, with the site
-               key worker.js writes into this form's data-sitekey. It shows itself only when
-               Cloudflare wants the visitor to click. -->
-          <div class="form-turnstile" data-turnstile></div>
-          <noscript><p class="form-note">Joining needs JavaScript, for a quick check that keeps out spam.</p></noscript>
-          <div class="form-trap" aria-hidden="true">
-            <label for="waitlist-hp">Leave this empty</label>
-            <input id="waitlist-hp" name="hp_note" type="text" tabindex="-1" autocomplete="off">
-          </div>
-          <p class="form-note">I’ll only email you about the beta and the launch. <a href="/privacy/">Privacy</a></p>
-          <p class="form-status" role="status"></p>
-        </form>
+          <p class="get-note">For Macs with Apple silicon, macOS 14 or later</p>
+        </div>
       </div></div>
     </section>
 
@@ -535,8 +517,8 @@
             <div class="faq-answer"><p>Multisway is a free, open-source window manager for multitasking on macOS. It arranges your windows in zones, and each zone can hold several windows as tabs.</p></div>
           </details>
           <details>
-            <summary>When can I try it?</summary>
-            <div class="faq-answer"><p>There’s a private beta first. Join the waitlist and I’ll email you when there’s a spot. If you have Xcode 27.3 or later, you don’t have to wait: the code is on <a href="https://github.com/StewardMelvinTang/Multisway">GitHub</a> and you can build it yourself.</p></div>
+            <summary>How do I get it?</summary>
+            <div class="faq-answer"><p>Download it for free, open the disk image and drag Multisway into Applications. It needs a Mac with Apple silicon and macOS 14 or later. You can also build it yourself with Xcode 27.3 or later: the code is on <a href="https://github.com/StewardMelvinTang/Multisway">GitHub</a>.</p></div>
           </details>
           <details>
             <summary>Is it really free?</summary>
@@ -606,7 +588,7 @@
           <ul>
             <li><a href="#features">Features</a></li>
             <li><a href="#faq">FAQ</a></li>
-            <li><a href="#waitlist">Beta waitlist</a></li>
+            <li><a href="#download">Download</a></li>
             <li><a href="https://github.com/StewardMelvinTang/Multisway">GitHub</a></li>
             <li><a href="/privacy/">Privacy</a></li>
           </ul>

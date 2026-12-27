@@ -1,12 +1,13 @@
 # Multisway
 
-> Multisway is a free, open-source window manager for macOS. It snaps windows into zones on the screen, and when several windows share one zone they become a stack with tabs on top, so you switch between windows from any app with a click. It is a native Mac app built in Swift and SwiftUI, released under the Apache 2.0 license. It is not out yet: there is a private beta first, with a waitlist on multisway.com.
+> Multisway is a free, open-source window manager for macOS. It snaps windows into zones on the screen, and when several windows share one zone they become a stack with tabs on top, so you switch between windows from any app with a click. It is a native Mac app built in Swift and SwiftUI, released under the Apache 2.0 license. It is free to download from multisway.com.
 
 ## Key facts
 
-- Platform: macOS (a native Mac app, built in Swift 6, SwiftUI and AppKit, with no third-party dependencies).
+- Platform: macOS (a native Mac app, built in Swift 6, SwiftUI and AppKit). The only third-party part is Sparkle, which installs updates.
 - Price and license: free and open source, under the Apache License 2.0. All of the code is on GitHub.
-- Status: not released yet. A private beta comes first; people join the waitlist on the website. Anyone with Xcode 27.3 or later can build it from the source code today.
+- Requirements: a Mac with Apple silicon and macOS 14 or later.
+- Download: https://github.com/StewardMelvinTang/Multisway/releases/latest/download/Multisway.dmg (open the disk image and drag Multisway into Applications). Anyone with Xcode 27.3 or later can also build it from the source code.
 - Permission: Multisway needs your permission to move and resize windows. It opens System Settings for you and shows you where to click. The setting has a different name depending on your macOS version:
   - macOS 27.3 or later: System & App Protection Override
   - macOS 27.0 to 27.2: Device Control and Data Access
@@ -37,6 +38,6 @@ Rectangle and Magnet are good at placing windows side by side. Multisway does th
 
 ## Pages
 
-- [Home](https://multisway.com/): what Multisway does, a 91-second trailer, the feature list, the FAQ and the beta waitlist.
-- [Privacy](https://multisway.com/privacy/): what the waitlist keeps and how to come off it.
+- [Home](https://multisway.com/): what Multisway does, a 91-second trailer, the feature list, the download and the FAQ.
+- [Privacy](https://multisway.com/privacy/): what the app reads and keeps, what goes online, and what this site keeps.
 - [Source code and issues](https://github.com/StewardMelvinTang/Multisway): the full source, build instructions and bug reports.

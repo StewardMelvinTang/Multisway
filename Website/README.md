@@ -5,11 +5,12 @@ A static site: the landing page, a privacy page and a 404 page. The files run as
 - `index.html`, `privacy/`, `404.html`, `styles.css` and `site.js`; `llms.txt`, `robots.txt` and `sitemap.xml` for search and answer engines;
 - `assets/` for the app icon, the mark in colour (one file per theme) and favicons;
 - `media/` for the trailer and the clips;
-- `functions/api/waitlist.js`, the waitlist sign-up, and `worker.js` and `wrangler.jsonc`, which run it on Cloudflare;
+- `appcast.xml`, once there is a release: what the app reads to find new versions. `Scripts/publish.sh` on `main` puts it here, signed; never edit it;
+- `worker.js` and `wrangler.jsonc`, which run the site on Cloudflare;
 - `build.sh`, which copies the published files into `dist/` for Cloudflare, the stylesheet without its comments;
 - `preview.py`, a small local server for previewing (not part of the site).
 
-It is light for everyone, whatever their system is set to; the switch in the footer makes it dark, and the browser remembers the choice. It works without JavaScript. The page itself makes no requests to other sites: no web fonts and no cookies. On multisway.com Cloudflare adds its Web Analytics script (see [Visits](#visits)). The other exception is the sign-up, which loads Cloudflare's check for scripts (Turnstile) once a visitor starts on the form. It is live at multisway.com, on Cloudflare Workers (see [Waitlist and hosting](#waitlist-and-hosting)).
+It is light for everyone, whatever their system is set to; the switch in the footer makes it dark, and the browser remembers the choice. It works without JavaScript. The page itself makes no requests to other sites: no web fonts and no cookies. On multisway.com Cloudflare adds its Web Analytics script (see [Visits](#visits)). It is live at multisway.com, on Cloudflare Workers (see [Hosting](#hosting)).
 
 ## Preview
 
@@ -24,10 +25,10 @@ Run this from the repository root, then open http://localhost:8765. Use this scr
 The page has the look of the new trailer (since December 2026): a calm studio in warm light grey, near-black type with the first word of a heading in blue, white glass for small things. The buttons are the glass ones of the page before it, at the owner's wish: lit from above, with a reflection across the top half and a darker lip they are pressed down onto. The colours are the ones measured from the film. Those that change with the theme are at the top of `styles.css`; the trailer's bar, the clips' pause button and the drawn app icons have fixed colours, written where they are used. The film exists only in light; the dark theme is made from the app icon, its ink for the studio and its light blue for the type.
 
 - **One grid.** `--g` is a step of the title's fine grid, in whole pixels, and the page is `--cols` steps wide: 30 from a small tablet up (40 px each at 1440), 13 on a phone. The header, the title, the trailer, the clips and the panels all share those edges.
-- **The drawing.** The film draws its headlines as a window layout: words in zones on the grid, one zone selected in solid blue, lines that run past the corners and a point where they meet. The page uses it three times and nowhere else: for the title, round the window under "Open source" and for the sign-up.
+- **The drawing.** The film draws its headlines as a window layout: words in zones on the grid, one zone selected in solid blue, lines that run past the corners and a point where they meet. The page uses it three times and nowhere else: for the title, round the window under "Open source" and round the download button.
 - **The title is the app** (`.board`): two zones, each a stack of windows with its tab bar on top, the front tab in one piece with its window. It opens once in 1.2 seconds with CSS alone (the left window opens in blue, then the blue goes over to the right one). Then the tabs work: a press brings that tab's window forward, a press on a window selects it (`site.js`), and where a visitor's text comes out wider than planned the words get smaller until they fit their windows. The blue window is a second copy of the words, white on blue, cut to shape; its words come from `data-word`, so the title is in the page once. On a phone the zones stand one above the other.
-- **Tab bars.** The windows under "Open source" are Multisway's own tab bar. The header has the app icon, GitHub and the sign-up, and no menu: the title right below it is a row of tabs already, and the footer links to the sections.
-- **The sign-up's picture** (`.desk`) is the desktop picture from the trailer, loaded only as it comes near. A veil of night blue lies over it, thicker behind the words, and what stands on it has fixed colours in both themes.
+- **Tab bars.** The windows under "Open source" are Multisway's own tab bar. The header has the app icon, GitHub and the download, and no menu: the title right below it is a row of tabs already, and the footer links to the sections.
+- **The download's picture** (`.desk`) is the desktop picture from the trailer, loaded only as it comes near. A veil of night blue lies over it, thicker behind the words, and what stands on it has fixed colours in both themes.
 - **Features.** The first one, `stack`, has its words above a clip across the full column at every width, because it is what Multisway is about. From 1080 px up the words of the other three stand beside their clip and change sides; below that they look like the first.
 - **Keys.** Each key is its own cap, and it goes down and turns blue while the visitor holds that key.
 - **Type:** the system font (SF Pro on Apple devices), as before; no font is loaded. The film's headlines are set in Inter, which looks much the same at these sizes.
@@ -48,9 +49,9 @@ How the page uses them (`site.js`):
 - **Reduce Motion:** visitors see each clip's still and a play button, and the answers under "Questions" open at once.
 - **Pause button:** every clip gets one, and the clip stops on the frame it shows. Where a browser refuses to play a clip by itself (an iPhone in Low Power Mode) it is a play button.
 - **Light and dark:** the page follows the system until a visitor uses the switch at the bottom of the footer; the choice is kept in the browser's local storage (not a cookie, and nothing is sent anywhere). A small script in the page's head applies it before the first paint. The dark colours are listed twice in `styles.css` (system setting, and the visitor's choice); keep the two lists the same.
-- **Grid cells:** on a Mac with a pointer, the cell of the fine grid under it lights up and fades, under the title, round the code window and round the sign-up. Not on touch screens or with Reduce Motion.
+- **Grid cells:** on a Mac with a pointer, the cell of the fine grid under it lights up and fades, under the title, round the code window and round the download button. Not on touch screens or with Reduce Motion.
 - **Other features:** the zone under the pointer lights up, as a zone does under a dragged window.
-- **Sign-up:** drawn once when it first comes into view, the field first and then the button.
+- **Download:** the button and its zone are drawn once when they first come into view. The section's old address, `#waitlist`, still leads to it.
 - **Questions:** each answer slides open and shut. Without JavaScript the `<details>` elements open and close on their own. `/#macos-warning` opens "Why does macOS warn me about my data?". The app links to it, so that address must never change.
 
 ## How much the page says
@@ -66,38 +67,17 @@ The page is meant to be understood at a glance, so the visuals carry it and the 
 
 ## Before publishing
 
-- **Waitlist and hosting:** follow [Waitlist and hosting](#waitlist-and-hosting) below. Until the Resend key is set, the form answers "That didn't go through".
+- **The download:** the buttons load `Multisway.dmg` from GitHub's newest release. The address (`releases/latest/download/Multisway.dmg`) works only once there is a release, so publish that first.
 - **Trailer seeking:** the trailer plays from the site, so the host must answer byte-range requests, or visitors can't jump around in it. `worker.js` answers them for the videos; the check is in the steps below.
 - The canonical address and Open Graph tags name `https://multisway.com/`.
 
-## Waitlist and hosting
+## Hosting
 
-The form posts to `/api/waitlist` on the same site. `site.js` sends it in the background and shows "You're on the list" in the form's place; without JavaScript the browser posts the form and gets a small page back. The function (`functions/api/waitlist.js`) saves the address as a contact in [Resend](https://resend.com) and then sends one thank-you email. It was chosen on 2026-11-29 to replace Buttondown, whose form sent visitors to Buttondown's own page and put its name on every email.
-
-What the function does to limit misuse, in order:
-
-- It turns away any post without an `Origin` header naming this site (browsers send one with every form post and fetch).
-- It allows 5 tries a minute from one IP address (the `WAITLIST_LIMITER` rate-limit binding in `wrangler.jsonc`).
-- A hidden field that only scripts fill in gets a fake "joined".
-- It checks the Cloudflare Turnstile token with Cloudflare. With no `TURNSTILE_SECRET_KEY` set, nobody can sign up. The widget loads only once a visitor starts on the form, and shows itself only when Cloudflare wants a click. Without JavaScript there is no token, so the reply page asks the visitor to turn JavaScript on.
-- It tells a visitor when an address is already on the list ("You're already on the list"), which the product owner accepted on 2026-11-29; that answer sends no second email. Resend is also asked to send at most one thank-you per address per day.
-
-There is no confirm-your-email step. A double opt-in (the thank-you email carries a link, and the address joins the list only when it is clicked) would stop anyone from adding someone else's address at all; it is proposed, not built.
-
-In the local preview, `preview.py` answers `/api/waitlist` itself: nothing is saved or sent. To run the real Worker locally, use `npm run dev` (below).
-
-### Resend (once)
-
-1. Create a Resend account. Its free plan, as read on 2026-11-29: 3,000 emails a month, 100 a day, 1,000 contacts.
-2. **Domains → Add domain →** `multisway.com`. Resend lists DNS records; add them in the Cloudflare dashboard under the domain's **DNS** page (Resend may offer to add them for you through Cloudflare). Wait until Resend shows the domain as verified.
-3. **API Keys → Create API key** with **Full access**. A sending-only key can't add contacts. Copy it once; it goes into Cloudflare in the next part, and nowhere else: not into this repository and not into a chat.
-4. Optional: create a segment named "Waitlist" (Resend groups contacts into segments) and copy its id.
-
-`hello@multisway.com` can send without having an inbox. To receive replies, turn on Cloudflare **Email Routing** for the domain and forward `hello@` to an address you read.
+The page had a waitlist for the beta until the first release. Its form, its function and Cloudflare's Turnstile check are in the history of this folder, before the commit "Offer the download instead of the waitlist". The addresses are still in [Resend](https://resend.com), for the launch email.
 
 ### Cloudflare Workers
 
-The site runs as a Cloudflare Worker named `multisway`, connected to this repository (created 2026-11-30). `wrangler.jsonc` tells Cloudflare what to publish: the files in `dist/`, with `worker.js` in front of every request. `worker.js` runs the sign-up, writes the Turnstile site key into the form, answers byte-range requests for the videos (streaming the part, never holding a whole file), and adds the security headers to every answer: a Content-Security-Policy, HSTS, Referrer-Policy, X-Content-Type-Options, X-Frame-Options, Cross-Origin-Opener-Policy and Permissions-Policy. The policy lets in only this site, plus `challenges.cloudflare.com` for Turnstile, the script of Cloudflare Web Analytics, and the two inline theme scripts by hash: change either script and update `SCRIPT_HASHES` in `worker.js`. `workers_dev` and `preview_urls` are off, so only multisway.com serves it.
+The site runs as a Cloudflare Worker named `multisway`, connected to this repository (created 2026-11-30). `wrangler.jsonc` tells Cloudflare what to publish: the files in `dist/`, with `worker.js` in front of every request. `worker.js` answers byte-range requests for the videos (streaming the part, never holding a whole file), and adds the security headers to every answer: a Content-Security-Policy, HSTS, Referrer-Policy, X-Content-Type-Options, X-Frame-Options, Cross-Origin-Opener-Policy and Permissions-Policy. The policy lets in only this site, the script of Cloudflare Web Analytics and the two inline theme scripts by hash: change either script and update `SCRIPT_HASHES` in `worker.js`. `workers_dev` and `preview_urls` are off, so only multisway.com serves it.
 
 The deploy tool is pinned: `package.json` and `package-lock.json` fix wrangler at one version, and `npm run deploy` runs that one.
 
@@ -108,30 +88,21 @@ In the Worker's **Settings → Build**:
 - Build command: `npm ci && sh build.sh`
 - Deploy command: `npm run deploy`
 
-In **Settings → Variables and Secrets**:
-
-- `RESEND_API_KEY`: the key from Resend, added as a **secret** (encrypted). Required.
-- `TURNSTILE_SECRET_KEY`: the Turnstile widget's secret key, added as a **secret**. Required: without it nobody can sign up.
-- `TURNSTILE_SITE_KEY`: the widget's site key, as plain text. Required: without it the form has no check, and sign-ups fail.
-- `RESEND_SEGMENT_ID`: the segment id. Optional.
-- `WAITLIST_FROM`: optional; the default is `Multisway <hello@multisway.com>`.
-- `WAITLIST_REPLY_TO`: nothing to set here; `wrangler.jsonc` has it (`hello@multisway.com`). The email therefore says "reply to be taken off the list", so keep Email Routing on.
+It needs no variables or secrets. The ones from the waitlist (`RESEND_API_KEY`, `TURNSTILE_SECRET_KEY`, `TURNSTILE_SITE_KEY`, `WAITLIST_REPLY_TO`) can be deleted in **Settings → Variables and Secrets**. Keep Email Routing on, so `hello@multisway.com` still arrives.
 
 Then attach `multisway.com` under **Settings → Domains & Routes → Add → Custom domain**. Menu names are as last known and may differ a little.
 
-To run the Worker on this Mac, with the headers, the rate limit and Turnstile, put Cloudflare's published Turnstile test keys in `Website/.dev.vars` (ignored by git) and run `npm run dev`:
-
-```
-TURNSTILE_SITE_KEY=1x00000000000000000000AA
-TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
-```
-
-Leave `RESEND_API_KEY` out of `.dev.vars`, so a local sign-up stops before Resend with "That didn't go through (Code: key-missing)".
+To run the Worker on this Mac, with the headers, run `npm run dev`.
 
 ### Check after the first deploy
 
-- Sign up with your own address: the form should change to "You're on the list", the contact should appear in Resend, and the email should arrive.
-- Sign up with the same address again. The page should say "You're already on the list", and no second email arrives. Resend's docs don't say what it answers for an address it already has; the function treats `409` as "already there". If the second try shows "That didn't go through", look at the Worker's log in Cloudflare (**Observability** or **Logs**) for the status Resend returned, and add it next to `409` in `waitlist.js`.
+- The download:
+
+  ```bash
+  curl -sIL https://github.com/StewardMelvinTang/Multisway/releases/latest/download/Multisway.dmg | grep -i '^HTTP'
+  ```
+
+  The last line should say `200`.
 - Trailer seeking:
 
   ```bash
@@ -144,9 +115,7 @@ Leave `RESEND_API_KEY` out of `.dev.vars`, so a local sign-up stops before Resen
 
   Each should print `206` (checked on 2026-12-02 with the files of that time: both did). These send a normal request for the first 100 bytes, as a browser does; `curl -I` sends a HEAD request, which gets `200` even when seeking works. If a GET prints `200`, the scrubber can't jump and `worker.js` is not being reached for `/media/`; check `run_worker_first` in `wrangler.jsonc`.
 
-The function and `worker.js` were tested in Node with Resend and Cloudflare's file serving stubbed out (new address, repeat, bad address, hidden field, another site's post, missing key, Resend failing, no JavaScript).
-
-The page doesn't state a minimum macOS version, only that touch needs macOS 27. Add it before a public release if the store page or download doesn't already say so.
+The page says that Multisway needs a Mac with Apple silicon and macOS 14 or later. The app is also built for Intel, but the product owner decided on 2026-12-27 to promise Apple silicon only for now.
 
 ## Visits
 
@@ -173,19 +142,22 @@ The page claims only what the README, the guide or HANDOFF backs up, and no spee
 | ⌃⌥ + arrow moves a window to the next zone | README "Move windows with the keyboard" |
 | Files dropped on a tab open in that window's app; resting on a tab brings its window forward | Guide "Drag to snap and pick a window" (dropping files on tabs, spring-loading) |
 | Workspace profiles change every display's layout | HANDOFF M5; README "Save a workspace profile" |
-| Search data in the page head (WebSite, SoftwareApplication, SoftwareSourceCode and FAQPage): name, "UtilitiesApplication", operating system "macOS" only | No price, rating or macOS version until they are decided and checked |
+| Search data in the page head (WebSite, SoftwareApplication, SoftwareSourceCode and FAQPage): name, "UtilitiesApplication", price 0, the download, macOS 14 or later, Apple silicon | `LSMinimumSystemVersion` in the app; the release on GitHub. No rating until there is one |
 | Optional: hold ⌥⌘ and drag anywhere in a window to move it | README "Move or resize a window from its content area" (off by default; ⌥⌘ is the default keys) |
-| Lightweight; built natively in Swift and SwiftUI, with no third-party packages | README on `main`, "Also built in"; HANDOFF "Current foundation"; "lightweight": `AGENTS.md`. No figures are claimed |
+| Lightweight; built natively in Swift and SwiftUI, with Sparkle as the only third-party part | README on `main`, "Also built in"; HANDOFF "Current foundation"; "lightweight": `AGENTS.md`. No figures are claimed |
 | Keep any app out of Multisway | README "Leave an app alone" |
 | Touch on a touchscreen Mac, or an iPad over Sidecar, on macOS 27 | Guide "Close a window from its tab" (By touch) |
 | Every shortcut and the keys for moving from anywhere can be changed, Shift for snapping can't; a snap shortcut for each zone | Guide "Place and switch windows", "Move windows with the keyboard", "Move or resize a window from its content area", "Create and resize layouts" |
-| Swift 96 %, Python and shell 4 % | File sizes on `main` on 25 December 2026: 1.46 of 1.52 MB |
+| Swift 95 %, Python and shell 5 % | GitHub's own count of `main` on 27 December 2026: 1.57 of 1.66 MB |
 | One stack holds windows from different apps; an app with a minimum window size keeps its smallest size | README "Place and switch windows" |
-| A private beta comes first | HANDOFF M6 "External beta" |
+| What the permission is called on each macOS; the guide that shows each click | Guide "The permission" |
+| What the app reads and keeps; the keyboard only during a drag | Guide "The permission" (Your keyboard); `StackMemory.swift`, `readDockBadges`, the speaker on tabs |
+| It goes online only for updates, once a day after a yes | `SoftwareUpdate.swift`; Sparkle asks at the second start. No other code on `main` goes online |
+| It doesn’t read photos, messages, mail or passwords | A search of `Multisway/` on `main` on 27 December 2026 |
 | Free and open source under Apache 2.0; the code is on GitHub; you can build it yourself with Xcode | The product owner's decision on 2026-12-03; `LICENSE` and the repository README on `main` |
 | The GitHub star count | `/api/stars` in `worker.js`, which asks GitHub's API (or shields.io when GitHub refuses) and keeps the answer for 30 minutes; the page shows it from 10 stars up; `preview.py` answers with a made-up count (1, or `STARS=1280`) |
 | The trailer's chapter titles and hints | The rows above. Also Guide "Drag a tab to another zone" (an icon dragged out of a pill; a window dropped on the line between two zones leaves its stack), "Close a window from its tab" (by touch) and "Several displays" |
-| "Download for free", on the button at the end of the trailer | Nothing yet: there is no public download, and the page says "Join the beta waitlist". The line is true once there is one |
+| "Download for free", also on the button at the end of the trailer | The release on GitHub |
 
 ## Checked
 

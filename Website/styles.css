@@ -3,7 +3,7 @@
    The look is the trailer's. A calm studio in warm light grey, near-black type with the first word
    of a heading in blue, white glass for small things, and one drawing: words set in the zones of a
    window layout, on a fine grid, one zone selected. The drawing appears three times, as the title, round
-   the code window and as the sign-up, and nowhere else. The sign-up stands on the trailer's desktop picture.
+   the code window and round the download button, and nowhere else. That button stands on the trailer's desktop picture.
 
    The trailer exists only in light. The dark theme is made from the app icon: its ink for the
    studio, its light blue for the type. */
@@ -573,7 +573,7 @@ img, video, svg, canvas, .player, .clip { -webkit-user-drag: none; }
 
 /* The fine grid. It lies under the drawing with its lines on the zones' edges, and fades out softly over
    --foot steps below it, behind the name and the buttons. The same grid lies round the code window and the
-   sign-up. site.js adds a canvas and lights the cells the pointer crosses. */
+   download button. site.js adds a canvas and lights the cells the pointer crosses. */
 .hero-grid {
   --foot: 4.6;
   position: absolute;
@@ -1681,8 +1681,8 @@ img, video, svg, canvas, .player, .clip { -webkit-user-drag: none; }
 .oss-note { margin-top: 22px; color: var(--muted); font-size: 15px; }
 
 .oss-langs { display: flex; height: 10px; margin-top: 22px; overflow: hidden; border-radius: 5px; background: var(--hairline); }
-.oss-langs span:first-child { width: 96%; background: #F05138; }
-.oss-langs span:last-child { width: 4%; background: var(--muted); }
+.oss-langs span:first-child { width: 95%; background: #F05138; }
+.oss-langs span:last-child { width: 5%; background: var(--muted); }
 
 .oss-legend { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 14px; font-size: 15.5px; }
 .oss-legend li { display: flex; align-items: center; gap: 8px; }
@@ -1702,11 +1702,10 @@ img, video, svg, canvas, .player, .clip { -webkit-user-drag: none; }
   .oss-checks { grid-template-columns: 1fr; }
 }
 
-/* Waitlist: the trailer's last card. The mark, the line, and the sign-up as the drawing's second
-   appearance: two zones, the field and one with the button standing in it, like a window. They stand side by side
-   from 800 px up, one above the other below that. */
+/* Download: the trailer's last card. The mark, the line, and the button as the drawing's second appearance:
+   it stands in a zone, like a window. */
 
-.waitlist { position: relative; overflow: hidden; overflow: clip; text-align: center; }
+.download { position: relative; overflow: hidden; overflow: clip; text-align: center; }
 
 .end-mark { height: 76px; margin: 0 auto 30px; }
 
@@ -1751,205 +1750,46 @@ img, video, svg, canvas, .player, .clip { -webkit-user-drag: none; }
   }
 }
 
-.desk .section-lede, .desk .form-note { color: rgba(255, 255, 255, 0.88); }
-.desk :is(.field-row, .form-status) { --pale: #F3F7FF; --text: #1C1C1E; --muted: #55555B; --link: #1F479C; --surface: #FFFFFF; --danger: #B4281E; }
+.desk .section-lede, .get-note { color: rgba(255, 255, 255, 0.88); }
 
-.waitlist .section-lede { max-width: 33rem; margin-inline: auto; text-wrap: balance; }
+.download .section-lede { max-width: 33rem; margin-inline: auto; text-wrap: balance; }
 
-.waitlist-form {
-  --cols: 10;
-  --g: calc(min(100vw - 2 * var(--gutter) - 36px, 460px) / 10);
+/* Ten steps wide, or eight on a phone. */
+.get {
+  --cols: 8;
+  --g: calc(min(100vw - 2 * var(--gutter) - 36px, 320px) / 8);
   width: calc(var(--cols) * var(--g));
   margin: 48px auto 0;
 }
 
 @supports (width: round(down, 1.5px, 1px)) {
-  .waitlist-form { --g: round(down, calc(min(100vw - 2 * var(--gutter) - 36px, 460px) / 10), 1px); }
+  .get { --g: round(down, calc(min(100vw - 2 * var(--gutter) - 36px, 320px) / 8), 1px); }
 }
 
-.field-row {
-  position: relative;
-  display: grid;
-  grid-template-rows: repeat(2, calc(2 * var(--g)));
+@media (min-width: 700px) {
+  .get { --cols: 10; --g: 40px; }
 }
 
-/* It fades in under the last line above the field and stops short of the note below. */
-.field-grid { --foot: 2; inset: calc(-2 * var(--g)) calc(-10 * var(--g)); }
+.get-zone { position: relative; display: grid; height: calc(2 * var(--g)); }
 
-.field-row input {
-  position: relative;
-  min-width: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  border: 0;
-  border-radius: 0;
-  font-family: var(--font);
-  font-size: calc(21px * var(--fit, 1)); /* --fit: see "The title" */
-  letter-spacing: -0.018em;
-}
+/* It fades in under the last line above the button and stops short of the note below. */
+.get-grid { --foot: 2; inset: calc(-2 * var(--g)) calc(-16 * var(--g)); }
 
-/* The label stands in the field's zone, over the line you type on. */
-.field-row label {
-  position: absolute;
-  left: 22px;
-  top: calc(0.34 * var(--g));
-  z-index: 1;
-  color: var(--link);
-  font-size: calc(14px * var(--fit, 1));
-  font-weight: 600;
-  letter-spacing: -0.006em;
-  line-height: 1.2;
-  pointer-events: none;
-}
-
-.field-row input {
-  padding: calc(0.62 * var(--g)) 22px 0;
-  background: var(--pale);
-  color: var(--text);
-  font-weight: 500;
-  -webkit-appearance: none;
-  appearance: none;
-  transition: background-color 180ms ease, box-shadow 180ms ease;
-}
-
-.field-row input::placeholder { color: var(--muted); opacity: 1; }
-
-/* In use, the field takes the surface colour (white in light) and its zone lights up from inside. */
-.field-row input:focus,
-.field-row input:focus-visible {
-  outline: none;
-  border-radius: 0;
-  background: var(--surface);
-  box-shadow: inset 0 0 0 3px var(--accent);
-}
-
-.field-button {
+.get-button {
   align-self: center;
-  height: calc(100% - 22px);
+  height: calc(100% - 18px);
   min-height: 0;
-  margin: 0 11px;
+  margin: 0 9px;
   padding: 0 16px;
-  font-size: calc(19px * var(--fit, 1));
-}
-
-@media (min-width: 800px) {
-  .waitlist-form { --cols: 18; --g: 40px; }
-  .field-row { grid-template-columns: calc(11 * var(--g)) calc(7 * var(--g)); grid-template-rows: calc(2 * var(--g)); }
-  .field-grid { inset: calc(-2 * var(--g)) calc(-12 * var(--g)); }
-  .field-row input { font-size: calc(25px * var(--fit, 1)); }
-  .field-button { font-size: calc(21px * var(--fit, 1)); }
-  .field-row label { left: 28px; font-size: calc(15px * var(--fit, 1)); }
-  .field-row input { padding-inline: 28px; }
-  .waitlist-form .board-lines.wide { display: block; }
-  .waitlist-form .board-lines.narrow { display: none; }
-}
-
-@media (min-width: 700px) and (max-width: 799px) {
-  .waitlist-form .board-lines.wide { display: none; }
-  .waitlist-form .board-lines.narrow { display: block; }
+  font-size: 20px;
 }
 
 /* It is drawn once, when it first comes into view (site.js sets data-draw while it is below). */
-.field-row[data-draw="ready"] input { clip-path: inset(0 100% 0 0); }
-.field-row[data-draw="ready"] :is(.board-lines, label, .field-button) { opacity: 0; }
-.field-row[data-draw="done"] input { animation: zone-open 420ms var(--ease-draw) 120ms backwards; }
-.field-row[data-draw="done"] .field-button { animation: fade-in 260ms 420ms ease-out backwards; }
-.field-row[data-draw="done"] .board-lines { animation: fade-in 240ms ease-out; }
-.field-row[data-draw="done"] label { animation: fade-in 200ms 300ms ease-out backwards; }
+.get-zone[data-draw="ready"] :is(.board-lines, .get-button) { opacity: 0; }
+.get-zone[data-draw="done"] .get-button { animation: fade-in 260ms 200ms ease-out backwards; }
+.get-zone[data-draw="done"] .board-lines { animation: fade-in 240ms ease-out; }
 
-.form-note {
-  margin-top: calc(1.15 * var(--g));
-  color: var(--muted);
-  font-size: 15px;
-  text-align: center;
-  text-wrap: balance;
-}
-.form-note a { color: inherit; }
-.form-note a:hover { color: var(--text); }
-
-.form-turnstile { display: flex; justify-content: center; }
-.form-turnstile[data-shown] { margin-top: 24px; }
-
-.form-status { margin-top: 14px; font-size: 17px; font-weight: 600; text-align: center; }
-.form-status:empty { display: none; }
-
-/* What went wrong stands between the field and the small print, and the field has a red edge until it is
-   used again. */
-.waitlist-form[data-state="error"] { display: grid; }
-.waitlist-form[data-state="error"] .form-status { order: 1; margin-top: calc(1.05 * var(--g)); color: #FFD2CC; }
-.waitlist-form[data-state="error"] .form-note { order: 2; margin-top: 8px; }
-.waitlist-form[data-state="error"] .field-row input:not(:focus) { box-shadow: inset 0 0 0 3px var(--danger); }
-
-.waitlist-form[data-state="sending"] .field-button { cursor: progress; }
-
-/* Once the address is in, the two zones become one, with the answer in it, on the same grid. */
-.waitlist-form[data-state="joined"] .field-row { height: 0; grid-template-rows: none; }
-.waitlist-form[data-state="joined"] .field-row > :not(.field-grid),
-.waitlist-form[data-state="joined"] .form-turnstile,
-.waitlist-form[data-state="joined"] .form-note { display: none; }
-.waitlist-form[data-state="joined"] .field-grid { bottom: calc(-4 * var(--g)); }
-
-.waitlist-form[data-state="joined"] .form-status {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  min-height: calc(2 * var(--g));
-  margin: 0 0 calc(1.15 * var(--g) + 23px); /* the room the note had, so on a wide window the page doesn't jump */
-  padding: 12px 24px 12px 0;
-  background: var(--pale);
-  color: var(--text);
-  font-size: 21px;
-  letter-spacing: -0.018em;
-  line-height: 1.3;
-  text-align: left;
-  animation: zone-open 420ms var(--ease-draw) backwards;
-}
-
-.waitlist-form[data-state="joined"] .form-status::before {
-  content: "";
-  flex: none;
-  align-self: stretch;
-  width: calc(2 * var(--g));
-  margin-block: -12px;
-  background: var(--solid) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.6l4.6 4.6L19.200 7.400'/%3E%3C/svg%3E") center / 34px no-repeat;
-}
-
-/* The drawing's six points, and the lines that cross in them. */
-.waitlist-form[data-state="joined"] .form-status::after {
-  --d: radial-gradient(circle at 4px 4px, var(--point) 3.3px, transparent 3.9px) no-repeat;
-  --l: linear-gradient(var(--guide), var(--guide)) no-repeat;
-  --out: calc(1 * var(--g));
-  --up: calc(0.5 * var(--g));
-  --x0: calc(var(--out) - 4px);
-  --x1: calc(var(--out) + 2 * var(--g) - 4px);
-  --y0: calc(var(--up) - 4px);
-  content: "";
-  position: absolute;
-  inset: calc(-1 * var(--up)) calc(-1 * var(--out));
-  background:
-    var(--d) left var(--x0) top var(--y0) / 8px 8px, var(--d) left var(--x1) top var(--y0) / 8px 8px, var(--d) right var(--x0) top var(--y0) / 8px 8px,
-    var(--d) left var(--x0) bottom var(--y0) / 8px 8px, var(--d) left var(--x1) bottom var(--y0) / 8px 8px, var(--d) right var(--x0) bottom var(--y0) / 8px 8px,
-    var(--l) left 0 top var(--up) / 100% 1px, var(--l) left 0 bottom var(--up) / 100% 1px,
-    var(--l) left var(--out) top 0 / 1px 100%, var(--l) left calc(var(--out) + 2 * var(--g)) top 0 / 1px 100%, var(--l) right var(--out) top 0 / 1px 100%;
-  pointer-events: none;
-  animation: fade-in 200ms 420ms ease-out backwards;
-}
-
-@media (min-width: 800px) {
-  .waitlist-form[data-state="joined"] .form-status::after { --out: calc(2.5 * var(--g)); --up: calc(0.75 * var(--g)); }
-}
-
-/* A trap for scripts that fill in every field. Kept off screen instead of display: none,
-   which some of them check for. */
-.form-trap {
-  position: absolute;
-  left: -9999px;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-}
+.get-note { margin-top: calc(1.15 * var(--g)); font-size: 15px; text-wrap: balance; }
 
 /* Questions: the heading stays beside the list on a wide window. */
 
@@ -2131,9 +1971,8 @@ img, video, svg, canvas, .player, .clip { -webkit-user-drag: none; }
 /* Windows' contrast themes drop gradients and shadows, so what is drawn with them gets a plain edge. */
 @media (forced-colors: active) {
   .player-play, .pc-bar, .clip-toggle { background: Canvas; }
-  .button, .player-play, .pc-bar, .clip-toggle, .points li, .oss-tabs, .oss-panel, kbd i, .field-row input { border: 1px solid; }
+  .button, .player-play, .pc-bar, .clip-toggle, .points li, .oss-tabs, .oss-panel, kbd i { border: 1px solid; }
   .oss-tab[aria-selected="true"], .chapter[aria-current="true"] { text-decoration: underline; }
-  .field-row input:focus { outline: 3px solid Highlight; outline-offset: -3px; }
   .pc-range { --track: linear-gradient(to right, Highlight var(--fill), Canvas var(--fill)); forced-color-adjust: none; }
   .pc-range::-webkit-slider-runnable-track { outline: 1px solid CanvasText; }
   .pc-range::-moz-range-track { outline: 1px solid CanvasText; }
@@ -2146,18 +1985,17 @@ img, video, svg, canvas, .player, .clip { -webkit-user-drag: none; }
 @media print {
   .desk { --head: #2856B5; --guide: rgba(98, 130, 186, 0.66); --point: #1E3865; --mark: url("assets/mark.svg"); color: var(--text); box-shadow: none; }
   .desk picture, .desk::before { display: none; }
-  .desk .section-lede, .desk .form-note { color: var(--muted); }
-  .board, .field-row, .form-status, .brand-mark, .end-mark, .button, .oss-window { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .desk .section-lede, .get-note { color: var(--muted); }
+  .board, .get-zone, .brand-mark, .end-mark, .button, .oss-window { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   *, *::before, *::after { box-shadow: none !important; }
   .points li, .clip, .player, kbd i { border: 1px solid var(--hairline); }
-  .board, .waitlist .container, .clip, .player, .oss-window, .mini { break-inside: avoid; }
-  .field-row :is(input, .field-button, .board-lines, label) { clip-path: none !important; opacity: 1 !important; }
+  .board, .download .container, .clip, .player, .oss-window, .mini { break-inside: avoid; }
+  .get-zone :is(.get-button, .board-lines) { opacity: 1 !important; }
   .hero-grid { display: none; }
   .site-header { position: static; }
 }
 /* Safari takes vw from the window and not from the paper, so a wide page would lose its right edge. */
 @media print and (min-width: 700px) { :root { --g: 22px; } }
-@media print and (min-width: 800px) { .waitlist-form { --g: 35px; } }
 
 @media (prefers-contrast: more) {
   :root, :root[data-theme="dark"] { --hairline: currentColor; --guide: var(--point); }

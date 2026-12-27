@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Privacy · Multisway</title>
-  <meta name="description" content="What the Multisway waitlist keeps, what it is used for, and how to come off the list.">
+  <meta name="description" content="What the Multisway app and this site keep, what goes online, and how to come off the old waitlist.">
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#EBE9E7">
   <link rel="canonical" href="https://multisway.com/privacy/">
@@ -12,14 +12,14 @@
   <meta property="og:site_name" content="Multisway">
   <meta property="og:url" content="https://multisway.com/privacy/">
   <meta property="og:title" content="Privacy · Multisway">
-  <meta property="og:description" content="What the Multisway waitlist keeps, what it is used for, and how to come off the list.">
+  <meta property="og:description" content="What the Multisway app and this site keep, what goes online, and how to come off the old waitlist.">
   <meta property="og:image" content="https://multisway.com/media/trailer-poster.jpg">
   <meta property="og:image:width" content="1920">
   <meta property="og:image:height" content="1004">
   <meta property="og:image:alt" content="Two stacks of windows side by side on a Mac, each with its own tab bar, under the title “This is Multisway”.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Privacy · Multisway">
-  <meta name="twitter:description" content="What the Multisway waitlist keeps, what it is used for, and how to come off the list.">
+  <meta name="twitter:description" content="What the Multisway app and this site keep, what goes online, and how to come off the old waitlist.">
   <meta name="twitter:image" content="https://multisway.com/media/trailer-poster.jpg">
   <meta name="twitter:image:alt" content="Two stacks of windows side by side on a Mac, each with its own tab bar, under the title “This is Multisway”.">
   <link rel="icon" href="/assets/favicon.ico" sizes="48x48">
@@ -44,34 +44,38 @@
         <img class="brand-icon" draggable="false" src="/assets/app-icon-256.png" width="38" height="38" alt="">
         <span>Multisway</span>
       </a>
-      <a class="button button-small header-cta" href="/#waitlist">Join the beta</a>
+      <a class="button button-small header-cta" href="/#download">Download</a>
     </div>
   </header>
 
   <!--
-    Keep every line here true. What is counted, and what isn't: developers.cloudflare.com/web-analytics ("Dimensions",
-    "High-level metrics") and cloudflare.com/web-analytics, read on 27 December 2026. It describes functions/api/waitlist.js (what is saved and where)
-    and wrangler.jsonc (hosting, logs, the reply-to address). The unsubscribe link holds only if the
-    beta and launch emails go out as Resend Broadcasts, which add it. Change the date when the text changes.
+    Keep every line here true. "The app" describes Multisway 1.0 (docs/GUIDE.md on main: "The permission" and
+    "Your keyboard"; StackMemory.swift; SoftwareUpdate.swift). "This site" describes worker.js and wrangler.jsonc.
+    What is counted, and what isn't: developers.cloudflare.com/web-analytics ("Dimensions", "High-level metrics") and
+    cloudflare.com/web-analytics, read on 27 December 2026.
+    The addresses from the beta's waitlist are still with Resend. The unsubscribe link holds only if the launch
+    email goes out as a Resend Broadcast, which adds it. Once that list is deleted, take its section away.
+    Change the date when the text changes.
   -->
   <main id="main" class="section legal">
     <div class="container">
       <h1>Privacy</h1>
       <p class="legal-date">Last updated 27 December 2026</p>
 
-      <h2>What the waitlist keeps</h2>
-      <p>Only the email address you type in. It’s stored with Resend, the service I use to send emails.</p>
-
-      <h2>What it’s for</h2>
-      <p>One thank-you email when you join, then emails about the private beta and the launch. Nothing else.</p>
-
-      <h2>Coming off the list</h2>
-      <p>Use the unsubscribe link at the bottom of the beta and launch emails. You can also reply to any of my emails, or write to <a href="mailto:hello@multisway.com">hello@multisway.com</a>, and I’ll remove your address.</p>
+      <h2>The app</h2>
+      <p>The app has no account and no analytics. What it reads stays on your Mac.</p>
+      <p>It reads the names, positions, sizes and buttons of your windows, the badges in the Dock, and which apps are playing sound. It saves your settings and the names of your stacked windows, so your stacks come back the next time it starts.</p>
+      <p>It listens to the keyboard only while you move or resize a window with the mouse, or drag a tab. It then looks for Escape, Return and keys like Shift and Command, and keeps nothing.</p>
+      <p>It goes online only for updates. It asks this site whether there’s a new version: once a day if you said yes to that, or when you click Check for Updates. This site then sees which version you have and, as with any website, your IP address. The update itself comes from GitHub.</p>
 
       <h2>This site</h2>
       <p>I use Cloudflare Web Analytics to see how many visits this site gets and where they come from. It records the page you open, the site you came from, your country, browser, system and type of device, and technical details such as how fast the page loads. It uses no cookies and doesn’t track you over time.</p>
       <p>Cloudflare also hosts this site. It keeps request logs, including your IP address, for a short time for security and debugging. If you pick light or dark with the switch at the bottom, your browser remembers that choice; it isn’t sent to me.</p>
-      <p>When you start on the sign-up form, it loads Cloudflare Turnstile from challenges.cloudflare.com, a check that keeps scripts from signing up other people’s addresses. Cloudflare handles that check under its own privacy policy.</p>
+      <p>The download comes from GitHub, which has its own privacy policy.</p>
+
+      <h2>The beta waitlist</h2>
+      <p>The waitlist is closed. If you joined it, your email address is still stored with Resend, the service I use to send emails. I only use it to email you about the launch.</p>
+      <p>To come off the list, use the unsubscribe link at the bottom of the launch email. You can also reply to any of my emails, or write to <a href="mailto:hello@multisway.com">hello@multisway.com</a>, and I’ll remove your address.</p>
     </div>
   </main>
 
@@ -86,7 +90,7 @@
           <ul>
             <li><a href="/#features">Features</a></li>
             <li><a href="/#faq">FAQ</a></li>
-            <li><a href="/#waitlist">Beta waitlist</a></li>
+            <li><a href="/#download">Download</a></li>
             <li><a href="https://github.com/StewardMelvinTang/Multisway">GitHub</a></li>
             <li><a href="/privacy/" aria-current="page">Privacy</a></li>
           </ul>
