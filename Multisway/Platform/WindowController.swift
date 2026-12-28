@@ -266,6 +266,9 @@ final class WindowController: @unchecked Sendable {
     var restoreFrames: [WindowID: CGRect] = [:]
     /// Unsnapped windows that were maximized, with the frame to return to (most recent last).
     var maximizeReturns: [(window: Window, frame: CGRect)] = []
+    /// Windows Multisway maximized that don't fill the screen exactly, because their apps size in steps (a terminal's rows): the
+    /// frame each one got, and the usable area that was for.
+    var nearlyFull: [WindowKey: (frame: CGRect, usable: CGRect)] = [:]
     /// Members of a whole-screen stack that were maximized out of a zone, with that zone: Maximize / Return to
     /// Zone (⌃⌥↩) takes them back there, and un-maximizing one back onto its zone rejoins that zone's stack.
     var zoneReturns: [WindowID: ZoneID] = [:]

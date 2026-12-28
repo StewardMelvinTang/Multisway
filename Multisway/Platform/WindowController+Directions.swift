@@ -205,8 +205,9 @@ extension WindowController {
         }
         let full = display.usableBounds
         let member = id(for: focused).flatMap { stacks.member($0) }
-        if current.matchesWindowFrame(full) {
-            if let member, !member.frame.matchesWindowFrame(full) {
+        let isNearlyFull = nearlyFull.removeValue(forKey: key(focused)).map { $0.usable == full && $0.frame.matchesWindowFrame(current) } == true
+        if current.matchesWindowFrame(full) || isNearlyFull {
+            if let member, !member.frame.matchesWindowFrame(current) {
                 _ = place(focused, from: current, at: member.frame)
                 if let id = id(for: focused) { _ = reconcile(id) }
                 notifyStackChanged()
@@ -227,7 +228,14 @@ extension WindowController {
             maximizeReturns.append((focused, current))
             if maximizeReturns.count > 24 { maximizeReturns.removeFirst() }
         }
-        if place(focused, from: current, at: full) == nil, awaitFrame(of: focused, at: full) == nil {
+        let placed = place(focused, from: current, at: full) ?? awaitFrame(of: focused, at: full) ?? readFrame(of: focused)
+        if let placed, abs(placed.minX - full.minX) <= 2, abs(placed.minY - full.minY) <= 2,
+           abs(placed.width - full.width) <= Self.stepTolerance, abs(placed.height - full.height) <= Self.stepTolerance {
+            if !placed.matchesWindowFrame(full) {
+                if nearlyFull.count >= 24 { nearlyFull.removeAll() }
+                nearlyFull[key(focused)] = (placed, full)
+            }
+        } else {
             report("The app didn’t let this window fill the screen.")
         }
         if let id = id(for: focused) { _ = reconcile(id) }
