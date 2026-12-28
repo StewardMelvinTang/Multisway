@@ -388,53 +388,40 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
         }
     }
 
-    /// - Parameter topInset: how far a window sits below the top of the zone with this key (the tab
-    ///   bar strip); the window's frame is matched, and its top edge grabbed, that far down.
-    func sharedEdge(at point: CGPoint, of frame: CGRect, in bounds: CGRect,
-                    topInset: (String) -> CGFloat = { _ in 0 }) -> SharedEdge? {
-        sharedEdge(at: point, of: frame, in: bounds, spans: [], topInset: { topInset($0[0]) })
-    }
-
-    /// - Parameters:
-    ///   - spans: the zone groups that windows span (two or more keys each). A window that fills one of
-    ///     them can be resized along the dividers its outer edges lie on, like a window in one zone.
-    ///   - topInset: how far a window sits below the top of the zone or span with these keys.
-    func sharedEdge(at point: CGPoint, of frame: CGRect, in bounds: CGRect, spans: [[String]],
-                    topInset: ([String]) -> CGFloat) -> SharedEdge? {
+    /// The divider that goes with the edge grabbed at `point`, for a window at `frame` that belongs to the zones `keys` (one,
+    /// or those it spans). The window's own edge counts, wherever it is: one that was resized without its divider takes
+    /// the divider along from there.
+    /// - Parameter inset: how far a window sits below the top of that zone (the tab bar strip).
+    func sharedEdge(at point: CGPoint, of frame: CGRect, zone keys: [String], in bounds: CGRect, inset: CGFloat = 0) -> SharedEdge? {
         let reach: CGFloat = 8
-        let geometry = geometry(in: bounds)
-        let areas = geometry.zones.map { (keys: [$0.id], frame: $0.frame) } + spans.compactMap { keys in
-            region(ZoneID(display: "", keys: keys), in: bounds).map { (keys: keys, frame: $0.frame) }
+        guard let zone = region(ZoneID(display: "", keys: keys), in: bounds)?.frame else { return nil }
+        func distance(_ edge: SharedEdge) -> CGFloat {
+            let columns = edge.divider.axis == .columns
+            let own = edge.leading ? (columns ? frame.minX : frame.minY) : (columns ? frame.maxX : frame.maxY)
+            return abs((columns ? point.x : point.y) - own)
         }
-        guard let zone = areas.first(where: { area in
-            let inset = topInset(area.keys)
-            return CGRect(x: area.frame.minX, y: area.frame.minY + inset, width: area.frame.width,
-                          height: area.frame.height - inset).matchesWindowFrame(frame)
-                || frame.approximates(CGRect(x: area.frame.minX, y: area.frame.minY + inset, width: area.frame.width,
-                                             height: area.frame.height - inset))
-        }) else { return nil }
-        let inset = topInset(zone.keys)
-        return geometry.dividers.compactMap { divider -> SharedEdge? in
+        return dividers(ending: zone, in: bounds).compactMap { divider, leading -> SharedEdge? in
             let columns = divider.axis == .columns
             let along = columns ? point.y : point.x
-            let across = columns ? point.x : point.y
-            let low = columns ? zone.frame.minY + inset : zone.frame.minX
-            let high = columns ? zone.frame.maxY : zone.frame.maxX
-            let leading = columns ? zone.frame.minX : zone.frame.minY
-            let trailing = columns ? zone.frame.maxX : zone.frame.maxY
-            let span = columns ? divider.bounds.minY...divider.bounds.maxY : divider.bounds.minX...divider.bounds.maxX
-            // The window's own edge: the top one is `inset` below a row divider above the zone.
-            let edge = !columns && divider.coordinate == leading ? divider.coordinate + inset : divider.coordinate
-            guard along > low + reach, along < high - reach, span.contains(along),
-                  abs(across - edge) <= reach,
-                  divider.coordinate == leading || divider.coordinate == trailing else { return nil }
-            let isLeading = divider.coordinate == leading
-            return SharedEdge(divider: divider, leading: isLeading, inset: isLeading && !columns ? inset : 0)
-        }.min { first, second in
-            func distance(_ edge: SharedEdge) -> CGFloat {
-                abs((edge.divider.axis == .columns ? point.x : point.y) - edge.divider.coordinate - edge.inset)
-            }
-            return distance(first) < distance(second)
+            guard along > (columns ? frame.minY : frame.minX) + reach, along < (columns ? frame.maxY : frame.maxX) - reach else { return nil }
+            // A window across several zones can end on two dividers in a row: the one beside the pointer.
+            let place = columns ? min(max(along, zone.minY), zone.maxY) : min(max(along, zone.minX), zone.maxX)
+            guard (columns ? divider.bounds.minY...divider.bounds.maxY : divider.bounds.minX...divider.bounds.maxX).contains(place) else { return nil }
+            let edge = SharedEdge(divider: divider, leading: leading, inset: leading && !columns ? inset : 0)
+            return distance(edge) <= reach ? edge : nil
+        }.min { distance($0) < distance($1) }
+    }
+
+    /// The dividers `zone` ends on, and whether it begins there (`leading`: its left or upper edge).
+    private func dividers(ending zone: CGRect, in bounds: CGRect) -> [(divider: Divider, leading: Bool)] {
+        geometry(in: bounds).dividers.flatMap { divider -> [(divider: Divider, leading: Bool)] in
+            let columns = divider.axis == .columns
+            // Another part of the layout can have a divider at the same height.
+            let beside = columns ? divider.bounds.minY < zone.maxY && divider.bounds.maxY > zone.minY
+                                 : divider.bounds.minX < zone.maxX && divider.bounds.maxX > zone.minX
+            guard beside else { return [] }
+            return [(columns ? zone.minX : zone.minY, true), (columns ? zone.maxX : zone.maxY, false)]
+                .filter { $0.0 == divider.coordinate }.map { (divider, $0.1) }
         }
     }
 

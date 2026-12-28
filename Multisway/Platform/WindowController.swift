@@ -186,12 +186,15 @@ final class WindowController: @unchecked Sendable {
     struct EdgeResize {
         let token: UUID
         let revision: Int
-        let id: WindowID
+        var id: WindowID
         let zone: ZoneID
         let edge: WindowLayout.SharedEdge
         let original: CGRect
         let number: CGWindowID
         let layoutID: String
+        /// False while it is only likely that `id` is the window grabbed: several of its app lay at that frame.
+        var isCertain: Bool
+        var questions = 0
         var lastAttempt: CGRect?
         var hasResized = false
     }

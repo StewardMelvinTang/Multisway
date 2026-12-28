@@ -205,7 +205,7 @@ struct CoreChecks {
         precondition(allSeams.contains {
             !$0.vertical && $0.first.id == "right" && $0.second.id == "lower-right"
         })
-        let columns = layout.sharedEdge(at: CGPoint(x: left.maxX - 1, y: left.midY), of: left, in: bounds)!
+        let columns = layout.sharedEdge(at: CGPoint(x: left.maxX - 1, y: left.midY), of: left, zone: ["left"], in: bounds)!
         precondition(columns.divider.axis == .columns && !columns.leading)
         let grown = CGRect(x: left.minX, y: left.minY, width: 641, height: left.height)
         let fraction = columns.fraction(afterResizeFrom: left, to: grown)!
@@ -213,15 +213,15 @@ struct CoreChecks {
         precondition(resized.0.layout(for: "one").frame(for: "left", in: bounds) == grown)
         precondition(resized.0.layout(for: "two") == layout)
         precondition(columns.fraction(afterResizeFrom: left, to: left.offsetBy(dx: 25, dy: 0)) == nil)
-        let rows = layout.sharedEdge(at: CGPoint(x: lower.midX, y: lower.minY + 1), of: lower, in: bounds)!
+        let rows = layout.sharedEdge(at: CGPoint(x: lower.midX, y: lower.minY + 1), of: lower, zone: ["lower-right"], in: bounds)!
         precondition(rows.divider.axis == .rows && rows.leading)
         let shrunk = CGRect(x: lower.minX, y: lower.minY + 70, width: lower.width, height: lower.height - 70)
         let rowFraction = rows.fraction(afterResizeFrom: lower, to: shrunk)!
         let rowLayout = DisplayLayouts(fallback: layout).resizing(display: "one", divider: rows.divider.id, fraction: rowFraction)!
         precondition(rowLayout.1.frame(for: "lower-right", in: bounds) == shrunk)
         precondition(rowLayout.1.frame(for: "right", in: bounds)?.maxY == shrunk.minY)
-        precondition(layout.sharedEdge(at: CGPoint(x: right.maxX - 1, y: right.midY), of: right, in: bounds) == nil)
-        precondition(layout.sharedEdge(at: CGPoint(x: right.minX + 1, y: right.maxY - 1), of: right, in: bounds) == nil)
+        precondition(layout.sharedEdge(at: CGPoint(x: right.maxX - 1, y: right.midY), of: right, zone: ["right"], in: bounds) == nil)
+        precondition(layout.sharedEdge(at: CGPoint(x: right.minX + 1, y: right.maxY - 1), of: right, zone: ["right"], in: bounds) == nil)
 
         // A window spanning the two right-hand zones (upper and lower right) next to one in the left zone.
         let span = right.union(lower)
@@ -254,8 +254,7 @@ struct CoreChecks {
         precondition(layout.resizeSeams(on: display, groups: [["left"], ["right"], ["lower-right"]]).count == 3)
 
         // The span window's own left edge moves the divider, and the whole span follows.
-        let spanEdge = layout.sharedEdge(at: CGPoint(x: span.minX + 1, y: span.midY), of: span, in: bounds,
-                                         spans: [spanKeys], topInset: { _ in 0 })!
+        let spanEdge = layout.sharedEdge(at: CGPoint(x: span.minX + 1, y: span.midY), of: span, zone: spanKeys, in: bounds)!
         precondition(spanEdge.divider.axis == .columns && spanEdge.leading)
         let narrower = CGRect(x: span.minX + 60, y: span.minY, width: span.width - 60, height: span.height)
         let spanFraction = spanEdge.fraction(afterResizeFrom: span, to: narrower)!
@@ -264,15 +263,39 @@ struct CoreChecks {
         precondition(spanLayout.region(ZoneID(display: "one", keys: spanKeys), in: bounds)?.frame == narrower)
         precondition(spanLayout.frame(for: "left", in: bounds)?.maxX == narrower.minX)
         // Its bottom edge lies on no divider, and the divider inside it isn't an edge of the window.
-        precondition(layout.sharedEdge(at: CGPoint(x: span.midX, y: right.maxY), of: span, in: bounds,
-                                       spans: [spanKeys], topInset: { _ in 0 }) == nil)
-        // Without the span listed, a window of that size isn't recognised.
-        precondition(layout.sharedEdge(at: CGPoint(x: span.minX + 1, y: span.midY), of: span, in: bounds) == nil)
+        precondition(layout.sharedEdge(at: CGPoint(x: span.midX, y: right.maxY), of: span, zone: spanKeys, in: bounds) == nil)
+        // Zones that aren't in this layout have no edges.
+        precondition(layout.sharedEdge(at: CGPoint(x: span.minX + 1, y: span.midY), of: span, zone: ["right", "gone"], in: bounds) == nil)
         // Below a tab bar: the window starts 30 pt down and is still found.
         let insetSpan = CGRect(x: span.minX, y: span.minY + 30, width: span.width, height: span.height - 30)
-        let insetEdge = layout.sharedEdge(at: CGPoint(x: insetSpan.minX + 1, y: insetSpan.midY), of: insetSpan, in: bounds,
-                                          spans: [spanKeys], topInset: { $0.count > 1 ? 30 : 0 })
+        let insetEdge = layout.sharedEdge(at: CGPoint(x: insetSpan.minX + 1, y: insetSpan.midY), of: insetSpan, zone: spanKeys, in: bounds, inset: 30)
         precondition(insetEdge?.divider.axis == .columns && insetEdge?.leading == true)
+
+        // A window that isn't where its zone ends any more, narrower or wider than it: its own edge takes the divider along,
+        // from where that edge is. Where the zone ends there is nothing to grab.
+        for off in [CGFloat(-90), -20, 3, 25, 140] {
+            let window = CGRect(x: right.minX + off, y: right.minY, width: right.width - off, height: right.height)
+            let edge = layout.sharedEdge(at: CGPoint(x: window.minX + 1, y: window.midY), of: window, zone: ["right"], in: bounds)!
+            precondition(edge.divider.axis == .columns && edge.leading)
+            if abs(off) > 9 { precondition(layout.sharedEdge(at: CGPoint(x: right.minX + 1, y: window.midY), of: window, zone: ["right"], in: bounds) == nil) }
+            let pulled = CGRect(x: window.minX - 40, y: window.minY, width: window.width + 40, height: window.height)
+            let fraction = edge.fraction(afterResizeFrom: window, to: pulled)!
+            let followed = DisplayLayouts(fallback: layout).resizing(display: "one", divider: edge.divider.id, fraction: fraction)!.1
+            precondition(abs(followed.frame(for: "right", in: bounds)!.minX - pulled.minX) <= 1)
+            precondition(abs(followed.frame(for: "left", in: bounds)!.maxX - pulled.minX) <= 1)
+        }
+        // Four quarters: the upper left window's lower edge goes with the divider on its own side, not with the other one at
+        // the same height. A window across both upper zones takes the one under the pointer.
+        let quarters = WindowLayout.quarters, wide = CGRect(x: 0, y: 0, width: 1600, height: 900)
+        let upper = quarters.frame(for: "left", in: wide)!, both = upper.union(quarters.frame(for: "right", in: wide)!)
+        precondition(quarters.sharedEdge(at: CGPoint(x: upper.midX, y: upper.maxY - 2), of: upper, zone: ["left"], in: wide)?.divider.id == "left-split")
+        for (x, id) in [(CGFloat(300), "left-split"), (1300, "right-split")] {
+            precondition(quarters.sharedEdge(at: CGPoint(x: x, y: both.maxY + 3), of: both, zone: ["left", "right"], in: wide)?.divider.id == id)
+        }
+        // The corners belong to nobody: two edges move there.
+        precondition(quarters.sharedEdge(at: CGPoint(x: upper.maxX - 2, y: upper.maxY - 3), of: upper, zone: ["left"], in: wide) == nil)
+        // One window over everything has no divider at its edges.
+        precondition(quarters.sharedEdge(at: CGPoint(x: 1599, y: 450), of: wide, zone: ZoneID.screen("").keys, in: wide) == nil)
     }
 
     /// A zone's name says where it is, and no two zones of a layout have the same one.
@@ -664,12 +687,8 @@ struct CoreChecks {
         let bounds = CGRect(x: 0, y: 25, width: 1200, height: 800)
         let lowerZone = rows.frame(for: "lower", in: bounds)!
         let lowerWindow = StackFrames.windowFrame(zone: lowerZone, style: .tabBar, members: 2)
-        let inset: (String) -> CGFloat = { key in key == "lower" ? bar : 0 }
-        // The full zone frame no longer matches once the window sits below its strip.
-        precondition(rows.sharedEdge(at: CGPoint(x: lowerWindow.midX, y: lowerWindow.minY + 1), of: lowerZone,
-                                     in: bounds, topInset: inset) == nil)
         let edge = rows.sharedEdge(at: CGPoint(x: lowerWindow.midX, y: lowerWindow.minY + 1), of: lowerWindow,
-                                   in: bounds, topInset: inset)!
+                                   zone: ["lower"], in: bounds, inset: bar)!
         precondition(edge.leading && edge.inset == bar)
         // Dragging the window's top edge up 50 pt moves the divider up 50 pt.
         let grown = CGRect(x: lowerWindow.minX, y: lowerWindow.minY - 50, width: lowerWindow.width, height: lowerWindow.height + 50)
@@ -679,7 +698,7 @@ struct CoreChecks {
         precondition(abs(movedZone.minY - (lowerZone.minY - 50)) <= 1)
         // The pointer at the zone's own top edge (on the strip) is not the window's edge.
         precondition(rows.sharedEdge(at: CGPoint(x: lowerWindow.midX, y: lowerZone.minY - 1), of: lowerWindow,
-                                     in: bounds, topInset: inset) == nil)
+                                     zone: ["lower"], in: bounds, inset: bar) == nil)
     }
 
     static func checkScreenLock() {
