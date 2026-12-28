@@ -165,8 +165,11 @@ extension WindowController {
             if isFullScreen(window) { return true }
             // Another toggle maximized it again after Multisway placed it below the strip (macOS Zoom or Fill from a
             // title-bar double-click, Vorssaint, Supercharge): its click meant "restore" (`restoresOnFullFrame`).
+            // The whole screen is only as much larger as the strip is high, which could as well be an app's size step: it
+            // counts as Multisway's own doing when it asked for exactly that.
+            let asked = ownWrites[key(window)]?.includes(observed.size, at: ProcessInfo.processInfo.systemUptime) == true
             if let placed = stacks.member(id)?.frame,
-               MaximizedStacks.restoresOnFullFrame(observed, placed: placed, usable: usable, answered: answered),
+               MaximizedStacks.restoresOnFullFrame(observed, placed: placed, usable: usable, answered: answered && asked),
                let layout = settledLayouts {
                 log.notice("Maximized: pid \(window.pid, privacy: .public)'s window below the tab bar was made to fill the whole screen by another toggle; taken as restore")
                 toggleMaximizeStacked(window, current: observed, display: place.display, layout: layout)

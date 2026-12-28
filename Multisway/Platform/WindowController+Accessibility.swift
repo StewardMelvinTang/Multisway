@@ -229,19 +229,21 @@ extension WindowController {
         if original.matchesWindowFrame(target) { return isUnsettled ? nil : original }
         let element = window.element
         if interactive { _ = AXUIElementSetMessagingTimeout(element, 0.065) }
-        var canMove = DarwinBoolean(knownMovable)
-        var canResize = DarwinBoolean(knownMovable)
+        var canMove = DarwinBoolean(true), canResize = DarwinBoolean(true)
         if !knownMovable {
-            _ = AXUIElementIsAttributeSettable(element, kAXPositionAttribute as CFString, &canMove)
-            _ = AXUIElementIsAttributeSettable(element, kAXSizeAttribute as CFString, &canResize)
+            // An app that is too busy to say is asked all the same: it does it when it can.
+            if AXUIElementIsAttributeSettable(element, kAXPositionAttribute as CFString, &canMove) == .cannotComplete { canMove = true }
+            if AXUIElementIsAttributeSettable(element, kAXSizeAttribute as CFString, &canResize) == .cannotComplete { canResize = true }
         }
         guard (original.origin == target.origin || canMove.boolValue),
               (original.size == target.size || canResize.boolValue) else { return nil }
 
         var current = original
         // Animate maximize and restore: this window's first move in the green button's action.
+        var isAnimated = false
         if let animation, animation.window.matches(window), canMove.boolValue, canResize.boolValue {
             self.animation = nil
+            isAnimated = true
             current = animateFrame(window, from: original, to: target, revision: animation.revision, fps: animation.fps)
         }
         if let motionRevision, canMove.boolValue {
@@ -250,7 +252,10 @@ extension WindowController {
         }
         let actual = setFrame(target, of: window, from: current,
                               canMove: canMove.boolValue, canResize: canResize.boolValue, interactive: interactive)
-        return displaysAreCurrent && actual.matchesWindowFrame(target) ? actual : nil
+        guard displaysAreCurrent, actual.matchesWindowFrame(target) else { return nil }
+        // It has been through every size of the animation. One of them shown again is no answer any more.
+        if isAnimated { ownWrites[key(window)]?.settled() }
+        return actual
     }
 
     /// After a `place` that didn't land exactly: reads the window again for up to `patience` seconds and

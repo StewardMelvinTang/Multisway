@@ -200,10 +200,19 @@ struct AskedSizes: Equatable, Sendable {
         return abs(asked.width - size.width) > 2 || abs(asked.height - size.height) > 2
     }
 
+    /// The window has the size it was asked for last, and shows each one at once: nothing earlier is on its way.
+    mutating func settled() {
+        ranges = size.map { [Range(from: sized, smallest: $0, largest: $0)] } ?? []
+    }
+
     /// Whether `size` is one the window was asked for before `target`: no size of its own, but an earlier answer.
     func isEarlier(_ size: CGSize, than target: CGSize, at now: Double) -> Bool {
-        guard abs(size.width - target.width) > 2 || abs(size.height - target.height) > 2 else { return false }
-        return ranges.contains {
+        (abs(size.width - target.width) > 2 || abs(size.height - target.height) > 2) && includes(size, at: now)
+    }
+
+    /// Whether `size` is one the window was asked for within `memory`, and not one its app has rounded.
+    func includes(_ size: CGSize, at now: Double) -> Bool {
+        ranges.contains {
             now - $0.from <= Self.memory + Self.step
                 && size.width >= $0.smallest.width - 2 && size.width <= $0.largest.width + 2
                 && size.height >= $0.smallest.height - 2 && size.height <= $0.largest.height + 2

@@ -1497,6 +1497,9 @@ struct CoreChecks {
         let last = CGSize(width: 700, height: 877)
         precondition(two.isEarlier(CGSize(width: 700, height: 907), than: last, at: 201) && !two.isEarlier(last, than: last, at: 201))
         precondition(!two.isEarlier(CGSize(width: 700, height: 885), than: last, at: 201) && !two.isEarlier(CGSize(width: 700, height: 907), than: last, at: 206))
+        precondition(two.includes(last, at: 201) && !two.includes(CGSize(width: 700, height: 885), at: 201))
+        two.settled()
+        precondition(!two.includes(CGSize(width: 700, height: 907), at: 201) && two.includes(last, at: 201) && two.size == last)
         // A move is no size.
         asked.note(nil, at: 120)
         precondition(!asked.isAnswering(besides: CGSize(width: 709, height: 900), at: 120))
