@@ -170,7 +170,10 @@ extension MultiswayApp {
 
     func acceptLinkedLayout(previous: DisplayLayouts, proposed: DisplayLayouts, display: String,
                                     changed: WindowLayout) {
-        guard displayLayouts == previous else { return }
+        guard displayLayouts.layout(for: display) == previous.layout(for: display) else {
+            Self.layoutLog.notice("A step of a divider drag wasn't taken: the display has another layout by now")
+            return
+        }
         // A divider dragged on the desktop changes the layout itself, as the zone editor would: a
         // built-in layout becomes customized (Reset to Default in the editor brings the original back).
         // It is saved when the drag ends (`finishLayoutDrag`) and survives a relaunch.

@@ -176,6 +176,7 @@ extension WindowController {
                     let target = fittedFrame(for: member.id, zone: stackFrame(zone, zoneFrame: region.frame),
                                              within: region.frame, on: display)
                     dragCatchUp.insert(member.id)
+                    dragFitRetries[member.id] = nil
                     following[key(window)] = nil
                     if member.id != shownID {
                         if target.width < member.frame.width - 0.5 || target.height < member.frame.height - 0.5, !isBusy(window) {
@@ -364,6 +365,8 @@ extension WindowController {
             let target = fittedFrame(for: member.id, zone: stackFrame(source, zoneFrame: zoneFrame, for: member.id),
                                      within: zoneFrame, on: destination)
             if isOnItsWay(member.id, to: target) { waiting += 1; continue }
+            // Placed anew: what a drag left to check about it is over.
+            dragCatchUp.remove(member.id)
             // A slow app gets a moment to take it (`placeConfirmed`).
             let result = placeConfirmed(window, from: observed, at: target, usable: destination.usableBounds, context: "reflow")
             guard displaysAreCurrent else { return }

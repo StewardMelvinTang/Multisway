@@ -700,21 +700,19 @@ struct DisplayLayouts: Equatable, Sendable {
         assigned[display] ?? fallback
     }
 
+    /// One divider of the layout `display` uses moved to `fraction`: the layouts after that, and the changed one. It changes
+    /// for every display that uses it, as it does in the library (`LayoutLibrary.update`). The window code and the app go
+    /// from one step of a drag to the next by this, so both have to come to the same.
     func resizing(display: String, divider: String, fraction: Double) -> (DisplayLayouts, WindowLayout)? {
         let original = layout(for: display)
         var changed = original
         changed.root = original.root.resizing(divider, to: fraction)
         guard changed != original, changed.isValid else { return nil }
         var result = self
-        if WindowLayout.presets.contains(where: { $0.id == changed.id }) {
-            result.assigned[display] = changed
-        } else {
-            if result.fallback.id == changed.id { result.fallback = changed }
-            result.assigned = result.assigned.mapValues { $0.id == changed.id ? changed : $0 }
-        }
+        if result.fallback.id == changed.id { result.fallback = changed }
+        result.assigned = result.assigned.mapValues { $0.id == changed.id ? changed : $0 }
         return (result, changed)
     }
-
 }
 
 struct WorkspaceProfile: Codable, Identifiable, Equatable, Sendable {

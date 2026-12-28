@@ -212,7 +212,10 @@ struct CoreChecks {
         let fraction = columns.fraction(afterResizeFrom: left, to: grown)!
         let resized = DisplayLayouts(fallback: layout).resizing(display: "one", divider: columns.divider.id, fraction: fraction)!
         precondition(resized.0.layout(for: "one").frame(for: "left", in: bounds) == grown)
-        precondition(resized.0.layout(for: "two") == layout)
+        // Another display with the same layout has it changed too. One with another layout keeps it.
+        precondition(resized.0.layout(for: "two") == resized.1)
+        let mixed = DisplayLayouts(fallback: layout, assigned: ["two": .rows]).resizing(display: "one", divider: columns.divider.id, fraction: fraction)!.0
+        precondition(mixed.layout(for: "two") == .rows && mixed.layout(for: "one") == resized.1)
         precondition(columns.fraction(afterResizeFrom: left, to: left.offsetBy(dx: 25, dy: 0)) == nil)
         let rows = layout.sharedEdge(at: CGPoint(x: lower.midX, y: lower.minY + 1), of: lower, zone: ["lower-right"], in: bounds)!
         precondition(rows.divider.axis == .rows && rows.leading)
@@ -791,7 +794,40 @@ struct CoreChecks {
         precondition(state.apply("com.apple.screenIsUnlocked") == nil)
     }
 
+    /// A divider dragged on the desktop, step by step: the window code has to be exactly where the app is after each, or the
+    /// app doesn't take the next one, and the tabs stay behind while the windows go on.
+    static func checkDraggedLayouts() {
+        let own = WindowLayout(id: "own", name: "Mine", root: .split(id: "a", axis: .columns, fraction: 0.4, first: .zone("x"),
+                                                                    second: .split(id: "b", axis: .rows, fraction: 0.5, first: .zone("y"), second: .zone("z"))))
+        for layout in WindowLayout.presets + [own] where layout.zones.count > 1 {
+            // Alone, beside a display with another layout or with the same one, and on a display that has none of its own.
+            var uses: [[String: String]] = [["one": layout.id], ["one": layout.id, "two": layout.id], ["one": layout.id, "two": "top-bottom", "three": layout.id]]
+            if layout.id == WorkspaceLibrary.unassignedID { uses += [[:], ["two": layout.id]] }
+            for assignments in uses {
+                var library = LayoutLibrary()
+                library.update(own, select: false)
+                let workspaces = WorkspaceLibrary(assignments: assignments)
+                var settled = workspaces.layouts(in: library)
+                precondition(settled.layout(for: "one").id == layout.id)
+                var taken = 0
+                for step in 1...24 {
+                    let all = layout.geometry(in: CGRect(x: 0, y: 0, width: 1600, height: 1000)).dividers
+                    let fraction = 0.3 + 0.012 * Double(step % 17)
+                    guard let (next, changed) = settled.resizing(display: "one", divider: all[step / 6 % all.count].id, fraction: fraction) else { continue }
+                    // As the app takes it (`acceptLinkedLayout`).
+                    precondition(workspaces.layouts(in: library) == settled)
+                    library.update(changed, select: false)
+                    settled = next
+                    taken += 1
+                    precondition(workspaces.layouts(in: library) == settled, "\(layout.name), \(assignments), step \(step)")
+                }
+                precondition(taken > 15)
+            }
+        }
+    }
+
     static func checkDisplayLayouts() {
+        checkDraggedLayouts()
         // The user's two displays: each keeps its own layout by UUID. With the external display unplugged,
         // the laptop still resolves to its own layout; the external display's assignment stays stored and
         // comes back with it. A display Multisway hasn't seen uses Equal Halves (no longer the selected layout).
@@ -1347,6 +1383,14 @@ struct CoreChecks {
             return CGRect(x: target.minX, y: target.minY, width: before.width + (target.width - before.width) * t, height: before.height + (target.height - before.height) * t)
         }
         precondition(end.end == .landed && end.asked == 0 && end.moves.isEmpty)
+        // Gliding, it names the new frame at once. One that doesn't get there after all shows that when the glide is over.
+        var stays: CGPoint?
+        end = play(isUnsure: true) { time, asked, moves in
+            if time < 0.3 || asked.last.map({ time - $0 < 0.3 }) == true { return target }
+            stays = moves.last
+            return CGRect(origin: moves.last ?? target.origin, size: before)
+        }
+        precondition(end.end == .keepsOwnSize && stays == CGPoint(x: 728, y: 39) && end.at < 2.5, "\(end)")
         // Gliding, and stopped half way (a move replaced the resize): asked once more, then there.
         end = play(isUnsure: true) { time, asked, _ in asked.isEmpty ? CGRect(x: target.minX, y: target.minY, width: 940, height: 800) : target }
         precondition(end.end == .landed && end.asked == 1)

@@ -666,8 +666,17 @@ extension WindowController {
                 changed = true
                 continue
             }
-            guard leftByDrag ? StackFrames.needsRefit(observed, goal: goal, usable: display.usableBounds)
-                             : StackFrames.shouldRefit(observed, goal: goal, zone: zoneFrame, usable: display.usableBounds) else {
+            // After a drag every window gets its exact frame once. One behind the front one wasn't asked while its zone became
+            // larger, and one whose app was busy may have missed the last steps. What its app makes of that is judged as usual,
+            // with room for sizes in steps.
+            let isInexact = leftByDrag && dragFitRetries[member.id] == nil && !observed.matchesWindowFrame(goal)
+            let isOff = leftByDrag ? StackFrames.needsRefit(observed, goal: goal, usable: display.usableBounds)
+                                   : StackFrames.shouldRefit(observed, goal: goal, zone: zoneFrame, usable: display.usableBounds)
+            func hasAnswered() -> Bool {
+                if let failed = lastRefit[member.id], failed.room.matchesWindowFrame(target), now - failed.time < Self.refitCooldown { return true }
+                return hasRefused(member.id, target: target, observed: observed)
+            }
+            guard isOff || isInexact && !hasAnswered() else {
                 // At its frame: nothing left to check for this drag.
                 dragFitRetries[member.id] = nil
                 if dragFront.remove(member.id) != nil {
@@ -681,8 +690,7 @@ extension WindowController {
                 }
                 continue
             }
-            if let failed = lastRefit[member.id], failed.room.matchesWindowFrame(target), now - failed.time < Self.refitCooldown { continue }
-            if hasRefused(member.id, target: target, observed: observed) { continue }
+            if isOff, hasAnswered() { continue }
             // The window in front during the drag, still larger than asked: the drag's watch goes on. Unchanged
             // under smaller asks for as long as it takes to answer, counted from the drag (not from the release),
             // it is at its minimum now, and the divider goes back to where it fits. Not that long yet: asked again,
@@ -724,7 +732,7 @@ extension WindowController {
             // How long the window in front takes to answer, when the drag timed it (`DragSizeWatch`).
             let answerWait = dragWatches[member.id].map { $0.wait(at: now) } ?? DragSizeWatch.confirm
             let quick = answerWait < DragSizeWatch.confirm
-            if leftByDrag, dragFront.contains(member.id), quick || (dragFitRetries[member.id] ?? 0) >= 2 {
+            if leftByDrag, isOff, dragFront.contains(member.id), quick || (dragFitRetries[member.id] ?? 0) >= 2 {
                 // The window in front during the drag: at once for one that answers quickly, given as long as
                 // its answers take; for a slow one (or one not timed), after two quick looks 0.6 s apart, given
                 // 0.6 s more. One that still keeps a larger size is at its minimum: that is learned, and the
@@ -813,6 +821,9 @@ extension WindowController {
               let (proposed, changedLayout) = layouts.resizing(display: drag.display, divider: drag.divider, fraction: fits)
         else {
             log.notice("Divider: a window in front is at its minimum after the drag, but no position of the divider at \(String(format: "%.3f", current), privacy: .public) lets it fit")
+            // Then it goes where a window of its size belongs.
+            dragCatchUp.formUnion(atMinimum)
+            scheduleRefit(Set(atMinimum.compactMap { stacks.zone(of: $0) }))
             return
         }
         let revision = displayState.withLock { $0.revision }
