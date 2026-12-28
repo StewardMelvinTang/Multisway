@@ -547,7 +547,7 @@ private final class StackPill: NSObject {
     private var onPickingEnded: (() -> Void)?
     private var onSelect: ((WindowID) -> Void)?
     private var dismissed: (members: Set<WindowID>, snapRevision: UUID?)?
-    private var placement = StackPillPlacement(position: PillPositionPreference.current)
+    private var placement = StackPillPlacement(position: PillPositionPreference.current, offset: PillOffsetPreference.current)
     private var drag: Drag?
     private var dragCenter: CGPoint?
     private var suppressClick = false
@@ -645,15 +645,8 @@ private final class StackPill: NSObject {
 
     func debugButton(close: Bool) -> CGPoint? {
         guard let panel, panel.isVisible, !model.tabBar, model.expansion > 0.9 else { return nil }
-        let vertical = model.docking >= 0.5
-        let tabs = model.pillTabs(vertical: vertical)
-        let count = CGFloat(max(1, model.snapshot?.choices.count ?? 1))
-        let tabsEnd = tabs.start * 2 + tabs.step * count
-        // Horizontal: [tabs][style][×]. Docked: [tabs] then × then the style button below it.
-        let slot: CGFloat = vertical ? (close ? 0 : 1) : (close ? 1 : 0)
-        let along = tabsEnd + model.close * (slot + 0.5)
-        return vertical ? CGPoint(x: pillFrame.midX, y: pillFrame.maxY - along)
-            : CGPoint(x: pillFrame.minX + along, y: pillFrame.midY)
+        let buttons = model.pillButtons(vertical: model.docking >= 0.5), button = close ? buttons.hide : buttons.style
+        return CGPoint(x: pillFrame.minX + button.midX, y: pillFrame.maxY - button.midY)
     }
 
     var debugWindow: (number: Int, frame: CGRect, above: CGWindowID?)? {
@@ -780,10 +773,6 @@ private final class StackPill: NSObject {
         updateProximity(at: NSEvent.mouseLocation)
     }
 
-    /// The pill keeps this far inside its zone's sides and bottom, and `pillTopInset` from its top.
-    static let pillSideInset: CGFloat = 6
-    static let pillTopInset: CGFloat = 7
-
     /// Where the panel goes for a zone (Accessibility coordinates), in AppKit coordinates: the tab bar's
     /// strip, reaching one corner radius below it to fill the gaps beside the rounded top corners of the
     /// window under it (see `TabStripShape`); or the area the pill moves in. Nil when the zone is too small.
@@ -794,10 +783,7 @@ private final class StackPill: NSObject {
             let bounds = CGRect(x: strip.minX, y: strip.minY - fillet, width: strip.width, height: strip.height + fillet)
             return bounds.width >= 44 ? bounds : nil
         }
-        let frame = WindowDisplay.appKitFrame(zone)
-        let side = Self.pillSideInset, top = Self.pillTopInset
-        let bounds = CGRect(x: frame.minX + side, y: frame.minY + side,
-                            width: frame.width - 2 * side, height: frame.height - side - top)
+        let bounds = StackPillPlacement.room(in: WindowDisplay.appKitFrame(zone))
         return bounds.width >= 44 && bounds.height >= 44 ? bounds : nil
     }
 
@@ -959,6 +945,7 @@ private final class StackPill: NSObject {
             : model.tabBar ? StackAppearance.tabBarOpacity : StackAppearance.pillOpacity
         let labelAlignment = TabLabelAlignmentPreference.current.alignment
         if model.tabLabelAlignment != labelAlignment { model.tabLabelAlignment = labelAlignment }
+        placement.offset = PillOffsetPreference.current
         // A new Position setting moves the pill there, forgetting where it was dragged and its dock.
         if placement.apply(PillPositionPreference.current) {
             dragCenter = nil
@@ -1472,14 +1459,9 @@ private final class StackPill: NSObject {
     /// starts on either moves the pill, as the grip does.
     private func pillControl(at location: CGPoint) -> String? {
         guard !tabBar, model.expansion > 0 else { return nil }
-        let vertical = model.docking >= 0.5
-        let tabs = model.pillTabs(vertical: vertical)
-        let count = CGFloat(max(1, model.snapshot?.choices.count ?? 1))
-        let buttons = 2 * tabs.start + tabs.step * count
-        let along = vertical ? location.y - model.origin.y : location.x - model.origin.x
-        guard along >= buttons else { return nil }
-        // Horizontal: the style button, then hide. Docked: hide, then the style button.
-        return (along < buttons + model.close) != vertical ? "the style button" : "the hide button"
+        let buttons = model.pillButtons(vertical: model.docking >= 0.5)
+        let point = CGPoint(x: location.x - model.origin.x, y: location.y - model.origin.y)
+        return buttons.style.contains(point) ? "the style button" : buttons.hide.contains(point) ? "the hide button" : nil
     }
 
     /// The same path as clicking the tab: the highlight moves at once, then the window is raised. Its app coming
@@ -2263,19 +2245,15 @@ private final class StackPill: NSObject {
         let metrics = TouchPill.metrics(scale: model.scale, expansion: expansion, touch: touch ?? model.touch)
         let row = metrics.row
         let tab = metrics.tab
-        // The × and the style button.
-        let controls = 2 * metrics.control
         let inset = 8 * model.scale
-        return (CGSize(width: min(bounds.width, count * tab + controls + inset), height: row),
-                CGSize(width: min(bounds.width, tab + inset), height: min(bounds.height, count * row + controls + inset)))
+        return (CGSize(width: min(bounds.width, count * tab + metrics.controls(vertical: false) + inset), height: row),
+                CGSize(width: min(bounds.width, tab + inset), height: min(bounds.height, count * row + metrics.controls(vertical: true) + inset)))
     }
 
     private func frame(expansion: CGFloat, docking: CGFloat, touch: CGFloat? = nil) -> CGRect {
         let sizes = sizes(expansion: expansion, touch: touch)
-        let center = dragCenter ?? placement.center(in: bounds)
-        let horizontal = StackPillPlacement.frame(size: sizes.horizontal, near: center, in: bounds)
-        let vertical = StackPillPlacement.frame(size: sizes.vertical, near: center,
-                                                dock: docking < 0 ? .left : .right, in: bounds)
+        let horizontal = placement.frame(size: sizes.horizontal, moving: dragCenter, in: bounds)
+        let vertical = placement.frame(size: sizes.vertical, dock: docking < 0 ? .left : .right, moving: dragCenter, in: bounds)
         let docking = abs(docking)
         return CGRect(x: horizontal.minX + (vertical.minX - horizontal.minX) * docking,
                       y: horizontal.minY + (vertical.minY - horizontal.minY) * docking,
@@ -2316,9 +2294,9 @@ private final class StackPill: NSObject {
         // while docking), plus room for the shadow. It moves only when the pill is dragged or docks,
         // so hovering redraws the pill inside a still window. Resizing the window on every frame of
         // the hover animation let the window and its content update out of step, which flickered.
-        var docks: [CGFloat] = [0]
-        if dockTarget != 0 { docks.append(dockTarget) }
-        if dockProgress != 0 { docks.append(dockProgress < 0 ? -1 : 1) }
+        // A pill at rest needs the one form it has: the other one can be in another part of the zone.
+        var docks: [CGFloat] = [dockTarget]
+        if dockProgress != dockTarget { docks += [0, dockProgress < 0 ? -1 : 1] }
         // With a touch screen, also room for the pill a finger opens (`TouchPill`).
         var touches: [CGFloat] = [model.touch]
         if TouchScreens.connected || touchTarget > 0 { touches.append(1) }
@@ -2532,6 +2510,12 @@ private final class StackBarModel {
                        metrics: metrics, scale: scale)
     }
 
+    /// Where the pill's own two buttons take clicks, in its own coordinates (top-left).
+    func pillButtons(vertical: Bool) -> (style: CGRect, hide: CGRect) {
+        TouchPill.buttons(in: vertical ? self.vertical : horizontal, vertical: vertical, count: snapshot?.choices.count ?? 1,
+                          metrics: metrics, scale: scale)
+    }
+
     /// The tab bar's tabs: where the first starts, each one's width, and the bar's height (the panel
     /// reaches one window-corner radius below it).
     func tabBarTabs() -> (start: CGFloat, step: CGFloat, height: CGFloat) {
@@ -2674,15 +2658,10 @@ private struct StackBarContent: View {
             .frame(width: vertical ? size.width : along, height: vertical ? along : size.height, alignment: .topLeading)
             .clipped()
             if model.expansion > 0 {
-                let width = vertical ? size.width : model.close
-                let height = vertical ? model.close : size.height
-                // Horizontal: [style][×] at the end. Docked vertically: × first, the style button below it.
-                if vertical {
-                    closeButton(width: width, height: height)
-                    styleButton(width: width, height: height)
-                } else {
-                    styleButton(width: width, height: height)
-                    closeButton(width: width, height: height)
+                // At the end, or side by side in the middle of a row of their own (`TouchPill.buttons`).
+                HStack(spacing: 0) {
+                    styleButton(width: model.close, height: vertical ? model.close : size.height)
+                    closeButton(width: model.close, height: vertical ? model.close : size.height)
                 }
             }
         }
@@ -3520,7 +3499,7 @@ enum StackBarPreview {
             model.expansion = 1
             model.docking = kind == .docked ? 1 : 0
             model.horizontal = CGSize(width: 3 * model.tab + 2 * model.close + 8, height: model.row)
-            model.vertical = CGSize(width: model.tab + 8, height: 3 * model.row + 2 * model.close + 8)
+            model.vertical = CGSize(width: model.tab + 8, height: 3 * model.row + model.close + 8)
             size = kind == .docked ? model.vertical : model.horizontal
         }
         model.size = size
@@ -3551,9 +3530,9 @@ enum StackBarPreview {
             .background(Color(nsColor: .windowBackgroundColor))), size)
     }
 
-    /// A zone (grey) with its pill where the Position setting `position` puts it: 6 pt side insets and the
-    /// 7 pt top gap, as `StackPill.panelBounds` and `StackPillPlacement` place it.
-    static func pill(at position: StackPillPlacement.Position, zone: CGSize = CGSize(width: 700, height: 140)) -> (view: AnyView, size: CGSize) {
+    /// A zone (grey) with its pill where the settings Position and Offset put it (`StackPillPlacement`).
+    static func pill(at position: StackPillPlacement.Position, offset: CGFloat = StackPillPlacement.border,
+                     zone: CGSize = CGSize(width: 700, height: 240)) -> (view: AnyView, size: CGSize) {
         let model = StackBarModel()
         let pid = ProcessInfo.processInfo.processIdentifier
         let choices = ["Notes", "Mail", "README.md"].map { StackChoice(id: WindowID(), title: $0, appName: "App", pid: pid) }
@@ -3563,14 +3542,15 @@ enum StackBarPreview {
                                        memberIDs: Set(choices.map(\.id)), snapRevision: nil, selected: choices[1].id)
         model.selectionPosition = 1
         model.icons = [pid: NSApplication.shared.applicationIconImage]
+        let placement = StackPillPlacement(position: position, offset: offset)
+        model.docking = placement.dock == nil ? 0 : 1
         model.horizontal = CGSize(width: 3 * model.tab + 8 * model.scale, height: model.row)
-        model.size = model.horizontal
-        model.canvas = model.horizontal
-        // Bounds with y up, as AppKit: the pill's top at bounds.maxY.
-        let side = StackPill.pillSideInset, top = StackPill.pillTopInset
-        let bounds = CGRect(x: side, y: side, width: zone.width - 2 * side, height: zone.height - side - top)
-        let placement = StackPillPlacement(position: position)
-        let frame = StackPillPlacement.frame(size: model.horizontal, near: placement.center(in: bounds), in: bounds)
+        model.vertical = CGSize(width: model.tab + 8 * model.scale, height: 3 * model.row + 8 * model.scale)
+        model.size = placement.dock == nil ? model.horizontal : model.vertical
+        model.canvas = model.size
+        // y up, as in AppKit.
+        let room = StackPillPlacement.room(in: CGRect(origin: .zero, size: zone))
+        let frame = placement.frame(size: model.size, dock: placement.dock, in: room)
         let pill = StackBarContent(model: model, onSelect: { _ in }, onClose: { _ in }, onDismiss: {}, onToggleStyle: {})
         return (AnyView(ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 10).fill(Color.gray.opacity(0.25))

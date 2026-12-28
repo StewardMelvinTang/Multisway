@@ -469,6 +469,7 @@ private struct StacksPane: View {
     @AppStorage(SoundBadgePreference.key) private var soundBadge = true
     @AppStorage(StackAppearance.tabBarOpacityKey) private var tabBarOpacity = StackAppearance.tabBarOpacity
     @AppStorage(PillPositionPreference.key) private var pillPosition = StackPillPlacement.Position.center.rawValue
+    @AppStorage(PillOffsetPreference.key) private var pillOffset = PillOffsetPreference.standard
     @AppStorage(TabLabelAlignmentPreference.key) private var tabLabelAlignment = StackPillPlacement.Position.center.rawValue
 
     var body: some View {
@@ -507,16 +508,18 @@ private struct StacksPane: View {
                 }
             }
             if stackStyle == .pill {
-                Section("Pill") {
+                Section {
                     Toggle("Show tabs", isOn: $showAutomaticStackBar)
                     ExplainedToggle("Show tabs on every stack", isOn: $alwaysShow, help: "When this is off, only the stack you’re using shows tabs.")
                         .disabled(!showAutomaticStackBar)
                     Picker(selection: $pillPosition) {
-                        ForEach(StackPillPlacement.Position.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                        ForEach(StackPillPlacement.Position.allCases, id: \.self) { Text($0.placeLabel).tag($0.rawValue) }
                     } label: {
-                        ExplainedLabel("Position", help: "Moves every pill. You can still drag one elsewhere.")
+                        ExplainedLabel("Position", help: "Left and Right turn the pill upright at that side of its zone. You can still drag one elsewhere.")
                     }
                     .pickerStyle(.segmented)
+                    pointSlider("Offset", help: "How far the pill stays from the top of its zone, or from the side when it is upright.",
+                                value: $pillOffset, in: PillOffsetPreference.range)
                     percentSlider("Size", value: $pillSize, in: StackAppearance.sizeRange)
                     backgroundPicker
                     percentSlider("Opacity", value: $pillOpacity, in: StackAppearance.opacityRange)
@@ -526,6 +529,8 @@ private struct StacksPane: View {
                         Text("Quick").tag(0.65)
                         Text("Instant").tag(0.4)
                     }
+                } header: {
+                    PictureHeader("Pill") { PillPicture() }
                 }
             } else {
                 Section("Tab Bar") {
@@ -550,6 +555,7 @@ private struct StacksPane: View {
         .onChange(of: pillOpacity) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: tabBarOpacity) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: pillPosition) { _, _ in actions.stackAppearanceChanged() }
+        .onChange(of: pillOffset) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: tabLabelAlignment) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: hoverSpeed) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: alwaysShow) { _, _ in actions.pillModeChanged() }
@@ -574,6 +580,20 @@ extension View {
             Text(value.wrappedValue, format: .percent.precision(.fractionLength(0)))
                 .monospacedDigit()
                 .frame(width: 45, alignment: .trailing)
+        }
+    }
+
+    /// A slider in whole points. It has too many steps to mark each of them.
+    func pointSlider(_ title: String, help: String, value: Binding<Double>, in range: ClosedRange<Double>) -> some View {
+        LabeledContent {
+            Slider(value: Binding(get: { value.wrappedValue }, set: { value.wrappedValue = $0.rounded() }), in: range) { Text(title) }
+                .labelsHidden()
+                .accessibilityValue("\(Int(value.wrappedValue)) points")
+            Text("\(Int(value.wrappedValue)) pt")
+                .monospacedDigit()
+                .frame(width: 45, alignment: .trailing)
+        } label: {
+            ExplainedLabel(title, help: help)
         }
     }
 }

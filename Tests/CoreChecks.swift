@@ -1027,18 +1027,29 @@ struct CoreChecks {
 
         // The tabs have the same room before and after them at every size (on an open pill the two buttons follow) and,
         // docked, on both sides. (A docked pill's tabs started at its left edge, with an empty strip on the right.)
-        for scale in [0.8, 0.9, 1, 1.35] as [CGFloat] {
-            for (expansion, touch) in [(0, 0), (0.5, 0), (1, 0), (0.5, 1), (1, 1)] as [(CGFloat, CGFloat)] {
+        for scale in [0.6, 0.8, 0.9, 1, 1.35] as [CGFloat] {
+            for (expansion, touch) in [(0, 0), (0.25, 0), (0.5, 0), (0.75, 0), (1, 0), (0.5, 1), (1, 1)] as [(CGFloat, CGFloat)] {
                 let metrics = TouchPill.metrics(scale: scale, expansion: expansion, touch: touch)
-                let ends = 2 * metrics.control + 8 * scale
                 for vertical in [false, true] {
+                    let ends = metrics.controls(vertical: vertical) + 8 * scale
                     let size = vertical ? CGSize(width: metrics.tab + 8 * scale, height: 3 * metrics.row + ends)
                         : CGSize(width: 3 * metrics.tab + ends, height: metrics.row)
                     let tabs = TouchPill.tabs(in: size, vertical: vertical, count: 3, metrics: metrics, scale: scale)
                     let along = vertical ? size.height : size.width, across = vertical ? size.width : size.height
                     precondition(abs(2 * tabs.side + tabs.across - across) < 0.001)
-                    precondition(abs(2 * tabs.start + 3 * tabs.step + 2 * metrics.control - along) < 0.001)
+                    precondition(abs(2 * tabs.start + 3 * tabs.step + metrics.controls(vertical: vertical) - along) < 0.001)
                     precondition(abs(tabs.across - (vertical ? metrics.tab : metrics.row)) < 0.001)
+                    // The style button and the one that hides the pill lie side by side after the last tab, at the end, or in
+                    // the middle of a row of their own. They never lie on a tab, on each other or outside the pill.
+                    let buttons = TouchPill.buttons(in: size, vertical: vertical, count: 3, metrics: metrics, scale: scale)
+                    precondition(buttons.style.size == buttons.hide.size && abs(buttons.hide.minX - buttons.style.maxX) < 0.001)
+                    precondition(CGRect(origin: .zero, size: size).insetBy(dx: -0.001, dy: -0.001).contains(buttons.style.union(buttons.hide)))
+                    let end = 2 * tabs.start + 3 * tabs.step
+                    precondition((vertical ? buttons.style.minY : buttons.style.minX) >= end - 0.001)
+                    precondition(vertical ? buttons.style.minY == buttons.hide.minY && abs(buttons.hide.minX - size.width / 2) < 0.001
+                        : abs(buttons.hide.maxX - size.width) < 0.001 && buttons.hide.height == size.height)
+                    // By touch each is a finger's size on the open pill.
+                    precondition(touch < 1 || expansion < 1 || min(buttons.hide.width, buttons.hide.height) >= TouchPill.target)
                 }
             }
         }
@@ -1926,6 +1937,22 @@ struct CoreChecks {
         precondition(TabLiftGesture.pillSource(along: 35, length: 536, onEntry: true, minimumGrip: TouchPill.target) == .grip)
         precondition(TabLiftGesture.pillSource(along: 36, length: 536, onEntry: true, minimumGrip: TouchPill.target) == .entry)
         precondition(TabLiftGesture.pillSource(along: 20, length: 536, onEntry: true) == .entry)
+        // On an open pill it leaves the first app at least three quarters of its room, so that one can be pulled out too: an
+        // upright pill's rows are hardly higher than a finger is wide.
+        for (step, open, grip) in [(CGFloat(30), false, CGFloat(36)), (44, false, 36), (44, true, 11), (34, true, 8.5), (176, true, 36), (60, true, 15)] {
+            precondition(TouchPill.endGrip(step: step, open: open) == grip)
+        }
+        for vertical in [false, true] { for count in [2, 5, 10] { for scale: CGFloat in [0.6, 1, 1.35] { for touch: CGFloat in [0, 1] {
+            let metrics = TouchPill.metrics(scale: scale, expansion: 1, touch: touch)
+            let size = vertical ? CGSize(width: metrics.tab + 8 * scale, height: min(700, CGFloat(count) * metrics.row + metrics.controls(vertical: true) + 8 * scale))
+                : CGSize(width: min(700, CGFloat(count) * metrics.tab + metrics.controls(vertical: false) + 8 * scale), height: metrics.row)
+            let tabs = TouchPill.tabs(in: size, vertical: vertical, count: count, metrics: metrics, scale: scale)
+            for index in 0..<count {
+                let middle = tabs.start + tabs.step * (CGFloat(index) + 0.5)
+                precondition(TabLiftGesture.pillSource(along: middle, length: vertical ? size.height : size.width, onEntry: true,
+                                                       minimumGrip: TouchPill.endGrip(step: tabs.step, open: true)) == .entry)
+            }
+        } } } }
         var endGrip = TabLiftGesture(source: TabLiftGesture.pillSource(along: 3, length: 400, onEntry: true), press: press)
         precondition(endGrip.update(pointer: CGPoint(x: 1100, y: 100)) == .movingPill)
 
@@ -2767,40 +2794,59 @@ struct CoreChecks {
     }
 
     static func checkPillPosition() {
-        // A zone's pill area (insets already applied), y up as in AppKit; the pill's top is at bounds.maxY.
-        let bounds = CGRect(x: 636, y: 6, width: 1158, height: 1093)
-        let size = CGSize(width: 115, height: 27)
-        func frame(_ placement: StackPillPlacement, in area: CGRect = bounds) -> CGRect {
-            StackPillPlacement.frame(size: size, near: placement.center(in: area), dock: placement.dock, in: area)
+        // y up, as in AppKit: the top of a zone is its maxY. A flat pill of `flat`, and an upright one of `upright`.
+        let zone = CGRect(x: 629, y: 0, width: 1172, height: 1107), room = StackPillPlacement.room(in: zone)
+        let flat = CGSize(width: 115, height: 27), upright = CGSize(width: 38, height: 130)
+        func frame(_ placement: StackPillPlacement, in zone: CGRect = zone, moving: CGPoint? = nil) -> CGRect {
+            placement.frame(size: placement.dock == nil ? flat : upright, dock: placement.dock, moving: moving,
+                            in: StackPillPlacement.room(in: zone))
         }
-        let left = frame(StackPillPlacement(position: .left))
-        let center = frame(StackPillPlacement(position: .center))
-        let right = frame(StackPillPlacement(position: .right))
-        precondition(left.minX == bounds.minX && left.maxY == bounds.maxY)
-        precondition(center.midX == bounds.midX && center.maxY == bounds.maxY)
-        precondition(right.maxX == bounds.maxX && right.maxY == bounds.maxY)
-        precondition(StackPillPlacement().position == .center)
+        // In the middle of the top, or upright halfway down a side, 7 pt away from it.
+        precondition(StackPillPlacement().position == .center && StackPillPlacement().dock == nil)
+        let center = frame(StackPillPlacement()), left = frame(StackPillPlacement(position: .left)), right = frame(StackPillPlacement(position: .right))
+        precondition(center.size == flat && center.midX == zone.midX && center.maxY == zone.maxY - 7)
+        precondition(left.size == upright && left.minX == zone.minX + 7 && left.midY == zone.midY)
+        precondition(right.size == upright && right.maxX == zone.maxX - 7 && right.midY == zone.midY)
 
-        // A zone narrower than the pill: every position fills the zone from its left edge, never past it.
-        let narrow = CGRect(x: 100, y: 6, width: 80, height: 500)
-        for position in StackPillPlacement.Position.allCases {
-            let f = frame(StackPillPlacement(position: position), in: narrow)
-            precondition(f.minX == narrow.minX && f.width == narrow.width && f.maxY == narrow.maxY)
+        // Any offset, in any zone: that far from the top or the side, as long as there is room, and never outside the zone.
+        for zone in [zone, CGRect(x: -900, y: 300, width: 220, height: 160), CGRect(x: 40, y: 40, width: 60, height: 60), CGRect(x: 0, y: 0, width: 3440, height: 120)] {
+            for offset in stride(from: StackPillPlacement.offsets.lowerBound, through: StackPillPlacement.offsets.upperBound, by: 1) {
+                for position in StackPillPlacement.Position.allCases {
+                    let pill = frame(StackPillPlacement(position: position, offset: offset), in: zone)
+                    precondition(zone.contains(pill), "\(position) \(offset) \(pill) \(zone)")
+                    let away = position == .center ? zone.maxY - pill.maxY : position == .left ? pill.minX - zone.minX : zone.maxX - pill.maxX
+                    let most = position == .center ? zone.height - pill.height : zone.width - pill.width
+                    precondition(abs(away - min(offset, most - StackPillPlacement.border)) < 0.001 || away == offset, "\(position) \(offset) \(away)")
+                    precondition(position == .center ? abs(pill.midX - zone.midX) < 0.001 : abs(pill.midY - zone.midY) < 0.001)
+                }
+            }
         }
-        // Just wider than the pill: left and right stay inside.
-        let snug = CGRect(x: 100, y: 6, width: 130, height: 500)
-        precondition(frame(StackPillPlacement(position: .left), in: snug).minX == 100)
-        precondition(frame(StackPillPlacement(position: .right), in: snug).maxX == 230)
 
-        // A drag wins until the setting changes; the same setting again keeps it.
-        var placement = StackPillPlacement(position: .center)
-        placement.remember(CGPoint(x: bounds.minX + 300, y: bounds.minY + 400), in: bounds)
+        // Dragged along the top it stays where it was let go, whatever the offset. At a side, only its distance follows.
+        var placement = StackPillPlacement(offset: 40)
+        let spot = CGPoint(x: room.minX + 300, y: room.minY + 400)
+        precondition(frame(placement, moving: spot).midX == spot.x && frame(placement, moving: spot).midY == spot.y)
+        placement.remember(spot, in: room)
+        precondition(abs(frame(placement).midX - spot.x) < 0.001 && abs(frame(placement).midY - spot.y) < 0.001)
+        let dragged = frame(placement)
+        placement.offset = 12
+        precondition(frame(placement) == dragged)
         placement.dock = .left
-        let dragged = placement.anchor
-        precondition(placement.apply(.center) == false && placement.anchor == dragged && placement.dock == .left)
-        precondition(placement.apply(.right) == true)
-        precondition(placement.anchor == CGPoint(x: 1, y: 1) && placement.dock == nil && placement.position == .right)
-        precondition(frame(placement).maxX == bounds.maxX)
+        precondition(frame(placement).minX == zone.minX + 12 && abs(frame(placement).midY - spot.y) < 0.001)
+        placement.offset = 60
+        precondition(frame(placement).minX == zone.minX + 60 && abs(frame(placement).midY - spot.y) < 0.001)
+        // The same setting again keeps it, another one moves it there. The offset stays.
+        precondition(placement.apply(.center) == false && placement.dock == .left && placement.isDragged)
+        precondition(placement.apply(.right) == true && placement.dock == .right && !placement.isDragged && placement.position == .right)
+        precondition(frame(placement).maxX == zone.maxX - 60 && frame(placement).midY == zone.midY)
+        precondition(placement.apply(.center) == true && placement.dock == nil && frame(placement).maxY == zone.maxY - 60)
+        // A larger pill (it opens under the pointer) stays at the same edge.
+        for (position, size) in [(StackPillPlacement.Position.center, CGSize(width: 480, height: 34)), (.left, CGSize(width: 138, height: 160)), (.right, CGSize(width: 138, height: 160))] {
+            let small = frame(StackPillPlacement(position: position, offset: 25)), large = StackPillPlacement(position: position, offset: 25).frame(size: size, dock: position.side, in: room)
+            precondition(position == .center ? large.maxY == small.maxY && large.midX == small.midX : large.midY == small.midY)
+            precondition(position != .left || large.minX == small.minX)
+            precondition(position != .right || large.maxX == small.maxX)
+        }
     }
 
     static func checkStackPill() {
@@ -2814,14 +2860,14 @@ struct CoreChecks {
         let bounds = CGRect(x: -480, y: 40, width: 480, height: 650)
         let size = CGSize(width: 150, height: 96)
         var placement = StackPillPlacement()
-        let top = StackPillPlacement.frame(size: size, near: placement.center(in: bounds), in: bounds)
+        let top = placement.frame(size: size, in: bounds)
         precondition(top.midX == bounds.midX && top.maxY == bounds.maxY)
         let target = CGPoint(x: -155, y: 314)
         placement.remember(target, in: bounds)
         let center = placement.center(in: bounds)
         precondition(abs(center.x - target.x) < 0.001 && abs(center.y - target.y) < 0.001)
-        let left = StackPillPlacement.frame(size: size, near: center, dock: .left, in: bounds)
-        let right = StackPillPlacement.frame(size: size, near: center, dock: .right, in: bounds)
+        let left = placement.frame(size: size, dock: .left, in: bounds)
+        let right = placement.frame(size: size, dock: .right, in: bounds)
         precondition(left.minX == bounds.minX && right.maxX == bounds.maxX)
         precondition(left.midY == right.midY && abs(left.midY - target.y) < 0.001)
         var captured = false
@@ -2837,7 +2883,7 @@ struct CoreChecks {
         let nearVerticalCenter = CGPoint(x: bounds.minX, y: bounds.midY + 8)
         precondition(StackPillPlacement.magnetizeCenter(nearVerticalCenter, in: bounds, dock: .left, captured: &captured)
                      == CGPoint(x: bounds.minX, y: bounds.midY) && captured)
-        let oversized = StackPillPlacement.frame(size: CGSize(width: 700, height: 900), near: center, in: bounds)
+        let oversized = placement.frame(size: CGSize(width: 700, height: 900), in: bounds)
         precondition(oversized == bounds)
         let nearby = CGPoint(x: right.minX - 10, y: right.midY)
         precondition(!StackPillPlacement.hoverBounds(right, expanded: false).contains(nearby))

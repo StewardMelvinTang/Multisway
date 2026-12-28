@@ -15,6 +15,14 @@ struct StackPicture: View {
     }
 }
 
+/// The moving picture above Settings → Window Stacks → Pill: the pill can be dragged to a side of its zone, and back.
+struct PillPicture: View {
+    var body: some View {
+        SettingsPicture(length: PillScript.length, still: PillScript.still, scene: PillScript.scene)
+            .accessibilityLabel("The pill is dragged to the right side of its zone and turns upright there. Then it is dragged back to the top.")
+    }
+}
+
 /// The moving picture above Settings → Snapping & Movement → Snapping: ⇧ while dragging a window, and ⌘ for several zones.
 struct SnapPicture: View {
     var body: some View {
@@ -149,6 +157,47 @@ enum StackScript {
             : ["Click a tab to switch windows", "Drag a tab to another zone", "Drag a tab down for a floating window"]
         (scene.caption, scene.captionShown) = caption(at: time, [(0, texts[0]), (2.35, texts[1]), (5.95, texts[2])].map { ($0.0, MiniScene.Caption(text: $0.1)) },
                                                       length: length)
+        return scene
+    }
+}
+
+/// The pill is dragged to the side of its zone, by its end, and turns upright there. Then back to the top, by the row with its
+/// buttons.
+enum PillScript {
+    static let length = 10.0
+    static let still = 3.2
+    private static let left = MiniLayout.columns(0, 0, of: 2), right = MiniLayout.columns(1, 1, of: 2)
+
+    /// The pill is grabbed, is close enough to the side (or far enough from it), and is let go.
+    private static let there = (grab: 1.6, turn: 2.15, drop: 3.5)
+    private static let back = (grab: 6.2, turn: 6.75, drop: 7.9)
+
+    static func scene(at time: Double) -> MiniScene {
+        typealias Motion = MiniMotion
+        var bar = MiniScene.Bar(id: "right", zone: right, style: .pill, tabs: [.init(kind: .mail), .init(kind: .notes), .init(kind: .chat)], selection: 1)
+        // At the top, and where it is dropped at the side, open.
+        bar.expansion = 1
+        let top = CGPoint(x: bar.flat.midX, y: bar.flat.midY), drop = CGPoint(x: right.maxX - 54, y: 98)
+        let end = CGPoint(x: bar.flat.minX + 4, y: top.y + 1)
+        bar.place = drop
+        let row = CGPoint(x: bar.standing.minX + 13, y: bar.standing.maxY - 10)
+        func from(_ start: CGPoint, _ a: CGPoint, to b: CGPoint) -> CGPoint { CGPoint(x: start.x + b.x - a.x, y: start.y + b.y - a.y) }
+        // At the side the pill stops, and the pointer goes on over it.
+        let dropped = CGPoint(x: bar.standing.minX + 20, y: end.y + drop.y - top.y), returned = from(row, drop, to: top), rest = CGPoint(x: 356, y: 134)
+        let point = Motion.point(on: [(0.4, rest), (there.grab - 0.25, end), (there.grab, end), (there.drop - 0.35, dropped), (there.drop + 0.35, dropped),
+                                      (there.drop + 1.05, rest), (back.grab - 0.95, rest), (back.grab - 0.25, row), (back.grab, row),
+                                      (back.drop - 0.35, returned), (back.drop + 0.35, returned), (back.drop + 1.1, rest)], at: time)
+
+        // While it is held it goes where the pointer goes.
+        bar.place = time < there.grab ? nil : time < there.drop ? from(top, end, to: point) : time < back.grab ? drop
+            : time < back.drop ? from(drop, row, to: point) : nil
+        bar.upright = Motion.pulse(time, there.turn, back.turn, over: 0.26)
+        bar.expansion = max(Motion.pulse(time, there.grab - 0.7, there.drop + 0.6, over: 0.3), Motion.pulse(time, back.grab - 0.7, back.drop + 0.55, over: 0.3))
+
+        var scene = MiniScene(windows: [.init(kind: .document, frame: left, depth: 1), .init(kind: .notes, frame: right, depth: 2)], bars: [bar], pointer: point)
+        scene.pressed = max(Motion.pulse(time, there.grab - 0.12, there.drop, over: 0.08), Motion.pulse(time, back.grab - 0.12, back.drop, over: 0.08))
+        (scene.caption, scene.captionShown) = caption(at: time, [(0, .init(text: "Drag the pill to a side to turn it upright")),
+                                                                 (5.0, .init(text: "Drag it back to the top any time"))], length: length)
         return scene
     }
 }

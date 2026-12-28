@@ -9,7 +9,7 @@ import CoreGraphics
 enum TouchPill {
     /// The height of the open pill (of each app's row when it is docked at a side).
     static let rowHeight: CGFloat = 44
-    /// The smallest target for a finger: each app's ×, and the pill's own hide and style buttons.
+    /// The smallest target for a finger: each app's ×, and the pill's own style and hide buttons.
     static let target: CGFloat = 36
     /// Each app's width on the open pill: its icon, part of its title and its × target.
     static let tabWidth: CGFloat = 176
@@ -39,8 +39,13 @@ enum TouchPill {
         var row: CGFloat
         /// Each app's width (horizontal).
         var tab: CGFloat
-        /// The hide and style buttons, each, along the pill.
+        /// The style button and the one that hides the pill: each takes a square of this size, or on a horizontal pill its
+        /// whole height.
         var control: CGFloat
+
+        /// How much of the pill's length the two take: one after the other at the end of a horizontal pill, side by side in a
+        /// row below the tabs of a docked one.
+        func controls(vertical: Bool) -> CGFloat { vertical ? control : 2 * control }
     }
 
     /// The pill's sizes at `expansion` (0 collapsed, 1 expanded) for a pill size `scale`. Collapsed is the
@@ -69,14 +74,24 @@ enum TouchPill {
         var across: CGFloat
     }
 
-    /// The `count` tabs of a pill of `size`. They shrink to fit rather than scroll. The hide and style buttons follow
-    /// the last tab. A horizontal pill is as high as its tabs; a docked (`vertical`) one is a little wider than they
-    /// are, with the same room on both sides.
+    /// The `count` tabs of a pill of `size`. They shrink to fit rather than scroll. The style and hide buttons follow
+    /// the last tab (`buttons`). A horizontal pill is as high as its tabs; a docked (`vertical`) one is a little wider than
+    /// they are, with the same room on both sides.
     static func tabs(in size: CGSize, vertical: Bool, count: Int, metrics: Metrics, scale: CGFloat) -> Tabs {
         let inset = 4 * scale
-        let along = max(0, (vertical ? size.height : size.width) - 2 * metrics.control - 2 * inset)
+        let along = max(0, (vertical ? size.height : size.width) - metrics.controls(vertical: vertical) - 2 * inset)
         return Tabs(start: inset, step: min(vertical ? metrics.row : metrics.tab, along / CGFloat(max(1, count))),
                     side: vertical ? inset : 0, across: vertical ? size.width - 2 * inset : metrics.row)
+    }
+
+    /// Where the button for the other style and the one that hides the pill take clicks, in the pill's own coordinates
+    /// (top-left). In a docked pill the pair is in the middle of its row.
+    static func buttons(in size: CGSize, vertical: Bool, count: Int, metrics: Metrics, scale: CGFloat) -> (style: CGRect, hide: CGRect) {
+        let tabs = tabs(in: size, vertical: vertical, count: count, metrics: metrics, scale: scale)
+        let end = 2 * tabs.start + tabs.step * CGFloat(max(1, count)), side = metrics.control
+        let style = vertical ? CGRect(x: size.width / 2 - side, y: end, width: side, height: side)
+            : CGRect(x: end, y: 0, width: side, height: size.height)
+        return (style, style.offsetBy(dx: side, dy: 0))
     }
 
     /// The side of an app's × target on the open pill, at the end of the app's `cell`, or nil without room for it. The

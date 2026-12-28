@@ -7,7 +7,7 @@ import SwiftUI
 enum StackAppearance {
     static let sizeKey = "stackPillSize"
     static let opacityKey = "stackPillOpacity"
-    static let sizeRange = 0.8...1.35
+    static let sizeRange = 0.6...1.35
     static let opacityRange = 0.0...1.0
     static let defaultOpacity = 0.85
     /// The tab bar has its own opacity (`tabBarOpacityKey`). Before it had, the tab bar was this much more
@@ -188,12 +188,23 @@ enum CloseButtonsPreference {
     }
 }
 
-/// Where a pill sits along the top of its zone until it is dragged. Changing it moves every pill there.
+/// Where a pill sits in its zone until it is dragged: at the top, or upright at a side. Changing it moves every pill there.
 enum PillPositionPreference {
     static let key = "pillPosition"
 
     static var current: StackPillPlacement.Position {
         UserDefaults.standard.string(forKey: key).flatMap(StackPillPlacement.Position.init(rawValue:)) ?? .center
+    }
+}
+
+/// How far a pill keeps from the top of its zone, or from the side it stands at, in points.
+enum PillOffsetPreference {
+    static let key = "pillOffset"
+    static let range = Double(StackPillPlacement.offsets.lowerBound)...Double(StackPillPlacement.offsets.upperBound)
+    static let standard = Double(StackPillPlacement.border)
+
+    static var current: CGFloat {
+        CGFloat(StackAppearance.limit(UserDefaults.standard.object(forKey: key) as? Double ?? standard, to: range))
     }
 }
 
@@ -214,6 +225,9 @@ extension StackPillPlacement.Position {
         case .right: "Right"
         }
     }
+
+    /// As the pill's place in its zone: the middle of its top, or upright at a side.
+    var placeLabel: String { self == .center ? "Top" : label }
 
     var alignment: Alignment {
         switch self {

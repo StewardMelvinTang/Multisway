@@ -43,6 +43,10 @@ struct MiniScene {
         /// 0…1 while the pill opens under the pointer.
         var expansion = 0.0
         var opacity = 1.0
+        /// Where the middle of the pill was dragged to. Nil at the top of its zone.
+        var place: CGPoint?
+        /// 0…1 as the pill stands up at the right side of its zone.
+        var upright = 0.0
     }
 
     /// A zone lit up under a dragged window or tab.
@@ -164,14 +168,26 @@ extension MiniScene.Bar {
     /// The bar itself. A pill opens as far as its zone allows.
     var frame: CGRect {
         guard style == .pill else { return CGRect(x: zone.minX, y: zone.minY, width: zone.width, height: MiniLayout.tabBar) }
+        return upright == 0 ? flat : MiniMotion.mix(flat, standing, upright)
+    }
+
+    /// The pill along the top, and the one at the side.
+    var flat: CGRect {
         let height = 21 + 2.5 * expansion
         let width = min(zone.width - 12, (22 + 70 * expansion) * count + controls + 6)
-        return CGRect(x: zone.midX - width / 2, y: zone.minY + 5, width: width, height: height)
+        let x = min(max((place?.x ?? zone.midX) - width / 2, zone.minX + 6), zone.maxX - 6 - width)
+        return CGRect(x: x, y: max((place?.y ?? 0) - height / 2, zone.minY + 5), width: width, height: height)
     }
+    var standing: CGRect {
+        let width = 21 + 77 * expansion, height = rowHeight * count + 18 * expansion + 6
+        return CGRect(x: zone.maxX - 5 - width, y: max((place?.y ?? zone.midY) - height / 2, zone.minY + 5), width: width, height: height)
+    }
+    /// The height of an app in the pill at the side.
+    var rowHeight: CGFloat { 22 + 1.5 * expansion }
 
     /// Where the first tab starts in the bar, and the width of each.
     var tabStart: CGFloat { style == .tabBar ? 6 : 3 }
-    var tabWidth: CGFloat { max(0, frame.width - controls - 2 * tabStart) / count }
+    var tabWidth: CGFloat { max(0, (style == .tabBar ? frame : flat).width - controls - 2 * tabStart) / count }
 
     /// The middle of a tab, in the picture.
     func middle(of kind: MiniScene.Kind) -> CGPoint {
@@ -418,7 +434,7 @@ private struct MiniBar: View {
     private var isPill: Bool { bar.style == .pill }
 
     var body: some View {
-        let frame = bar.frame, corner = isPill ? frame.height / 2 : 6
+        let frame = bar.frame, corner = isPill ? bar.flat.height / 2 : 6
         let shape = UnevenRoundedRectangle(topLeadingRadius: corner, bottomLeadingRadius: isPill ? corner : 0,
                                            bottomTrailingRadius: isPill ? corner : 0, topTrailingRadius: corner)
         ZStack(alignment: .topLeading) {
@@ -426,18 +442,43 @@ private struct MiniBar: View {
             shape.fill(scheme == .dark ? Color(white: 0.2).opacity(0.5) : Color(white: 0.96).opacity(isPill ? 0.6 : 0.35))
             shape.strokeBorder(LinearGradient(colors: [.white.opacity(scheme == .dark ? 0.35 : 0.9), .white.opacity(scheme == .dark ? 0.12 : 0.35)],
                                               startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
-            mark(height: frame.height)
-            HStack(spacing: 0) {
-                ForEach(bar.tabs) { tab($0, height: frame.height) }
+            if bar.upright < 1 {
+                let height = isPill ? bar.flat.height : frame.height
+                ZStack(alignment: .topLeading) {
+                    mark(height: height)
+                    HStack(spacing: 0) {
+                        ForEach(bar.tabs) { tab($0, width: bar.tabWidth, height: height) }
+                    }
+                    .padding(.leading, bar.tabStart)
+                    controls.frame(width: (isPill ? bar.flat : frame).width - 4, height: height, alignment: .trailing)
+                }
+                .opacity(1 - bar.upright)
             }
-            .padding(.leading, bar.tabStart)
-            controls.frame(width: frame.width - 4, height: frame.height, alignment: .trailing)
+            if bar.upright > 0 { standing.opacity(bar.upright) }
         }
         .frame(width: frame.width, height: frame.height, alignment: .topLeading)
         .clipShape(shape)
         .shadow(color: .black.opacity(isPill ? 0.22 : 0), radius: 4, y: 1.5)
         .offset(x: frame.minX, y: frame.minY)
         .opacity(bar.opacity)
+    }
+
+    /// The pill at the side: one app below the other, and its two buttons side by side.
+    private var standing: some View {
+        let size = bar.standing.size, row = bar.rowHeight
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: (row - 4) / 2)
+                .fill(Color.accentColor.opacity(0.24))
+                .overlay(alignment: .bottom) { Capsule().fill(Color.accentColor).frame(width: 9, height: 1.5).padding(.bottom, 1.5) }
+                .frame(width: size.width - 6, height: row - 3)
+                .offset(x: 3, y: 4.5 + bar.selection * row)
+            VStack(spacing: 0) {
+                ForEach(bar.tabs) { tab($0, width: size.width - 4, height: row) }
+            }
+            .padding(.leading, 2).padding(.top, 3)
+            controls.frame(width: size.width, height: size.height - 5, alignment: .bottom)
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
 
     /// The selected tab: one shape that slides.
@@ -449,7 +490,7 @@ private struct MiniBar: View {
             .offset(x: bar.tabStart + 1.5 + bar.selection * bar.tabWidth, y: 2)
     }
 
-    private func tab(_ tab: MiniScene.Bar.Tab, height: CGFloat) -> some View {
+    private func tab(_ tab: MiniScene.Bar.Tab, width: CGFloat, height: CGFloat) -> some View {
         let selected = max(0, 1 - abs(bar.selection - MiniScene.Bar.position(of: tab.kind, in: bar.tabs)))
         let named = isPill ? min(max((bar.expansion - 0.3) / 0.5, 0), 1) : 1
         return HStack(spacing: 4) {
@@ -460,12 +501,12 @@ private struct MiniBar: View {
                     Text(tab.kind.title).font(.system(size: 8.5, weight: .semibold)).opacity(selected)
                 }
                 .lineLimit(1)
-                .frame(maxWidth: isPill ? (bar.tabWidth - 24) * bar.expansion : nil, alignment: .leading)
+                .frame(maxWidth: isPill ? max(0, width - 24) * bar.expansion : nil, alignment: .leading)
                 .opacity(named)
             }
         }
         .padding(.horizontal, isPill ? 5 : 4)
-        .frame(width: bar.tabWidth * tab.presence, height: height, alignment: isPill && bar.expansion > 0 ? .leading : .center)
+        .frame(width: width * tab.presence, height: height, alignment: isPill && bar.expansion > 0 ? .leading : .center)
         .clipped()
         .opacity(tab.presence * (1 - 0.65 * tab.dimmed))
     }

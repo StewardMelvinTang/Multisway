@@ -614,28 +614,41 @@ struct StackPillPlacement {
         return abs(remaining) <= 0.001 ? target : target + remaining
     }
 
-    /// Where a pill sits along the top of its zone until it is dragged (Settings → Window Stacks → Pill →
-    /// Position). Its top gap and side insets are the zone's (`StackPill.pillTopInset`, `pillSideInset`).
+    /// Where a pill sits in its zone until it is dragged (Settings → Window Stacks → Pill → Position): in the middle of
+    /// the top, or upright (docked) halfway down the left or the right side.
     enum Position: String, CaseIterable, Sendable {
         case left, center, right
 
-        var anchorX: CGFloat {
+        var side: ZoneSide? {
             switch self {
-            case .left: 0
-            case .center: 0.5
-            case .right: 1
+            case .left: .left
+            case .center: nil
+            case .right: .right
             }
         }
     }
 
+    /// The narrow border of its zone a pill is never dragged into. What is left is the room it has (`room`).
+    static let border: CGFloat = 7
+    /// The Offset setting: how far a pill keeps from the top of its zone, or from the side it is docked to.
+    static let offsets: ClosedRange<CGFloat> = 0...100
+
+    static func room(in zone: CGRect) -> CGRect { zone.insetBy(dx: border, dy: border) }
+
     /// The setting this placement started from. A drag (`remember`) and a dock win until it changes.
     private(set) var position: Position
-    var anchor: CGPoint
+    var offset: CGFloat
+    /// The pill's middle, as a share of the room it has.
+    private(set) var anchor: CGPoint
+    /// The user has moved it along the top, or away from there.
+    private(set) var isDragged = false
     var dock: ZoneSide?
 
-    init(position: Position = .center) {
+    init(position: Position = .center, offset: CGFloat = border) {
         self.position = position
-        anchor = CGPoint(x: position.anchorX, y: 1)
+        self.offset = offset
+        dock = position.side
+        anchor = CGPoint(x: 0.5, y: position.side == nil ? 1 : 0.5)
     }
 
     /// The Position setting changed: the pill goes to the new spot, forgetting where it was dragged and
@@ -643,29 +656,34 @@ struct StackPillPlacement {
     @discardableResult
     mutating func apply(_ position: Position) -> Bool {
         guard position != self.position else { return false }
-        self = StackPillPlacement(position: position)
+        self = StackPillPlacement(position: position, offset: offset)
         return true
     }
 
-    func center(in bounds: CGRect) -> CGPoint {
-        CGPoint(x: bounds.minX + anchor.x * bounds.width,
-                y: bounds.minY + anchor.y * bounds.height)
+    func center(in room: CGRect) -> CGPoint {
+        CGPoint(x: room.minX + anchor.x * room.width, y: room.minY + anchor.y * room.height)
     }
 
-    mutating func remember(_ center: CGPoint, in bounds: CGRect) {
-        anchor = CGPoint(x: min(max((center.x - bounds.minX) / bounds.width, 0), 1),
-                         y: min(max((center.y - bounds.minY) / bounds.height, 0), 1))
+    mutating func remember(_ center: CGPoint, in room: CGRect) {
+        isDragged = true
+        anchor = CGPoint(x: min(max((center.x - room.minX) / room.width, 0), 1),
+                         y: min(max((center.y - room.minY) / room.height, 0), 1))
     }
 
-    static func frame(size: CGSize, near center: CGPoint, dock: ZoneSide? = nil,
-                      in bounds: CGRect) -> CGRect {
-        let size = CGSize(width: min(size.width, bounds.width), height: min(size.height, bounds.height))
-        let x = switch dock {
-        case .left: bounds.minX
-        case .right: bounds.maxX - size.width
-        case nil: min(max(center.x - size.width / 2, bounds.minX), bounds.maxX - size.width)
+    /// The frame of the pill at `size` in its zone (AppKit coordinates, y up): docked to `side`, or flat. It is never outside
+    /// the zone, whatever the offset.
+    /// - Parameter moving: where its middle is while it is dragged.
+    func frame(size: CGSize, dock side: ZoneSide? = nil, moving: CGPoint? = nil, in room: CGRect) -> CGRect {
+        let size = CGSize(width: min(size.width, room.width), height: min(size.height, room.height))
+        let center = moving ?? center(in: room), further = offset - Self.border
+        let x = switch side {
+        case .left: min(room.minX + further, room.maxX - size.width)
+        case .right: max(room.maxX - size.width - further, room.minX)
+        case nil: min(max(center.x - size.width / 2, room.minX), room.maxX - size.width)
         }
-        let y = min(max(center.y - size.height / 2, bounds.minY), bounds.maxY - size.height)
+        // Along the top, until it is dragged.
+        let y = side == nil && moving == nil && !isDragged ? max(room.maxY - size.height - further, room.minY)
+            : min(max(center.y - size.height / 2, room.minY), room.maxY - size.height)
         return CGRect(x: x, y: y, width: size.width, height: size.height)
     }
 
