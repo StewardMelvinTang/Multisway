@@ -35,39 +35,9 @@ extension WindowController {
         // that are minimized or whose app is hidden show no tab, so with only those it fills the zone.
         let others = shownMembers(in: region.id).filter { $0.id != existingID }.count
         let target = stackFrame(region.id, zoneFrame: region.frame, members: others + 1)
-        var placedFrame = place(focused, from: original, at: target, motionRevision: slide,
-                                interactive: interactive, rollback: false)
+        let placed = place(focused, from: original, at: target, motionRevision: slide, interactive: interactive)
         guard displaysAreCurrent else { return }
-        var keptOwnSize = false
-        if placedFrame == nil, !interactive, displaysAreCurrent {
-            // A slow app may apply the size a moment later; that isn't a refusal.
-            placedFrame = awaitFrame(of: focused, at: target)
-        }
-        if placedFrame == nil, interactive, let current = readFrame(of: focused, timeout: 0.25) {
-            // A drop checks the frame within a few milliseconds. A slow app (Electron apps, for one)
-            // may still be resizing then, which is not a refusal. Ask once more and wait properly
-            // before deciding that the window keeps its own size.
-            placedFrame = place(focused, from: current, at: target, rollback: false)
-            guard displaysAreCurrent else { return }
-        }
-        if placedFrame == nil, !interactive, let current = readFrame(of: focused, timeout: 0.25) {
-            // An app that sizes in steps may have rounded up past the usable area (under the Dock).
-            placedFrame = stepDown(focused, from: current, asked: target, before: original.size, usable: display.usableBounds)
-            guard displaysAreCurrent else { return }
-        }
-        if placedFrame == nil {
-            // The app won't take the zone's size, usually because its minimum window size is larger.
-            // Keep the window in the zone at the size the app allows. Sending it back where it came
-            // from made it jump into the zone and out again, which read as a glitch.
-            placedFrame = settle(focused, inZone: target, of: region.frame, on: display, interactive: interactive)
-            keptOwnSize = placedFrame != nil
-            guard displaysAreCurrent else { return }
-        }
-        guard let actual = placedFrame else {
-            // The window could not be put in the zone at all (it can't be moved). Restore it.
-            if let current = readFrame(of: focused), !current.matchesWindowFrame(original) {
-                _ = place(focused, from: current, at: original, interactive: interactive, rollback: false)
-            }
+        if placed == nil, !canMove(focused) {
             if let existingID { _ = reconcile(existingID) }
             report("The window couldn’t be moved into the selected area.")
             return
@@ -80,14 +50,23 @@ extension WindowController {
             // Remember where it was, for Restore (⌃⌥⌫ by default).
             restoreFrames[id] = original
         }
-        stacks.place(id, in: region.id, frame: actual, restoreSize: restoreSize)
+        stacks.place(id, in: region.id, frame: placed ?? readFrame(of: focused, timeout: 0.1) ?? target, restoreSize: restoreSize)
         pendingRecovery.remove(id)
         adoptLooseWindows(in: region, keeping: id)
-        if keptOwnSize { learnLimit(id, requested: target.size, actual: actual.size) }
-        notifyStackChanged()
-        if keptOwnSize {
-            report("This window can’t match the zone’s size, so it kept its own size.")
+        if placed == nil {
+            // Its app is slow, or keeps a size of its own (usually a smallest size larger than the zone). Either way it is in
+            // its zone now, and the rest is seen when it has come to rest.
+            follow(id, to: target, from: original.size, in: region.id, zoneFrame: region.frame, on: display,
+                   note: "This window can’t match the zone’s size, so it kept its own size.")
         }
+        notifyStackChanged()
+    }
+
+    /// False when the window's app says it can't be moved.
+    func canMove(_ window: Window) -> Bool {
+        var settable = DarwinBoolean(true)
+        let answer = AXUIElementIsAttributeSettable(window.element, kAXPositionAttribute as CFString, &settable)
+        return answer != .success || settable.boolValue
     }
 
     /// What a divider drag step achieved: the layouts now in effect (nil when nothing changed) and the
@@ -195,6 +174,7 @@ extension WindowController {
                     let target = fittedFrame(for: member.id, zone: stackFrame(zone, zoneFrame: region.frame),
                                              within: region.frame, on: display)
                     dragCatchUp.insert(member.id)
+                    following[key(window)] = nil
                     if member.id != shownID {
                         if target.width < member.frame.width - 0.5 || target.height < member.frame.height - 0.5 {
                             hiddenShrinks.append((zone, member.id, window, member.frame, target, display.usableBounds))
@@ -277,7 +257,7 @@ extension WindowController {
         guard let primary = displays.first, displaysAreCurrent else { return }
         // After an interrupted recovery, member frames and `settledDisplays` no longer agree: place them all.
         let everyWindow = all || (!pendingOnly && reflowInterrupted)
-        var placedCount = 0, inPlace = 0, keptOwnSize = 0, waiting = 0
+        var placedCount = 0, inPlace = 0, followed = 0, waiting = 0
         defer {
             if !displaysAreCurrent {
                 if !pendingOnly { reflowInterrupted = true }
@@ -286,10 +266,9 @@ extension WindowController {
                 }
             } else if summary {
                 let usable = displays.map { Self.text($0.usableBounds) }.joined(separator: "; ")
-                log.notice("Recovery: usable \(usable, privacy: .public)\(everyWindow ? " (every window)" : "", privacy: .public): placed \(placedCount, privacy: .public), already in place \(inPlace, privacy: .public), kept their own size \(keptOwnSize, privacy: .public), waiting \(waiting, privacy: .public)")
+                log.notice("Recovery: usable \(usable, privacy: .public)\(everyWindow ? " (every window)" : "", privacy: .public): placed \(placedCount, privacy: .public), already in place \(inPlace, privacy: .public), slow or at a size of their own \(followed, privacy: .public), waiting \(waiting, privacy: .public)")
             }
         }
-        var constrained = false
         var changed = false
         if !pendingOnly {
             for source in stacks.occupiedZones {
@@ -378,7 +357,8 @@ extension WindowController {
             // A window that keeps its own size is asked for that size, so it is not nudged on every reflow.
             let target = fittedFrame(for: member.id, zone: stackFrame(source, zoneFrame: zoneFrame, for: member.id),
                                      within: zoneFrame, on: destination)
-            // A slow app gets a moment before its size counts as refused (`placeConfirmed`).
+            if isOnItsWay(member.id, to: target) { waiting += 1; continue }
+            // A slow app gets a moment to take it (`placeConfirmed`).
             let result = placeConfirmed(window, from: observed, at: target, usable: destination.usableBounds, context: "reflow")
             guard displaysAreCurrent else { return }
             if let placed = result.placed {
@@ -389,28 +369,21 @@ extension WindowController {
                 continue
             }
 
-            // An app may enforce a larger minimum than the zone. Keep its real size and
-            // prioritize an accessible title bar if the system left it offscreen.
-            guard let current = result.obtained ?? readFrame(of: window) else {
+            // Its app is slow, or keeps a larger size than the zone. Its title bar is brought into reach at once, in case
+            // the system left it offscreen. The rest is seen when it has come to rest.
+            let current = settle(window, inZone: target, of: zoneFrame, on: destination) ?? result.obtained
+            guard displaysAreCurrent else { return }
+            guard let current, destination.hasReachableTitleBar(current) else {
                 pendingRecovery.insert(member.id)
                 waiting += 1
                 continue
             }
-            learnLimit(member.id, requested: target.size, actual: current.size, minimumOnly: true)
-            let reachable = StackFrames.keptSizeFrame(size: current.size, target: target, zone: zoneFrame, on: destination)
-            let rescued = place(window, from: current, at: reachable)
-                ?? (destination.hasReachableTitleBar(current) ? current : nil)
-            guard displaysAreCurrent else { return }
-            if let rescued, destination.hasReachableTitleBar(rescued) {
-                stacks.updateFrame(of: member.id, in: source, to: rescued)
-                pendingRecovery.remove(member.id)
-                constrained = true
-                changed = true
-                keptOwnSize += 1
-            } else {
-                pendingRecovery.insert(member.id)
-                waiting += 1
-            }
+            stacks.updateFrame(of: member.id, in: source, to: current, keepingPlaced: true)
+            pendingRecovery.remove(member.id)
+            follow(member.id, to: target, from: observed.size, in: source, zoneFrame: zoneFrame, on: destination, minimumOnly: true,
+                   note: "Some windows kept a larger size because they couldn’t fit their zones.")
+            changed = true
+            followed += 1
         }
         guard displaysAreCurrent else { return }
         if !pendingOnly {
@@ -419,8 +392,5 @@ extension WindowController {
             reflowInterrupted = false
         }
         if changed { notifyStackChanged() }
-        if constrained {
-            report("Some windows kept a larger size because they couldn’t fit their zones.")
-        }
     }
 }

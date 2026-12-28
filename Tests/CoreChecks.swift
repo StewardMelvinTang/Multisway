@@ -35,6 +35,7 @@ struct CoreChecks {
         checkDockOverlap()
         checkDockReveal()
         checkShrinkLeaves()
+        checkLanding()
         checkShownMembers()
         checkMembersElsewhere()
         checkEventTapOrder()
@@ -1197,6 +1198,85 @@ struct CoreChecks {
         // Not timed yet (fewer than three answers): the full wait.
         precondition(DragSizeWatch(size: CGSize(width: 600, height: 1043), at: 0).wait(at: 0) == DragSizeWatch.confirm)
     }
+
+    /// Windows that aren't at their new frame right away: slow ones, gliding ones, and ones that keep a size of their own.
+    static func checkLanding() {
+        let display = WindowDisplay(id: "a", bounds: CGRect(x: 0, y: 0, width: 1728, height: 1117), usableBounds: CGRect(x: 0, y: 39, width: 1728, height: 1021))
+        let zone = CGRect(x: 864, y: 39, width: 864, height: 1021), before = CGSize(width: 1000, height: 600)
+        /// Plays a window whose app answers with `frame(time, asked again at, moved to)` and returns how it ends, when, and what was asked of it.
+        func play(from size: CGSize = before, zone: CGRect? = zone, resizable: Bool = true,
+                  _ frame: (_ time: Double, _ asked: [Double], _ moves: [CGPoint]) -> CGRect?) -> (end: Landing.Verdict, at: Double, asked: Int, moves: [CGPoint]) {
+            var landing = Landing(target: Self.landingTarget, zone: zone, display: zone == nil ? nil : display, before: size, isResizable: resizable, at: 100)
+            var time = 100.04, asked: [Double] = [], moves: [CGPoint] = []
+            while true {
+                let verdict = landing.look(frame(time - 100, asked, moves), at: time)
+                switch verdict {
+                case .onItsWay(let next): precondition(next > 0 && next <= 0.25); time += next
+                case .unfinished: asked.append(time - 100); time += 0.08
+                case .misplaced(let place): moves.append(place); time += 0.08
+                case .landed, .keepsOwnSize, .givenUp: return (verdict, time - 100, asked.count, moves)
+                }
+                precondition(time < 120, "It never ends")
+            }
+        }
+        let target = Self.landingTarget, old = CGRect(origin: target.origin, size: before)
+        // There at once.
+        var end = play { _, _, _ in target }
+        precondition(end.end == .landed && end.at < 0.05 && end.asked == 0 && end.moves.isEmpty)
+        // Slow, up to a second and a half: it lands, nothing is learned from it, and it lands soon after it answers.
+        for late in [0.1, 0.4, 0.8, 1.5] {
+            end = play { time, _, moves in time < late ? CGRect(origin: moves.last ?? target.origin, size: before) : CGRect(origin: moves.last ?? target.origin, size: target.size) }
+            precondition(end.end == .landed && end.at < late + 0.5, "\(late) s late: \(end)")
+        }
+        // Not answering for two seconds, then there.
+        end = play { time, _, _ in time < 2 ? nil : target }
+        precondition(end.end == .landed && end.asked == 0)
+        // Never answering: let go of, with nothing concluded.
+        end = play { _, _, _ in nil }
+        precondition(end.end == .givenUp && end.at >= Landing.limit)
+        // Gliding there: nothing is asked while it moves.
+        end = play { time, _, _ in
+            let t = min(1, time / 0.28)
+            return CGRect(x: target.minX, y: target.minY, width: before.width + (target.width - before.width) * t, height: before.height + (target.height - before.height) * t)
+        }
+        precondition(end.end == .landed && end.asked == 0 && end.moves.isEmpty)
+        // Gliding, and stopped half way (a move replaced the resize): asked once more, then there.
+        end = play { time, asked, _ in asked.isEmpty ? CGRect(x: target.minX, y: target.minY, width: 940, height: 800) : target }
+        precondition(end.end == .landed && end.asked == 1)
+        // Replaced before it began: the size it had before.
+        end = play { _, asked, _ in asked.isEmpty ? old : target }
+        precondition(end.end == .landed && end.asked == 1 && end.at > Landing.lineUp)
+        // A smallest size larger than the zone: asked once more, lined up with the display's edge, then left at it. Quickly.
+        end = play { _, _, moves in CGRect(origin: moves.last ?? target.origin, size: CGSize(width: 900, height: 1021)) }
+        precondition(end.end == .keepsOwnSize && end.asked == 1 && end.moves == [CGPoint(x: 828, y: 39)] && end.at < 1.2, "\(end)")
+        // The size it has already is its smallest: that takes patience, since a slow app looks the same. In line long before.
+        end = play { _, _, moves in CGRect(origin: moves.last ?? target.origin, size: before) }
+        precondition(end.end == .keepsOwnSize && end.moves == [CGPoint(x: 728, y: 39)] && end.at >= Landing.patience && end.at < 3.2)
+        // Its app says at once that it can't be resized.
+        end = play(resizable: false) { _, _, moves in CGRect(origin: moves.last ?? target.origin, size: before) }
+        precondition(end.end == .keepsOwnSize && end.asked == 0 && end.at < 1)
+        // Sizes in steps (a terminal's rows): there, a little smaller.
+        end = play { _, _, _ in CGRect(x: target.minX, y: target.minY, width: 860, height: 1003) }
+        precondition(end.end == .landed && end.at < 0.8)
+        // It took the size but not the place: moved, and moved no more than a few times when it doesn't help.
+        end = play { _, _, moves in CGRect(origin: moves.isEmpty ? CGPoint(x: 300, y: 200) : target.origin, size: target.size) }
+        precondition(end.end == .landed && end.moves == [target.origin])
+        end = play { _, _, _ in CGRect(origin: CGPoint(x: 300, y: 200), size: target.size) }
+        precondition(end.end == .keepsOwnSize && end.moves.count == Landing.retries)
+        // Above the display, where macOS doesn't let it get as low as asked: moved first, and only then asked for its size.
+        end = play(from: CGSize(width: 702, height: 907)) { _, asked, moves in
+            if moves.isEmpty { return CGRect(x: target.minX, y: -296, width: asked.isEmpty ? 702 : target.width, height: asked.isEmpty ? 907 : 350) }
+            return CGRect(origin: target.origin, size: asked.isEmpty ? CGSize(width: 702, height: 907) : target.size)
+        }
+        precondition(end.end == .landed && end.moves == [target.origin] && end.asked == 1)
+        // In no zone: to the place it was dropped at, also when that is half off the display.
+        end = play(zone: nil) { _, asked, moves in
+            CGRect(origin: moves.last ?? CGPoint(x: 1500, y: 600), size: asked.isEmpty ? before : CGSize(width: 700, height: 900))
+        }
+        precondition(end.end == .keepsOwnSize && end.moves == [target.origin] && end.asked == 2)
+    }
+
+    static let landingTarget = CGRect(x: 864, y: 39, width: 864, height: 1021)
 
     static func checkShownMembers() {
         // One count for the tab bar and the room it takes: members that show as tabs.

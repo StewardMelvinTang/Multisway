@@ -328,10 +328,10 @@ extension WindowController {
         let goal = fittedFrame(for: id, zone: target, within: place.frame, on: place.display)
         guard member.isResized || StackFrames.isInZone(observed, zone: place.frame),
               StackFrames.needsRefit(observed, goal: goal, usable: place.display.usableBounds),
-              !hasRefused(id, target: target, observed: observed) else { return }
+              !hasRefused(id, target: target, observed: observed), !isOnItsWay(id, to: goal) else { return }
         let fitted = fitFromInside(window, from: observed, at: goal, usable: place.display.usableBounds)
         let placed = fitted.flatMap { $0.approximates(goal) ? $0 : nil }
-            ?? self.place(window, from: fitted ?? observed, at: goal, rollback: false) ?? readFrame(of: window, timeout: 0.1)
+            ?? self.place(window, from: fitted ?? observed, at: goal) ?? readFrame(of: window, timeout: 0.1)
         guard let placed else { return }
         if !placed.approximates(goal) {
             log.notice("Fit (chosen): pid \(window.pid, privacy: .public) asked for \(Self.text(goal), privacy: .public), has \(Self.text(placed), privacy: .public)")
@@ -492,7 +492,7 @@ extension WindowController {
                 ?? self.focusedWindow(pid: pid) ?? self.mainWindow(pid: pid)
             if let window, let current = self.readFrame(of: window) {
                 self.commandDisplayRevision = self.displayState.withLock { $0.revision }
-                result = self.place(window, from: current, at: target, rollback: false) ?? self.readFrame(of: window)
+                result = self.place(window, from: current, at: target) ?? self.readFrame(of: window)
             }
             let placed = result
             DispatchQueue.main.async { completion(placed) }
@@ -645,11 +645,13 @@ extension WindowController {
                 lookAgain = ((lookAgain?.zones ?? []).union([zone]), min(lookAgain?.delay ?? 150, 150))
                 continue
             }
-            guard !member.isResized, !pendingRecovery.contains(member.id),
-                  let window = windows[member.id], case .frame(let observed) = frame(of: window) else { continue }
+            guard !member.isResized, !pendingRecovery.contains(member.id), let window = windows[member.id] else { continue }
+            let goal = fittedFrame(for: member.id, zone: target, within: zoneFrame, on: display)
+            if isOnItsWay(member.id, to: goal) { continue }
+            guard case .frame(let observed) = frame(of: window) else { continue }
             // Something else made it clearly smaller than its zone since it was placed (another tiler, macOS
-            // tiling): it leaves its stack where it is, rather than being fitted back.
-            if StackFrames.isInZone(observed, zone: zoneFrame),
+            // tiling): it leaves its stack where it is, rather than being fitted back. (Not one that is still on its way.)
+            if following[key(window)] == nil, StackFrames.isInZone(observed, zone: zoneFrame),
                StackFrames.leavesByShrinking(observed, placed: member.placed, zone: zoneFrame,
                                              maximum: limit(for: member.id)?.maximum ?? CGSize(width: CGFloat.infinity, height: CGFloat.infinity)),
                !answersOwnWrite(member.id, observed: observed, zone: zoneFrame) {
@@ -657,7 +659,6 @@ extension WindowController {
                 changed = true
                 continue
             }
-            let goal = fittedFrame(for: member.id, zone: target, within: zoneFrame, on: display)
             guard leftByDrag ? StackFrames.needsRefit(observed, goal: goal, usable: display.usableBounds)
                              : StackFrames.shouldRefit(observed, goal: goal, zone: zoneFrame, usable: display.usableBounds) else {
                 // At its frame: nothing left to check for this drag.
@@ -768,19 +769,12 @@ extension WindowController {
                 lastRefit[member.id] = nil
                 refusals[member.id] = nil
                 stacks.updateFrame(of: member.id, in: zone, to: placed)
-            } else if let obtained = result.obtained {
-                // The app keeps a size of its own (a minimum, or a size it won't change). Keep what it
-                // allows, at the zone's corner, and don't ask again until its frame or the zone changes.
-                lastRefit[member.id] = now
-                learnLimit(member.id, requested: goal.size, actual: obtained.size, minimumOnly: true)
-                let kept = StackFrames.keptSizeFrame(size: obtained.size, target: target, zone: zoneFrame, on: display)
-                let settled = obtained.matchesWindowFrame(kept) ? obtained
-                    : place(window, from: obtained, at: kept, rollback: false) ?? readFrame(of: window) ?? obtained
-                stacks.updateFrame(of: member.id, in: zone, to: settled)
-                refusals[member.id] = (target, settled)
-                if StackFrames.overflows(settled, usable: display.usableBounds) {
-                    log.notice("Fit: pid \(window.pid, privacy: .public)'s window in \(zone.keys.joined(separator: "+"), privacy: .public) is taller or wider than the room it has (\(Self.text(settled), privacy: .public)); its app kept that size")
-                }
+            } else {
+                // Its app is slow, or keeps a size of its own (a smallest one, or one it won't change). Seen when it has
+                // come to rest. Then it keeps what its app allows, at the zone's corner, and isn't asked again until its
+                // frame or the zone changes (`follow`).
+                if let obtained = result.obtained { stacks.updateFrame(of: member.id, in: zone, to: obtained, keepingPlaced: true) }
+                follow(member.id, to: goal, from: observed.size, in: zone, zoneFrame: zoneFrame, on: display, minimumOnly: true)
             }
             changed = true
         }
@@ -1023,9 +1017,9 @@ extension WindowController {
                       let region = layout.layout(for: zone.display).region(zone, in: display.usableBounds) else { continue }
                 let target = self.stackFrame(zone, zoneFrame: region.frame)
                 for member in self.stacks.members(in: zone) {
-                    guard let window = self.windows[member.id], !self.pendingRecovery.contains(member.id),
-                          let actual = self.readFrame(of: window, timeout: 0.5) else { continue }
+                    guard let window = self.windows[member.id], !self.pendingRecovery.contains(member.id) else { continue }
                     let goal = self.fittedFrame(for: member.id, zone: target, within: region.frame, on: display)
+                    guard !self.isOnItsWay(member.id, to: goal), let actual = self.readFrame(of: window, timeout: 0.5) else { continue }
                     var settled = actual
                     let tolerance = Self.stepTolerance
                     if !actual.matchesWindowFrame(goal), !StackFrames.isPlaced(actual, zone: region.frame)
@@ -1034,7 +1028,7 @@ extension WindowController {
                         self.trace("verify: pid \(window.pid) at \(actual) instead of \(goal), placing again")
                         let fitted = self.fitFromInside(window, from: actual, at: goal, usable: display.usableBounds)
                         settled = fitted.flatMap { $0.approximates(goal) ? $0 : nil }
-                            ?? self.place(window, from: fitted ?? actual, at: goal, rollback: false)
+                            ?? self.place(window, from: fitted ?? actual, at: goal)
                             ?? self.readFrame(of: window, timeout: 0.5) ?? actual
                     }
                     if !settled.matchesWindowFrame(member.frame), StackFrames.isPlaced(settled, zone: region.frame) {

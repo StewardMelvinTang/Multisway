@@ -66,7 +66,7 @@ extension WindowController {
                 leaveStack(focused, id: id, from: current, to: back, on: self.display(for: back, in: settledDisplays) ?? display,
                            reason: "un-maximized (Maximize)")
             } else {
-                _ = place(focused, from: current, at: back, rollback: false)
+                bring(focused, from: current, to: back)
             }
         case .alreadyFull:
             report("This window already fills the screen.")
@@ -125,11 +125,11 @@ extension WindowController {
                 toggleMaximizeStacked(window, current: current, display: display, layout: layout)
             } else if let id, let member = stacks.member(id), !member.frame.matchesWindowFrame(current) {
                 // A zone's window maximized out of rotation (Stack maximized windows off): back into its zone.
-                _ = place(window, from: current, at: member.frame, rollback: false)
+                _ = place(window, from: current, at: member.frame)
                 _ = reconcile(id)
                 notifyStackChanged()
             } else {
-                _ = place(window, from: current, at: takeReturnFrame(for: window, id: id, usable: display.usableBounds), rollback: false)
+                bring(window, from: current, to: takeReturnFrame(for: window, id: id, usable: display.usableBounds))
             }
         }
     }

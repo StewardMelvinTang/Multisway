@@ -9,6 +9,10 @@ extension WindowController {
                                               kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification]
 
     func observe(_ window: Window) {
+        // A size asked for before it was in a stack says nothing about it any more.
+        if let write = ownWrites[key(window)], ProcessInfo.processInfo.systemUptime - write.time > Self.answerLimit {
+            ownWrites[key(window)] = nil
+        }
         let context = Unmanaged.passUnretained(self).toOpaque()
         guard let observer = appObserver(for: window.pid) else { return }
         for notification in Self.windowNotifications {
@@ -131,6 +135,13 @@ extension WindowController {
             if dragTarget?.window.matches(window) == true || edgeResize?.id == id
                 || pointerResize?.window.matches(window) == true
                 || nativeDrag.map({ nativeDragMatches($0, id: id) }) == true { return wasResized ? nil : observed }
+            // On its way to its zone: nothing is concluded from its frame until it is there (`follow`), unless the user
+            // has dragged it away meanwhile.
+            if following[key(window)] != nil {
+                let start = stacks.member(id)?.frame.origin ?? observed.origin
+                guard movedByUser.contains(id), hypot(observed.minX - start.x, observed.minY - start.y) > 6 else { return observed }
+                following[key(window)] = nil
+            }
             if pendingRecovery.contains(id) {
                 guard ProcessInfo.processInfo.systemUptime >= sessionSettlingUntil,
                       let member = stacks.member(id), let layout = settledLayouts,
@@ -204,7 +215,7 @@ extension WindowController {
             // is still answering Multisway's own move (an app that animates a zoom back into the zone passes through
             // larger frames, for up to `ownWriteGrace`): those frames used up the refits meant for a window that
             // really stays too large.
-            let justMoved = ownWrites[id].map { ProcessInfo.processInfo.systemUptime - $0.time < Self.ownWriteGrace } ?? false
+            let justMoved = ownWrites[key(window)].map { ProcessInfo.processInfo.systemUptime - $0.time < Self.ownWriteGrace } ?? false
             if outcome == .keptInZone, !(answered && justMoved), let zone, let place,
                StackFrames.overflows(observed, usable: place.display.usableBounds) {
                 let now = ProcessInfo.processInfo.systemUptime
@@ -272,7 +283,6 @@ extension WindowController {
         restoreFrames[id] = nil
         zoneReturns[id] = nil
         verifiedFrames[id] = nil
-        ownWrites[id] = nil
         unshown.remove(id)
         dragCatchUp.remove(id)
         dragWatches[id] = nil
@@ -280,6 +290,7 @@ extension WindowController {
         dragFitRetries[id] = nil
         limitHoldLogged[id] = nil
         guard let window = windows.removeValue(forKey: id) else { return }
+        following[key(window)] = nil
         notifyStackChanged()
         guard let observer = observers[window.pid] else { return }
         if windows.values.contains(where: { $0.pid == window.pid }) || window.pid == watchedApp {

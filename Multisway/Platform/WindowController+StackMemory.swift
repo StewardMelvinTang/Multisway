@@ -216,7 +216,7 @@ extension WindowController {
                 var frame = open.frame
                 if !StackFrames.isPlaced(open.frame, zone: region.frame) {
                     // Placed once; an app that sizes in steps lands at the zone's corner at its own size.
-                    let placed = place(window, from: open.frame, at: target, rollback: false) ?? readFrame(of: window)
+                    let placed = place(window, from: open.frame, at: target) ?? readFrame(of: window)
                     guard let placed, StackFrames.isPlaced(placed, zone: region.frame) else { continue }
                     frame = placed
                 }

@@ -46,6 +46,7 @@ extension WindowController {
             self.lastRefit.removeAll()
             self.overflowRefits.removeAll()
             self.sizeLimits.removeAll()
+            self.following.removeAll()
             if self.permissionAvailable() {
                 self.reflow(layout, displays: displays, summary: true)
             } else if self.windows.isEmpty {
@@ -151,6 +152,7 @@ extension WindowController {
     func appTerminated(_ pid: pid_t) {
         queue.async {
             self.adoptionScans[pid] = nil
+            self.gliding[pid] = nil
             self.lastNormal.forget { $0.pid == pid }
             for id in self.windows.keys.filter({ self.windows[$0]?.pid == pid }) {
                 self.remove(id, reason: "its app quit")

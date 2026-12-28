@@ -378,6 +378,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         windows.stopDisplayObservation()
         shortcuts.stop()
         drag.stop()
+        windows.resumeGlidingNow()
         dividers.setAutomaticEnabled(false)
         dividers.hide()
         if startsOver { forgetEverything() }

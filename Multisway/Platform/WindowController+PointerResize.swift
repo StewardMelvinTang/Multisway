@@ -37,6 +37,8 @@ extension WindowController {
             if let previous = self.nativeDrag { self.clearDrag(previous.token) }
             self.focusGeneration += 1
             _ = AXUIElementSetMessagingTimeout(window.element, 0.075)
+            // Whatever size it was asked for before, the user sizes it now.
+            self.following[self.key(window)] = nil
             let bounds = self.settledDisplays.first { $0.usableBounds.contains(point) }?.usableBounds
             self.pointerResize = PointerResizeTarget(token: token, revision: revision, window: window,
                                                      grab: PointerResize(start: point, frame: original),
@@ -82,11 +84,18 @@ extension WindowController {
             guard let target = self.pointerResize, target.token == token else { return }
             self.pointerResize = nil
             self.commandDisplayRevision = target.revision
-            if cancelled, self.displaysAreCurrent, self.permissionAvailable(),
-               let current = self.readFrame(of: target.window) {
-                _ = self.place(target.window, from: current, at: target.grab.frame, rollback: false)
+            let id = self.id(for: target.window)
+            if cancelled, self.displaysAreCurrent, self.permissionAvailable() {
+                // From the size it was asked for last: a slow app may not show it yet.
+                _ = self.submitInteractiveFrame(target.grab.frame, of: target.window, from: target.lastFrame, canMove: true, canResize: true)
+                // Back where it was, so it stays in its stack, however long it takes to get there.
+                if let id, self.stacks.member(id)?.isResized == false, let zone = self.stacks.zone(of: id), let place = self.zonePlace(zone) {
+                    self.follow(id, to: target.grab.frame, from: target.lastFrame.size, in: zone, zoneFrame: place.frame, on: place.display)
+                    self.notifyStackChanged()
+                    return
+                }
             }
-            if let id = self.id(for: target.window) {
+            if let id {
                 _ = self.reconcile(id)
                 self.notifyStackChanged()
             }

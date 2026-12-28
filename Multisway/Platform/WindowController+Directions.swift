@@ -146,7 +146,7 @@ extension WindowController {
             frame = display.reachableFrame(size: frame.size, near: frame.origin)
         }
         remove(id, reason: reason)
-        _ = place(window, from: current, at: frame, rollback: false)
+        bring(window, from: current, to: frame)
     }
 
     /// Brings a window that has just left its stack forward with the focus, in the order a switch uses
@@ -206,14 +206,14 @@ extension WindowController {
         let member = id(for: focused).flatMap { stacks.member($0) }
         if current.matchesWindowFrame(full) {
             if let member, !member.frame.matchesWindowFrame(full) {
-                _ = place(focused, from: current, at: member.frame, rollback: false)
+                _ = place(focused, from: current, at: member.frame)
                 if let id = id(for: focused) { _ = reconcile(id) }
                 notifyStackChanged()
             } else if let index = maximizeReturns.lastIndex(where: { $0.window.matches(focused) }) {
                 let back = maximizeReturns.remove(at: index).frame
-                _ = place(focused, from: current, at: back, rollback: false)
+                bring(focused, from: current, to: back)
             } else if fromTitleBar, member == nil {
-                _ = place(focused, from: current, at: takeReturnFrame(for: focused, id: nil, usable: full), rollback: false)
+                bring(focused, from: current, to: takeReturnFrame(for: focused, id: nil, usable: full))
             } else {
                 report("This window already fills the screen.")
             }
@@ -224,7 +224,7 @@ extension WindowController {
             maximizeReturns.append((focused, current))
             if maximizeReturns.count > 24 { maximizeReturns.removeFirst() }
         }
-        if place(focused, from: current, at: full, rollback: false) == nil {
+        if place(focused, from: current, at: full) == nil, awaitFrame(of: focused, at: full) == nil {
             report("The app didn’t let this window fill the screen.")
         }
         if let id = id(for: focused) { _ = reconcile(id) }
@@ -248,7 +248,7 @@ extension WindowController {
         }
         if let index = maximizeReturns.lastIndex(where: { $0.window.matches(focused) }) {
             let back = maximizeReturns.remove(at: index).frame
-            _ = place(focused, from: current, at: back, rollback: false)
+            bring(focused, from: current, to: back)
             return
         }
         report("This window isn’t in a zone, so there’s nothing to restore.")

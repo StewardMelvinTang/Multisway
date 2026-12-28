@@ -105,12 +105,8 @@ extension WindowController {
             }
             edgeResize = drag
         }
-        if finished, drag.hasResized, displaysAreCurrent,
-           let expected = stacks.member(drag.id)?.frame, case .frame(let actual) = frame(of: window),
-           !actual.matchesWindowFrame(expected), place(window, from: actual, at: expected) == nil {
-            pendingRecovery.insert(member.id)
-            retryRecovery(settledLayouts ?? layout, displays: settledDisplays, revision: drag.revision)
-        }
+        // The window itself is fitted with the others (`fitDragCatchUp`), when the divider stopped before its edge did.
+        if finished, drag.hasResized { dragCatchUp.insert(drag.id) }
     }
 
     /// The window under a press with the hold keys: its number, and its frame.
@@ -196,17 +192,15 @@ extension WindowController {
             }
             let origin = drag.gesture.movedOrigin(at: point)
             _ = self.setPosition(origin, of: drag.window)
-            guard self.displaysAreCurrent,
-                  let frame = self.settledFrame(of: drag.window, interactive: true, matching: {
-                      abs($0.minX - origin.x) <= 2 && abs($0.minY - origin.y) <= 2
-                  }) else {
-                self.clearDrag(token)
-                return
-            }
+            guard self.displaysAreCurrent else { self.clearDrag(token); return }
+            // An app that is too busy to answer moves its window as soon as it can.
+            let frame = self.settledFrame(of: drag.window, interactive: true, matching: {
+                abs($0.minX - origin.x) <= 2 && abs($0.minY - origin.y) <= 2
+            }) ?? CGRect(origin: origin, size: drag.gesture.frame.size)
             guard !frame.matchesWindowFrame(drag.gesture.frame) else { self.clearDrag(token); return }
             if region == nil, drag.member == nil, !display.hasReachableTitleBar(frame) {
                 let reachable = display.reachableFrame(size: frame.size, near: frame.origin)
-                _ = self.place(drag.window, from: frame, at: reachable)
+                self.bring(drag.window, from: frame, to: reachable)
             }
             self.applyDrop(drag, from: frame, at: point, display: display, region: region)
         }
@@ -214,12 +208,16 @@ extension WindowController {
 
     func cancelPointerMove(_ token: UUID) {
         queue.async {
-            defer { self.clearDrag(token) }
-            guard let drag = self.currentDrag(token) else { return }
+            guard let drag = self.currentDrag(token) else { self.clearDrag(token); return }
             self.commandDisplayRevision = drag.revision
-            if case .frame(let frame) = self.frame(of: drag.window) {
-                _ = self.place(drag.window, from: frame, at: drag.gesture.frame)
-            }
+            // Written whatever its frame says now: a slow app may not show yet where it was moved last.
+            _ = self.setPosition(drag.gesture.frame.origin, of: drag.window)
+            // Back where it was, so it leaves no stack, however long it takes to get there.
+            guard let id = drag.member?.id, self.stacks.member(id)?.isResized == false, let zone = self.stacks.zone(of: id),
+                  let place = self.zonePlace(zone) else { self.clearDrag(token); return }
+            self.dragTarget = nil
+            self.follow(id, to: drag.gesture.frame, from: drag.gesture.frame.size, in: zone, zoneFrame: place.frame, on: place.display)
+            self.coverAfterPress(drag.window.pid)
         }
     }
 
@@ -258,20 +256,24 @@ extension WindowController {
             // native drag one frame to commit before writing our snap frame.
             self.queue.asyncAfter(deadline: .now() + .milliseconds(16)) {
                 self.finishNativeDrop(token, at: point, display: display, region: region,
-                                      movementConfirmed: movementConfirmed, generation: generation, retries: 3)
+                                      movementConfirmed: movementConfirmed, generation: generation, retries: 3,
+                                      until: .now() + .milliseconds(1500))
             }
         }
     }
 
+    /// An app that is too busy to say which of its windows was dragged is asked again until `deadline`.
     func finishNativeDrop(_ token: UUID, at point: CGPoint, display: WindowDisplay,
                                   region: SnapRegion?, movementConfirmed: Bool,
-                                  generation: Int, retries: Int) {
+                                  generation: Int, retries: Int, until deadline: DispatchTime, timeout: Float = 0.045) {
         guard generation == focusGeneration, let native = nativeDrag, native.token == token,
               native.revision == displayState.withLock({ $0.revision }), permissionAvailable()
         else { clearDrag(token); return }
+        let answers = AppAnswers(timeout: timeout)
         if let serverFrame = windowServerFrame(native.number, pid: native.pid),
            movementConfirmed || native.gesture.hasMoved(window: serverFrame, pointer: point),
-           let (window, actual) = windowForDrag(server: (native.pid, serverFrame)) {
+           let (window, actual) = windowForDrag(server: (native.pid, serverFrame), deadline: .now() + .milliseconds(150 + Int(timeout * 1000)),
+                                                answers: answers) {
             let member = id(for: window).flatMap(stacks.member)
             nativeDrag = nil
             let drag = DragTarget(token: token, revision: native.revision, window: window,
@@ -282,8 +284,13 @@ extension WindowController {
         } else if retries > 0 {
             // Quartz and Accessibility may publish the final bounds on different frames.
             queue.asyncAfter(deadline: .now() + .milliseconds(22)) {
-                self.finishNativeDrop(token, at: point, display: display, region: region,
-                                      movementConfirmed: movementConfirmed, generation: generation, retries: retries - 1)
+                self.finishNativeDrop(token, at: point, display: display, region: region, movementConfirmed: movementConfirmed,
+                                      generation: generation, retries: retries - 1, until: deadline, timeout: timeout)
+            }
+        } else if answers.isMissing, DispatchTime.now() < deadline {
+            queue.asyncAfter(deadline: .now() + .milliseconds(20)) {
+                self.finishNativeDrop(token, at: point, display: display, region: region, movementConfirmed: movementConfirmed,
+                                      generation: generation, retries: 0, until: deadline, timeout: 0.15)
             }
         } else {
             clearDrag(token)
@@ -300,13 +307,12 @@ extension WindowController {
             snap(drag.window, from: frame, to: region, display: display,
                  restoreSize: drag.gesture.frame.size, motionRevision: drag.motionRevision, interactive: true)
         } else if let member = drag.member, display.bounds.contains(point) {
-            // Already at its earlier size since the drag began (Restore size when dragged): left where it was dropped.
-            if !restoredDrags.contains(drag.token) {
-                let restored = drag.gesture.restoredFrame(size: member.restoreSize, at: point, in: display.usableBounds)
-                _ = place(drag.window, from: frame, at: restored)
-            }
             if let zone = stacks.zone(of: member.id) { rememberDraggedOut(drag.window, from: zone) }
             remove(member.id, reason: "dragged out of its zone by the user")
+            // Already at its earlier size since the drag began (Restore size when dragged): left where it was dropped.
+            guard !restoredDrags.contains(drag.token) else { return }
+            bring(drag.window, from: frame, to: drag.gesture.restoredFrame(size: member.restoreSize, at: point, in: display.usableBounds),
+                  interactive: true)
         }
     }
 

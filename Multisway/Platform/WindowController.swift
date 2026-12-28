@@ -335,7 +335,11 @@ final class WindowController: @unchecked Sendable {
     var verifiedFrames: [WindowID: (frame: CGRect, time: TimeInterval)] = [:]
     /// Multisway's last write to each window's frame, and the last size it asked for: a smaller frame soon
     /// after, or at that size, is the window's answer, not something else making it smaller.
-    var ownWrites: [WindowID: (time: TimeInterval, size: CGSize?)] = [:]
+    var ownWrites: [WindowKey: (time: TimeInterval, size: CGSize?)] = [:]
+    /// Windows that weren't at their new frame right after they were asked for it (`follow`).
+    var following: [WindowKey: FollowedWindow] = [:]
+    /// The apps whose windows were moved lately: whether they would glide, and don't for now (`stopGliding`).
+    var gliding: [pid_t: Gliding] = [:]
     /// Stacked windows that are minimized, whose app is hidden, or that closed: while they also wait to be
     /// placed again (`pendingRecovery`), they show no tab and leave no room for the strip (`shownMembers`).
     /// A window that is only slow, or reads as closed while the screen is locked, is not in here.
@@ -688,7 +692,9 @@ final class WindowController: @unchecked Sendable {
                 now < guardian.until && windows[matching.first?.id ?? WindowID()]?.pid == guardian.pid
                     && matching.first?.id != guardian.focused
             } ?? false
-            if matching.count == 1, stacks.selectedWindow(in: zone) != matching[0].id, !comingForward,
+            // The selection isn't at its place yet, so it isn't recognized here. It is in front all the same.
+            let isMoving = stacks.selectedWindow(in: zone).flatMap { windows[$0] }.map { following[key($0)] != nil } ?? false
+            if matching.count == 1, stacks.selectedWindow(in: zone) != matching[0].id, !comingForward, !isMoving,
                settling[zone] == nil, dragTarget == nil, nativeDrag == nil {
                 log.notice("Exposure: the front window of \(zone.keys.joined(separator: "+"), privacy: .public) is pid \(front.pid, privacy: .public)'s; marking it selected")
                 if let previous = stacks.selectedWindow(in: zone) {
