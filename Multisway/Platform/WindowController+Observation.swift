@@ -10,7 +10,7 @@ extension WindowController {
 
     func observe(_ window: Window) {
         // A size asked for before it was in a stack says nothing about it any more.
-        if let write = ownWrites[key(window)], ProcessInfo.processInfo.systemUptime - write.time > Self.answerLimit {
+        if let write = ownWrites[key(window)], ProcessInfo.processInfo.systemUptime - write.time > AskedSizes.memory {
             ownWrites[key(window)] = nil
         }
         let context = Unmanaged.passUnretained(self).toOpaque()
@@ -192,10 +192,17 @@ extension WindowController {
                reconcileMaximized(id, window: window, observed: observed, zone: zone, place: place, answered: answered) {
                 return stacks.member(id)?.isResized == false ? observed : nil
             }
+            let maximum = limit(for: id)?.maximum ?? CGSize(width: CGFloat.infinity, height: CGFloat.infinity)
+            // Clearly smaller than its zone, and not for Multisway: it leaves its stack for that, but only if it is still so
+            // in a moment. A window can pass through such a size on its way to another one.
+            if let place, !answered, let member = stacks.member(id), StackFrames.isInZone(observed, zone: place.frame),
+               StackFrames.leavesByShrinking(observed, placed: member.placed, zone: place.frame, maximum: maximum) {
+                guard staysSmall(id, at: observed.size) else { return observed }
+            } else {
+                shrunk[id] = nil
+            }
             let outcome = stacks.reconcile(id, observedFrame: observed, zoneFrame: place?.frame, movedByUser: byUser,
-                                           answered: answered,
-                                           maximum: limit(for: id)?.maximum ?? CGSize(width: CGFloat.infinity, height: CGFloat.infinity),
-                                           usable: place?.display.usableBounds)
+                                           answered: answered, maximum: maximum, usable: place?.display.usableBounds)
             if outcome != .inPlace, let zone {
                 log.notice("Membership: pid \(window.pid, privacy: .public)'s window in \(zone.keys.joined(separator: "+"), privacy: .public) is at \(Self.text(observed), privacy: .public), expected \(Self.text(stored), privacy: .public): \(String(describing: outcome ?? .removed), privacy: .public)\(byUser ? " (dragged by the user)" : "", privacy: .public)")
             }
@@ -250,6 +257,26 @@ extension WindowController {
         }
     }
 
+    /// How long a window has to stay clearly smaller than its zone before it leaves its stack for that.
+    static let shrinkRest: TimeInterval = 0.4
+
+    /// Whether the window has had this size for `shrinkRest`. If not it is looked at again then.
+    private func staysSmall(_ id: WindowID, at size: CGSize) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let seen = shrunk[id], abs(seen.size.width - size.width) <= 2, abs(seen.size.height - size.height) <= 2 {
+            return now - seen.since >= Self.shrinkRest - 0.02
+        }
+        shrunk[id] = (size, now)
+        queue.asyncAfter(deadline: .now() + Self.shrinkRest) {
+            guard self.shrunk[id]?.since == now else { return }
+            _ = self.reconcile(id)
+            // Not that small any more, or on its way: fitted to its zone again.
+            if let zone = self.stacks.zone(of: id) { self.scheduleRefit([zone]) }
+            self.notifyStackChanged()
+        }
+        return false
+    }
+
     /// The whole zone of a stack, and its display, from the layouts in effect.
     func zonePlace(_ zone: ZoneID) -> (frame: CGRect, display: WindowDisplay)? {
         guard let layout = settledLayouts, let display = settledDisplays.first(where: { $0.id == zone.display }),
@@ -284,6 +311,7 @@ extension WindowController {
         zoneReturns[id] = nil
         verifiedFrames[id] = nil
         unshown.remove(id)
+        shrunk[id] = nil
         dragCatchUp.remove(id)
         dragWatches[id] = nil
         releaseWatches[id] = nil

@@ -58,7 +58,7 @@ extension WindowController {
         if placed == nil {
             // Its app is slow, or keeps a size of its own (usually a smallest size larger than the zone). Either way it is in
             // its zone now, and the rest is seen when it has come to rest.
-            follow(id, to: target, from: original.size, in: region.id, zoneFrame: region.frame, on: display,
+            follow(id, to: target, room: zoneFrame, from: original.size, in: region.id, zoneFrame: region.frame, on: display,
                    note: "This window can’t match the zone’s size, so it kept its own size.")
         }
         notifyStackChanged()
@@ -178,7 +178,7 @@ extension WindowController {
                     dragCatchUp.insert(member.id)
                     following[key(window)] = nil
                     if member.id != shownID {
-                        if target.width < member.frame.width - 0.5 || target.height < member.frame.height - 0.5 {
+                        if target.width < member.frame.width - 0.5 || target.height < member.frame.height - 0.5, !isBusy(window) {
                             hiddenShrinks.append((zone, member.id, window, member.frame, target, display.usableBounds))
                         }
                         continue
@@ -200,6 +200,8 @@ extension WindowController {
                     dragWatches[member.id] = watch
                     dragFront.insert(member.id)
                     asked.append((zone, member.id, target))
+                    // Still busy with the last step: this one is left out.
+                    if read == nil, isUnanswered(window) { continue }
                     if current.matchesWindowFrame(target, tolerance: 0.5) { continue }
                     let change: Change = (zone, member.id, window, current, target, display.usableBounds)
                     if target.width < current.width - 0.5 || target.height < current.height - 0.5 {
@@ -221,6 +223,8 @@ extension WindowController {
         for (index, change) in writes.enumerated() {
             guard displaysAreCurrent, permissionAvailable() else { return failed("displays changed or permission lost while writing") }
             let grows = index < growing.count
+            // Nobody sees a hidden one: the others don't wait for it.
+            if index >= growing.count + shrinking.count { _ = AXUIElementSetMessagingTimeout(change.window.element, 0.02) }
             let moves = abs(change.original.minX - change.target.minX) > 0.5 || abs(change.original.minY - change.target.minY) > 0.5
             let resizes = abs(change.original.width - change.target.width) > 0.5 || abs(change.original.height - change.target.height) > 0.5
             let grownInPlace = CGRect(origin: change.original.origin, size: change.target.size)
@@ -382,7 +386,7 @@ extension WindowController {
             }
             stacks.updateFrame(of: member.id, in: source, to: current, keepingPlaced: true)
             pendingRecovery.remove(member.id)
-            follow(member.id, to: target, from: observed.size, in: source, zoneFrame: zoneFrame, on: destination, minimumOnly: true,
+            follow(member.id, to: target, from: observed.size, wasInside: true, in: source, zoneFrame: zoneFrame, on: destination, minimumOnly: true,
                    note: "Some windows kept a larger size because they couldn’t fit their zones.")
             changed = true
             followed += 1

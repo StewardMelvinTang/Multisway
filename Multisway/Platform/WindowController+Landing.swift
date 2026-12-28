@@ -40,27 +40,42 @@ struct FollowedWindow {
 // only slow does what it was asked in the end, and the old frame written now would come after that.
 extension WindowController {
     /// Follows a stacked window to its frame in `zone`.
-    func follow(_ id: WindowID, to target: CGRect, from before: CGSize, in zone: ZoneID, zoneFrame: CGRect,
+    /// - Parameters:
+    ///   - before: its size when it was asked. Nil when its app was too busy to say, and may not have been asked at all.
+    ///   - room: what its zone had for it when `target` was worked out, if its stack has changed since.
+    ///   - wasInside: it was asked from inside the display's usable area already (`placeConfirmed`).
+    func follow(_ id: WindowID, to target: CGRect, room: CGRect? = nil, from before: CGSize?, wasInside: Bool = false, in zone: ZoneID, zoneFrame: CGRect,
                 on display: WindowDisplay, minimumOnly: Bool = false, note: String? = nil) {
         guard let window = windows[id] else { return }
-        follow(window, to: target, from: before, zone: zoneFrame, on: display,
-               place: .init(id: id, zone: zone, room: stackFrame(zone, zoneFrame: zoneFrame, for: id), minimumOnly: minimumOnly, note: note))
+        follow(window, to: target, from: before, wasInside: wasInside, zone: zoneFrame, on: display,
+               place: .init(id: id, zone: zone, room: room ?? stackFrame(zone, zoneFrame: zoneFrame, for: id), minimumOnly: minimumOnly, note: note))
+    }
+
+    /// Follows a stacked window the user has just resized.
+    func follow(_ window: Window, to target: CGRect, from before: CGSize, resized: FollowedWindow.Resized, place: FollowedWindow.Place) {
+        follow(window, to: target, from: before, zone: nil, on: nil, resized: resized, place: place)
     }
 
     /// Moves and resizes a window that isn't in a stack, and follows it when it takes a moment.
     func bring(_ window: Window, from original: CGRect, to target: CGRect, interactive: Bool = false) {
         guard place(window, from: original, at: target, interactive: interactive) == nil, displaysAreCurrent else { return }
-        follow(window, to: target, from: original.size, zone: nil, on: nil, place: nil)
+        follow(window, to: target, from: original.size)
     }
 
-    private func follow(_ window: Window, to target: CGRect, from before: CGSize, zone: CGRect?, on display: WindowDisplay?,
-                        place: FollowedWindow.Place?) {
+    /// Follows a window that isn't in a stack.
+    func follow(_ window: Window, to target: CGRect, from before: CGSize) {
+        follow(window, to: target, from: before, zone: nil, on: nil, place: nil)
+    }
+
+    private func follow(_ window: Window, to target: CGRect, from before: CGSize?, wasInside: Bool = false, zone: CGRect?, on display: WindowDisplay?,
+                        resized: FollowedWindow.Resized? = nil, place: FollowedWindow.Place?) {
         var settable = DarwinBoolean(true)
         let answer = AXUIElementIsAttributeSettable(window.element, kAXSizeAttribute as CFString, &settable)
         let landing = Landing(target: target, zone: zone, display: display, before: before,
-                              isResizable: answer != .success || settable.boolValue, glides: gliding[window.pid]?.mayGlide == true,
-                              at: ProcessInfo.processInfo.systemUptime)
-        let followed = FollowedWindow(window: window, place: place, revision: commandDisplayRevision, landing: landing)
+                              isResizable: answer != .success || settable.boolValue,
+                              isUnsure: before == nil || gliding[window.pid]?.mayGlide == true || isUnanswered(window),
+                              wasInside: wasInside, at: ProcessInfo.processInfo.systemUptime)
+        let followed = FollowedWindow(window: window, place: place, revision: commandDisplayRevision, landing: landing, resized: resized)
         following[key(window)] = followed
         look(at: followed, after: 0.04)
     }
@@ -96,10 +111,26 @@ extension WindowController {
         }
         commandDisplayRevision = revision
         let now = ProcessInfo.processInfo.systemUptime
-        let observed = readFrame(of: window, timeout: 0.1)
-        let verdict = followed.landing.look(observed, at: now)
+        let observed = readFrame(of: window, timeout: followed.isSilent ? 0.03 : 0.1)
+        if let place = followed.place, followed.resized != nil, let observed, let last = followed.landing.last?.origin {
+            // The user has moved it since.
+            func isAt(_ point: CGPoint) -> Bool { hypot(observed.minX - point.x, observed.minY - point.y) <= 6 }
+            guard isAt(last) || isAt(followed.landing.target.origin) else {
+                following[key] = nil
+                reconcileMovedByUser(place.id)
+                return
+            }
+        }
+        let isEarlier = observed.map { isEarlierAnswer($0.size, of: window, than: followed.landing.target.size) } ?? false
+        var verdict = followed.landing.look(observed, isEarlier: isEarlier, at: now)
+        if let observed, case .onItsWay = verdict, let watch = followed.resized?.watch, watch.wait(at: now) < DragSizeWatch.confirm,
+           followed.resized?.watch.observe(observed.size, asked: followed.landing.target.size, at: now, rest: .infinity) != nil {
+            verdict = .keepsOwnSize
+        }
+        followed.isSilent = observed == nil
+        if followed.isSilent, case .onItsWay(let delay) = verdict { verdict = .onItsWay(max(delay, 0.25)) }
         following[key] = followed
-        if let place = followed.place, let observed {
+        if followed.resized == nil, let place = followed.place, let observed {
             stacks.updateFrame(of: place.id, in: place.zone, to: observed, keepingPlaced: verdict != .landed)
         }
         switch verdict {
@@ -156,12 +187,7 @@ extension WindowController {
         var current = observed, fitted: CGRect?
         if landing.hasAnswered {
             // It sizes in steps and rounded up past the usable area (under the Dock).
-            fitted = stepDown(window, from: observed, asked: landing.target, before: landing.before, usable: usable)
-        } else if landing.isResizable {
-            // It didn't change at all. Some windows only do from inside the usable area.
-            let result = placeConfirmed(window, from: observed, at: landing.target, usable: usable, context: "follow")
-            fitted = result.placed
-            current = result.obtained ?? observed
+            fitted = stepDown(window, from: observed, asked: landing.target, before: landing.before ?? observed.size, usable: usable)
         }
         guard displaysAreCurrent else { return }
         if let fitted {

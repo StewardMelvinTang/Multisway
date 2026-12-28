@@ -10,8 +10,17 @@ struct PointerResizeTarget {
     let grab: PointerResize
     /// The usable area of the display the window is on; moving edges stop there.
     let bounds: CGRect?
+    let number: CGWindowID
     /// The frame last written, so each step writes only what changed.
     var lastFrame: CGRect
+    /// The frame for the pointer. Not written yet while the app is busy.
+    var wanted: CGRect
+    /// What the window shows against what it was asked for, and its smallest size when it turns out to have reached it: it
+    /// isn't asked for less then, or its other edge would move away from its place.
+    var watch: DragSizeWatch
+    var smallest = PointerResize.minimumSize
+    /// Its app was too busy for the last step. Its size says nothing until it has answered again.
+    var wasBusy = false
 }
 
 // Resize from anywhere: hold the move-from-anywhere keys and drag inside a window with the right mouse
@@ -40,9 +49,12 @@ extension WindowController {
             // Whatever size it was asked for before, the user sizes it now.
             self.following[self.key(window)] = nil
             let bounds = self.settledDisplays.first { $0.usableBounds.contains(point) }?.usableBounds
-            self.pointerResize = PointerResizeTarget(token: token, revision: revision, window: window,
-                                                     grab: PointerResize(start: point, frame: original),
-                                                     bounds: bounds, lastFrame: original)
+            var target = PointerResizeTarget(token: token, revision: revision, window: window,
+                                             grab: PointerResize(start: point, frame: original), bounds: bounds, number: number,
+                                             lastFrame: original, wanted: original,
+                                             watch: DragSizeWatch(size: original.size, at: ProcessInfo.processInfo.systemUptime))
+            if let known = self.id(for: window).flatMap(self.limit)?.minimum { target.keep(atLeast: known) }
+            self.pointerResize = target
             accepted = true
         }
     }
@@ -57,7 +69,28 @@ extension WindowController {
             }
             guard var target = self.pointerResize, target.token == token,
                   target.revision == self.displayState.withLock({ $0.revision }), self.permissionAvailable() else { return }
-            let frame = target.grab.resizedFrame(at: point, within: target.bounds)
+            var frame = target.grab.resizedFrame(at: point, minimum: target.smallest, within: target.bounds)
+            target.wanted = frame
+            guard !self.isBusy(target.window) else {
+                target.wasBusy = true
+                self.pointerResize = target
+                written = true
+                return
+            }
+            if let shown = self.windowServerFrame(target.number, pid: target.window.pid)?.size {
+                let now = ProcessInfo.processInfo.systemUptime
+                if target.wasBusy { target.watch.restart(size: shown, at: now) }
+                target.wasBusy = false
+                if shown.width < target.smallest.width - 2 || shown.height < target.smallest.height - 2 {
+                    target.smallest = PointerResize.minimumSize
+                }
+                if let least = target.watch.observe(shown, asked: frame.size, at: now) {
+                    target.keep(atLeast: least)
+                    frame = target.grab.resizedFrame(at: point, minimum: target.smallest, within: target.bounds)
+                    target.wanted = frame
+                }
+            }
+            self.pointerResize = target
             let last = target.lastFrame
             let moves = abs(frame.minX - last.minX) > 0.5 || abs(frame.minY - last.minY) > 0.5
             let resizes = abs(frame.width - last.width) > 0.5 || abs(frame.height - last.height) > 0.5
@@ -84,21 +117,41 @@ extension WindowController {
             guard let target = self.pointerResize, target.token == token else { return }
             self.pointerResize = nil
             self.commandDisplayRevision = target.revision
-            let id = self.id(for: target.window)
-            if cancelled, self.displaysAreCurrent, self.permissionAvailable() {
-                // From the size it was asked for last: a slow app may not show it yet.
-                _ = self.submitInteractiveFrame(target.grab.frame, of: target.window, from: target.lastFrame, canMove: true, canResize: true)
-                // Back where it was, so it stays in its stack, however long it takes to get there.
-                if let id, self.stacks.member(id)?.isResized == false, let zone = self.stacks.zone(of: id), let place = self.zonePlace(zone) {
-                    self.follow(id, to: target.grab.frame, from: target.lastFrame.size, in: zone, zoneFrame: place.frame, on: place.display)
-                    self.notifyStackChanged()
-                    return
-                }
+            let window = target.window, goal = cancelled ? target.grab.frame : target.wanted
+            if self.displaysAreCurrent, self.permissionAvailable() {
+                // From the size it was asked for last: a slow app may not show it yet, and a busy one hasn't been asked for all.
+                _ = self.submitInteractiveFrame(goal, of: window, from: target.lastFrame, canMove: true, canResize: true)
             }
-            guard let id else { return }
-            // Where the user let go, also when a slow app isn't there yet.
-            if cancelled || !self.takeDividersAlong(id, from: target.grab.frame, to: target.lastFrame) { _ = self.reconcile(id) }
+            guard let id = self.id(for: window) else {
+                if self.isUnanswered(window) { self.follow(window, to: goal, from: target.lastFrame.size) }
+                return
+            }
+            if cancelled, self.stacks.member(id)?.isResized == false, let zone = self.stacks.zone(of: id), let place = self.zonePlace(zone) {
+                // Back where it was, so it stays in its stack, however long it takes to get there.
+                self.follow(id, to: goal, from: target.lastFrame.size, in: zone, zoneFrame: place.frame, on: place.display)
+            } else if cancelled || !self.takeDividersAlong(id, by: target) {
+                _ = self.reconcile(id)
+            }
             self.notifyStackChanged()
         }
+    }
+
+    /// The dividers beside a stacked window go to the edges it was dragged to, or to those of the size it keeps instead: that
+    /// is known when it has come to rest. Returns false when there is nothing to wait for or to move.
+    private func takeDividersAlong(_ id: WindowID, by target: PointerResizeTarget) -> Bool {
+        let window = target.window, goal = target.wanted
+        guard stacks.member(id)?.isResized == false, let zone = stacks.zone(of: id) else { return false }
+        let seen = settledFrame(of: window, interactive: true, matching: { $0.matchesWindowFrame(goal) })
+        if seen?.matchesWindowFrame(goal) == true { return takeDividersAlong(id, from: target.grab.frame, to: goal) }
+        follow(window, to: goal, from: target.lastFrame.size, resized: .init(grab: target.grab, watch: target.watch),
+               place: .init(id: id, zone: zone, room: goal, minimumOnly: true, note: nil))
+        return true
+    }
+}
+
+extension PointerResizeTarget {
+    mutating func keep(atLeast size: CGSize) {
+        smallest = CGSize(width: min(max(smallest.width, size.width), grab.frame.width),
+                          height: min(max(smallest.height, size.height), grab.frame.height))
     }
 }

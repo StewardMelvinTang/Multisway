@@ -648,7 +648,14 @@ extension WindowController {
             guard !member.isResized, !pendingRecovery.contains(member.id), let window = windows[member.id] else { continue }
             let goal = fittedFrame(for: member.id, zone: target, within: zoneFrame, on: display)
             if isOnItsWay(member.id, to: goal) { continue }
-            guard case .frame(let observed) = frame(of: window) else { continue }
+            let reading = frame(of: window)
+            guard case .frame(let observed) = reading else {
+                // Its app is too busy to say where it is, and may have missed what it was asked last. Its zone waits for it.
+                if case .unavailable = reading, displaysAreCurrent {
+                    follow(member.id, to: goal, from: nil, in: zone, zoneFrame: zoneFrame, on: display, minimumOnly: true)
+                }
+                continue
+            }
             // Something else made it clearly smaller than its zone since it was placed (another tiler, macOS
             // tiling): it leaves its stack where it is, rather than being fitted back. (Not one that is still on its way.)
             if following[key(window)] == nil, StackFrames.isInZone(observed, zone: zoneFrame),
@@ -774,7 +781,7 @@ extension WindowController {
                 // come to rest. Then it keeps what its app allows, at the zone's corner, and isn't asked again until its
                 // frame or the zone changes (`follow`).
                 if let obtained = result.obtained { stacks.updateFrame(of: member.id, in: zone, to: obtained, keepingPlaced: true) }
-                follow(member.id, to: goal, from: observed.size, in: zone, zoneFrame: zoneFrame, on: display, minimumOnly: true)
+                follow(member.id, to: goal, from: observed.size, wasInside: true, in: zone, zoneFrame: zoneFrame, on: display, minimumOnly: true)
             }
             changed = true
         }

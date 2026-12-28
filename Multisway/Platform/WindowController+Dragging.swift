@@ -214,8 +214,9 @@ extension WindowController {
     func movePointerWindow(_ token: UUID, to point: CGPoint,
                            completion: @escaping @MainActor @Sendable (Bool) -> Void) {
         queue.async {
+            // An app that is only busy hasn't lost its window: the drag goes on, and the window catches up.
             let moved = self.currentDrag(token).map {
-                self.setPosition($0.gesture.movedOrigin(at: point), of: $0.window)
+                self.isBusy($0.window) || self.setPosition($0.gesture.movedOrigin(at: point), of: $0.window) || self.isUnanswered($0.window)
             } ?? false
             MainLoop.run { completion(moved) }
         }
@@ -238,9 +239,12 @@ extension WindowController {
                 abs($0.minX - origin.x) <= 2 && abs($0.minY - origin.y) <= 2
             }) ?? CGRect(origin: origin, size: drag.gesture.frame.size)
             guard !frame.matchesWindowFrame(drag.gesture.frame) else { self.clearDrag(token); return }
-            if region == nil, drag.member == nil, !display.hasReachableTitleBar(frame) {
-                let reachable = display.reachableFrame(size: frame.size, near: frame.origin)
-                self.bring(drag.window, from: frame, to: reachable)
+            if region == nil, drag.member == nil {
+                if !display.hasReachableTitleBar(frame) {
+                    self.bring(drag.window, from: frame, to: display.reachableFrame(size: frame.size, near: frame.origin))
+                } else if self.isUnanswered(drag.window) {
+                    self.follow(drag.window, to: CGRect(origin: origin, size: frame.size), from: frame.size)
+                }
             }
             self.applyDrop(drag, from: frame, at: point, display: display, region: region)
         }
@@ -254,7 +258,13 @@ extension WindowController {
             _ = self.setPosition(drag.gesture.frame.origin, of: drag.window)
             // Back where it was, so it leaves no stack, however long it takes to get there.
             guard let id = drag.member?.id, self.stacks.member(id)?.isResized == false, let zone = self.stacks.zone(of: id),
-                  let place = self.zonePlace(zone) else { self.clearDrag(token); return }
+                  let place = self.zonePlace(zone) else {
+                self.clearDrag(token)
+                if self.id(for: drag.window) == nil, self.isUnanswered(drag.window) {
+                    self.follow(drag.window, to: drag.gesture.frame, from: drag.gesture.frame.size)
+                }
+                return
+            }
             self.dragTarget = nil
             self.follow(id, to: drag.gesture.frame, from: drag.gesture.frame.size, in: zone, zoneFrame: place.frame, on: place.display)
             self.coverAfterPress(drag.window.pid)

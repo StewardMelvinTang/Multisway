@@ -341,9 +341,11 @@ final class WindowController: @unchecked Sendable {
     var pointerResize: PointerResizeTarget?
     /// Frames written and read back by the last step of a drag, so the next step need not read them again.
     var verifiedFrames: [WindowID: (frame: CGRect, time: TimeInterval)] = [:]
-    /// Multisway's last write to each window's frame, and the last size it asked for: a smaller frame soon
-    /// after, or at that size, is the window's answer, not something else making it smaller.
-    var ownWrites: [WindowKey: (time: TimeInterval, size: CGSize?)] = [:]
+    /// When Multisway last moved or resized each window, and the sizes it asked for lately: a smaller frame soon
+    /// after, or at one of those sizes, is the window's answer, not something else making it smaller.
+    var ownWrites: [WindowKey: AskedSizes] = [:]
+    /// Members seen clearly smaller than their zone, at which size and since when (`staysSmall`).
+    var shrunk: [WindowID: (size: CGSize, since: TimeInterval)] = [:]
     /// Windows that weren't at their new frame right after they were asked for it (`follow`).
     var following: [WindowKey: FollowedWindow] = [:]
     /// The apps whose windows were moved lately: whether they would glide, and don't for now (`stopGliding`).
