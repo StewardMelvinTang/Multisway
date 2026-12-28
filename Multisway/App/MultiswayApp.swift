@@ -209,6 +209,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         LaunchAtLogin.claimForThisCopy()
         SoftwareUpdate.shared.start()
         StackAppearance.seedTabBarOpacity()
+        windows.resumeGlidingAfterCrash()
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(activated(_:)),
                               name: NSWorkspace.didActivateApplicationNotification, object: nil)
@@ -286,7 +287,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         windows.dividerSettled = { [weak self] previous, proposed, display, changed in
             guard let self else { return }
             self.acceptLinkedLayout(previous: previous, proposed: proposed, display: display, changed: changed)
-            if self.layoutSavePending { self.persistLayouts() }
+            self.finishLayoutDrag()
         }
         windows.selectionsChanged = { [weak self] selections in self?.stackBar.applySelections(selections) }
         windows.focusChanged = { [weak self] pid in self?.stackBar.focusMoved(to: pid, window: true) }

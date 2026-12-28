@@ -16,8 +16,8 @@ struct PointerResizeTarget {
 
 // Resize from anywhere: hold the move-from-anywhere keys and drag inside a window with the right mouse
 // button. `PointerResizeMonitor` owns the event tap; the Accessibility work happens here, on `queue`.
-// The window is resized live; a snapped window that ends up a different size leaves stack switching
-// until it returns to its zone's frame, exactly as after a native edge resize.
+// The window is resized live. When the button comes up, the dividers beside a snapped window go to its new edges
+// (`takeDividersAlong`), as after a pull at its own corner.
 extension WindowController {
     func beginPointerResize(_ token: UUID, at point: CGPoint, windowNumber: CGWindowID?, patience: TimeInterval,
                             completion: @escaping @MainActor @Sendable (Bool) -> Void) {
@@ -32,7 +32,7 @@ extension WindowController {
                 let result = accepted
                 MainLoop.run { completion(result) }
             }
-            guard let (window, _, original) = held else { return }
+            guard let (window, number, original) = held else { return }
             if let previous = self.dragTarget { self.clearDrag(previous.token) }
             if let previous = self.nativeDrag { self.clearDrag(previous.token) }
             self.focusGeneration += 1
@@ -95,10 +95,10 @@ extension WindowController {
                     return
                 }
             }
-            if let id {
-                _ = self.reconcile(id)
-                self.notifyStackChanged()
-            }
+            guard let id else { return }
+            // Where the user let go, also when a slow app isn't there yet.
+            if cancelled || !self.takeDividersAlong(id, from: target.grab.frame, to: target.lastFrame) { _ = self.reconcile(id) }
+            self.notifyStackChanged()
         }
     }
 }

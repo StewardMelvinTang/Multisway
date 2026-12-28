@@ -152,7 +152,9 @@ extension WindowController {
     func appTerminated(_ pid: pid_t) {
         queue.async {
             self.adoptionScans[pid] = nil
-            self.gliding[pid] = nil
+            if self.gliding.removeValue(forKey: pid)?.isPaused == true { self.rememberPausedModes() }
+            self.following = self.following.filter { $0.key.pid != pid }
+            self.ownWrites = self.ownWrites.filter { $0.key.pid != pid }
             self.lastNormal.forget { $0.pid == pid }
             for id in self.windows.keys.filter({ self.windows[$0]?.pid == pid }) {
                 self.remove(id, reason: "its app quit")

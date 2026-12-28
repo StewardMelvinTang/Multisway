@@ -180,6 +180,19 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
         /// How far the window's top edge sits below its zone's top edge (the tab bar strip).
         var inset: CGFloat = 0
 
+        /// How far this edge of a window moved while the opposite one stayed. Nil when the window was moved as a whole.
+        func pulled(from original: CGRect, to observed: CGRect) -> CGFloat? {
+            let columns = divider.axis == .columns
+            let first = columns ? observed.minX - original.minX : observed.minY - original.minY
+            let last = columns ? observed.maxX - original.maxX : observed.maxY - original.maxY
+            return abs(leading ? last : first) <= 2 ? (leading ? first : last) : nil
+        }
+
+        /// How far the pointer went in the direction this edge can go.
+        func travel(from start: CGPoint, to pointer: CGPoint) -> CGFloat {
+            divider.axis == .columns ? pointer.x - start.x : pointer.y - start.y
+        }
+
         func fraction(afterResizeFrom original: CGRect, to observed: CGRect) -> Double? {
             let columns = divider.axis == .columns
             let fixed = leading ? (columns ? original.maxX : original.maxY) : (columns ? original.minX : original.minY)
@@ -410,6 +423,24 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
             let edge = SharedEdge(divider: divider, leading: leading, inset: leading && !columns ? inset : 0)
             return distance(edge) <= reach ? edge : nil
         }.min { distance($0) < distance($1) }
+    }
+
+    /// The dividers that go along with a window of the zones `keys` resized from `before` to `after`, and where to: those its
+    /// zone ends on at an edge that moved. None when both opposite edges moved (then it was moved, not resized).
+    /// - Parameter pull: the pull at the window's own edge or corner. Only the edges it took along count.
+    func dividersResized(zone keys: [String], from before: CGRect, to after: CGRect, pull: EdgePull? = nil, in bounds: CGRect,
+                         inset: CGFloat = 0) -> [(divider: String, fraction: Double)] {
+        guard let zone = region(ZoneID(display: "", keys: keys), in: bounds)?.frame else { return [] }
+        return dividers(ending: zone, in: bounds).compactMap { divider, leading in
+            let columns = divider.axis == .columns
+            let first = columns ? after.minX - before.minX : after.minY - before.minY
+            let last = columns ? after.maxX - before.maxX : after.maxY - before.maxY
+            guard abs(leading ? first : last) > 2, abs(leading ? last : first) <= 2 else { return nil }
+            if let pull, !pull.took(leading ? (columns ? .left : .top) : (columns ? .right : .bottom), from: before, to: after) { return nil }
+            let coordinate = leading ? (columns ? after.minX : after.minY - inset) : (columns ? after.maxX : after.maxY)
+            let origin = columns ? divider.bounds.minX : divider.bounds.minY
+            return (divider.id, (coordinate - origin + 0.001) / (columns ? divider.bounds.width : divider.bounds.height))
+        }
     }
 
     /// The dividers `zone` ends on, and whether it begins there (`leading`: its left or upper edge).

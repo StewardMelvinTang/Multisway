@@ -268,6 +268,12 @@ struct PointerResize: Equatable, Sendable {
         self.edges = edges.isEmpty ? [.right, .bottom] : edges
     }
 
+    /// The frame of a window that kept a size of its own instead: the edges that weren't dragged stay where they were.
+    func frame(of size: CGSize) -> CGRect {
+        CGRect(x: edges.contains(.left) ? frame.maxX - size.width : frame.minX,
+               y: edges.contains(.top) ? frame.maxY - size.height : frame.minY, width: size.width, height: size.height)
+    }
+
     /// The frame for the pointer at `point`, keeping the opposite edges fixed and never going below
     /// `minimum`. With `bounds`, moving edges stop at the display's usable area.
     func resizedFrame(at point: CGPoint, minimum: CGSize = minimumSize, within bounds: CGRect? = nil) -> CGRect {

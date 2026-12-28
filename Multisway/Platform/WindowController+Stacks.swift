@@ -600,8 +600,8 @@ extension WindowController {
     /// Fits each member of the zones in `refitZones` to its zone, once: every window in its zone that isn't
     /// at its frame or reaches past the usable area (under the Dock) is asked for it, hidden members
     /// included. A window that is somewhere else, out of rotation, parked or waiting for recovery is left
-    /// alone. A size the app doesn't take is waited for briefly (`placeConfirmed`) before it counts as a
-    /// limit; then the window keeps the size it has at its zone's corner.
+    /// alone. One that doesn't take its frame at once (`placeConfirmed`), or whose app doesn't answer, is followed
+    /// until it is there or has come to rest at a size of its own (`follow`).
     func refitStacks() {
         let zones = refitZones
         refitZones.removeAll()
@@ -674,7 +674,7 @@ extension WindowController {
                 }
                 continue
             }
-            if let failed = lastRefit[member.id], now - failed < Self.refitCooldown { continue }
+            if let failed = lastRefit[member.id], failed.room.matchesWindowFrame(target), now - failed.time < Self.refitCooldown { continue }
             if hasRefused(member.id, target: target, observed: observed) { continue }
             // The window in front during the drag, still larger than asked: the drag's watch goes on. Unchanged
             // under smaller asks for as long as it takes to answer, counted from the drag (not from the release),

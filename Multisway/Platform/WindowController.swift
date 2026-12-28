@@ -177,6 +177,8 @@ final class WindowController: @unchecked Sendable {
         let number: CGWindowID
         let pid: pid_t
         let gesture: TitleBarDrag
+        /// Where the button came up. Nil while it is down, and for a drag that was cancelled.
+        var released: CGPoint?
     }
 
     enum NativeDrag {
@@ -186,6 +188,9 @@ final class WindowController: @unchecked Sendable {
     struct EdgeResize {
         let token: UUID
         let revision: Int
+        let motionRevision: Int
+        /// Where the edge was pressed.
+        let start: CGPoint
         var id: WindowID
         let zone: ZoneID
         let edge: WindowLayout.SharedEdge
@@ -242,9 +247,9 @@ final class WindowController: @unchecked Sendable {
     var sizeLimits: [WindowID: SizeLimit] = [:]
     /// Windows the user just dragged (title bar, move keys): only these can leave a stack by moving.
     var movedByUser: Set<WindowID> = []
-    /// When each member was last fitted to its zone by a refit, so a window that stays off its frame (an
-    /// app with a minimum taller than the zone) is asked again only after `refitCooldown`.
-    var lastRefit: [WindowID: TimeInterval] = [:]
+    /// When each member last kept a size of its own, and what its zone had for it then: a window that stays off its frame
+    /// (an app with a minimum taller than the zone) is asked for the same again only after `refitCooldown`.
+    var lastRefit: [WindowID: (time: TimeInterval, room: CGRect)] = [:]
     /// A zone frame a window didn't take after `placeConfirmed`'s wait, and the frame it kept: it isn't
     /// asked again (by a refit, or before it is chosen) until one of the two changes.
     var refusals: [WindowID: (target: CGRect, kept: CGRect)] = [:]
@@ -343,6 +348,8 @@ final class WindowController: @unchecked Sendable {
     var following: [WindowKey: FollowedWindow] = [:]
     /// The apps whose windows were moved lately: whether they would glide, and don't for now (`stopGliding`).
     var gliding: [pid_t: Gliding] = [:]
+    /// Multisway is about to quit (`resumeGlidingNow`).
+    var isQuitting = false
     /// Stacked windows that are minimized, whose app is hidden, or that closed: while they also wait to be
     /// placed again (`pendingRecovery`), they show no tab and leave no room for the strip (`shownMembers`).
     /// A window that is only slow, or reads as closed while the screen is locked, is not in here.

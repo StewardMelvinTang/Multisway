@@ -292,6 +292,69 @@ struct CoreChecks {
         for (x, id) in [(CGFloat(300), "left-split"), (1300, "right-split")] {
             precondition(quarters.sharedEdge(at: CGPoint(x: x, y: both.maxY + 3), of: both, zone: ["left", "right"], in: wide)?.divider.id == id)
         }
+        // Resized without a divider following along (by a corner, or from anywhere): the dividers its zone ends on at the
+        // edges that moved go there afterwards. An edge at the border of the display has none.
+        let corner = CGRect(x: 0, y: 0, width: upper.width + 130, height: upper.height - 70)
+        let taken = quarters.dividersResized(zone: ["left"], from: upper, to: corner, in: wide)
+        precondition(taken.map(\.divider) == ["main", "left-split"])
+        var pulled = DisplayLayouts(fallback: quarters)
+        for (id, fraction) in taken { pulled = pulled.resizing(display: "one", divider: id, fraction: fraction)!.0 }
+        precondition(pulled.layout(for: "one").frame(for: "left", in: wide) == corner)
+        precondition(pulled.layout(for: "one").frame(for: "right", in: wide)!.minX == corner.maxX)
+        precondition(quarters.dividersResized(zone: ["left"], from: upper, to: upper.offsetBy(dx: 60, dy: 40), in: wide).isEmpty)
+        precondition(quarters.dividersResized(zone: ["left"], from: upper, to: upper, in: wide).isEmpty)
+        // Pulled at that corner, both follow. By the edge between them, only that one. The pointer went as far as the edges.
+        for (point, ids) in [(CGPoint(x: upper.maxX + 3, y: upper.maxY - 6), ["main", "left-split"]), (CGPoint(x: upper.maxX - 4, y: 200), ["main"]),
+                             (CGPoint(x: 300, y: 12), []), (CGPoint(x: 300, y: 2), [])] {
+            let pull = EdgePull(start: point, end: CGPoint(x: point.x + 130, y: point.y - 70))
+            precondition(quarters.dividersResized(zone: ["left"], from: upper, to: corner, pull: pull, in: wide).map(\.divider) == ids)
+            precondition(pull.resized(from: upper, to: corner) == !ids.isEmpty)
+        }
+        // A window that stops at its smallest size stays behind the pointer.
+        let stopped = EdgePull(start: CGPoint(x: upper.maxX, y: 200), end: CGPoint(x: 200, y: 200))
+        precondition(stopped.resized(from: upper, to: CGRect(x: 0, y: 0, width: 500, height: upper.height)))
+        // A lower window zooms from a double-click on its title bar, or a menu tiles it: its upper edge moves, close to where it
+        // was pressed. The pointer stays where it is, or goes elsewhere.
+        let under = quarters.frame(for: "lower-right", in: wide)!, title = CGPoint(x: under.minX + 200, y: under.minY + 12)
+        for grown in [wide, CGRect(x: under.minX, y: 0, width: under.width, height: 900), CGRect(x: under.minX, y: 300, width: under.width, height: 600)] {
+            for end in [title, CGPoint(x: title.x + 2, y: title.y - 1), CGPoint(x: title.x + 300, y: title.y), CGPoint(x: title.x, y: title.y + 90),
+                        CGPoint(x: title.x, y: title.y - 60)] {
+                let pull = EdgePull(start: title, end: end)
+                precondition(!pull.resized(from: under, to: grown))
+                precondition(quarters.dividersResized(zone: ["lower-right"], from: under, to: grown, pull: pull, in: wide).isEmpty)
+            }
+        }
+        // The same window held close to its top and thrown at the screen's upper edge, where macOS makes it fill the screen: its
+        // title bar was held, and no edge. Right at the edge, or by a corner, it is a pull.
+        let thrown = CGRect(x: under.minX, y: 0, width: under.width, height: 900)
+        for (depth, isPull) in [(CGFloat(3), true), (9, false), (14, false)] {
+            let start = CGPoint(x: under.minX + 200, y: under.minY + depth)
+            precondition(EdgePull(start: start, end: CGPoint(x: start.x, y: 2)).resized(from: under, to: thrown) == isPull, "\(depth)")
+        }
+        precondition(EdgePull(start: CGPoint(x: under.minX + 6, y: under.minY + 12), end: CGPoint(x: under.minX + 6, y: 12)).resized(from: under, to: thrown))
+        // What goes with the pointer: exactly, a little off, or stopped short. Not what goes without it, against it or far ahead.
+        for (delta, travel, slack, follows) in [(CGFloat(100), CGFloat(100), CGFloat(16), true), (-90, -100, 16, true), (112, 100, 16, true), (30, 400, 16, true),
+                                                (0, 0, 16, true), (-3, 6, 16, true), (-120, 0, 16, false), (-120, 2, 16, false), (120, -100, 16, false),
+                                                (300, 100, 16, false), (300, 200, 240, true), (-300, 4, 44, false)] {
+            precondition(EdgePull.follows(delta, pointer: travel, slack: slack) == follows, "\(delta) \(travel) \(slack)")
+        }
+        // The edge between two zones by itself: how far it was pulled, and nothing for a window moved as a whole.
+        let seam = quarters.sharedEdge(at: CGPoint(x: under.midX, y: under.minY + 2), of: under, zone: ["lower-right"], in: wide)!
+        precondition(seam.pulled(from: under, to: CGRect(x: under.minX, y: under.minY - 80, width: under.width, height: under.height + 80)) == -80)
+        precondition(seam.pulled(from: under, to: under.offsetBy(dx: 30, dy: -80)) == nil && seam.pulled(from: under, to: under) == 0)
+        precondition(seam.travel(from: CGPoint(x: 10, y: 500), to: CGPoint(x: 400, y: 420)) == -80)
+        // Moved as a whole, or by nobody.
+        precondition(!EdgePull(start: title, end: CGPoint(x: title.x, y: title.y - 80)).resized(from: under, to: under.offsetBy(dx: 0, dy: -80)))
+        precondition(!EdgePull(start: title, end: title).resized(from: under, to: under))
+        let fromBorder = CGRect(x: 200, y: 0, width: upper.width - 200, height: upper.height)
+        precondition(quarters.dividersResized(zone: ["left"], from: upper, to: fromBorder, in: wide).isEmpty)
+        // Both halves of a row split follow a window across them, and a window below a tab bar brings its strip along.
+        precondition(quarters.dividersResized(zone: ["left", "right"], from: both, to: CGRect(x: 0, y: 0, width: 1600, height: 500), in: wide).map(\.divider)
+            == ["left-split", "right-split"])
+        let lowest = quarters.frame(for: "lower-left", in: wide)!, underTabs = StackFrames.windowFrame(zone: lowest, style: .tabBar, members: 2)
+        let higher = CGRect(x: underTabs.minX, y: underTabs.minY - 90, width: underTabs.width, height: underTabs.height + 90)
+        let up = quarters.dividersResized(zone: ["lower-left"], from: underTabs, to: higher, in: wide, inset: StackFrames.tabBarHeight)
+        precondition(up.count == 1 && abs(up[0].fraction * wide.height - (lowest.minY - 90)) < 0.01)
         // The corners belong to nobody: two edges move there.
         precondition(quarters.sharedEdge(at: CGPoint(x: upper.maxX - 2, y: upper.maxY - 3), of: upper, zone: ["left"], in: wide) == nil)
         // One window over everything has no divider at its edges.
@@ -1223,9 +1286,9 @@ struct CoreChecks {
         let display = WindowDisplay(id: "a", bounds: CGRect(x: 0, y: 0, width: 1728, height: 1117), usableBounds: CGRect(x: 0, y: 39, width: 1728, height: 1021))
         let zone = CGRect(x: 864, y: 39, width: 864, height: 1021), before = CGSize(width: 1000, height: 600)
         /// Plays a window whose app answers with `frame(time, asked again at, moved to)` and returns how it ends, when, and what was asked of it.
-        func play(from size: CGSize = before, zone: CGRect? = zone, resizable: Bool = true,
+        func play(from size: CGSize = before, zone: CGRect? = zone, resizable: Bool = true, glides: Bool = false,
                   _ frame: (_ time: Double, _ asked: [Double], _ moves: [CGPoint]) -> CGRect?) -> (end: Landing.Verdict, at: Double, asked: Int, moves: [CGPoint]) {
-            var landing = Landing(target: Self.landingTarget, zone: zone, display: zone == nil ? nil : display, before: size, isResizable: resizable, at: 100)
+            var landing = Landing(target: Self.landingTarget, zone: zone, display: zone == nil ? nil : display, before: size, isResizable: resizable, glides: glides, at: 100)
             var time = 100.04, asked: [Double] = [], moves: [CGPoint] = []
             while true {
                 let verdict = landing.look(frame(time - 100, asked, moves), at: time)
@@ -1254,23 +1317,32 @@ struct CoreChecks {
         end = play { _, _, _ in nil }
         precondition(end.end == .givenUp && end.at >= Landing.limit)
         // Gliding there: nothing is asked while it moves.
-        end = play { time, _, _ in
+        end = play(glides: true) { time, _, _ in
             let t = min(1, time / 0.28)
             return CGRect(x: target.minX, y: target.minY, width: before.width + (target.width - before.width) * t, height: before.height + (target.height - before.height) * t)
         }
         precondition(end.end == .landed && end.asked == 0 && end.moves.isEmpty)
         // Gliding, and stopped half way (a move replaced the resize): asked once more, then there.
-        end = play { time, asked, _ in asked.isEmpty ? CGRect(x: target.minX, y: target.minY, width: 940, height: 800) : target }
+        end = play(glides: true) { time, asked, _ in asked.isEmpty ? CGRect(x: target.minX, y: target.minY, width: 940, height: 800) : target }
         precondition(end.end == .landed && end.asked == 1)
         // Replaced before it began: the size it had before.
-        end = play { _, asked, _ in asked.isEmpty ? old : target }
+        end = play(glides: true) { _, asked, _ in asked.isEmpty ? old : target }
         precondition(end.end == .landed && end.asked == 1 && end.at > Landing.lineUp)
-        // A smallest size larger than the zone: asked once more, lined up with the display's edge, then left at it. Quickly.
-        end = play { _, _, moves in CGRect(origin: moves.last ?? target.origin, size: CGSize(width: 900, height: 1021)) }
-        precondition(end.end == .keepsOwnSize && end.asked == 1 && end.moves == [CGPoint(x: 828, y: 39)] && end.at < 1.2, "\(end)")
+        // A smallest size larger than the zone: lined up with the display's edge, then left at it. Quickly. Gliding, it is
+        // asked once more before that.
+        for glides in [false, true] {
+            end = play(glides: glides) { _, _, moves in CGRect(origin: moves.last ?? target.origin, size: CGSize(width: 900, height: 1021)) }
+            precondition(end.end == .keepsOwnSize && end.asked == (glides ? 1 : 0) && end.moves == [CGPoint(x: 828, y: 39)])
+            precondition(end.at < (glides ? 1.2 : 0.7), "\(end)")
+        }
         // The size it has already is its smallest: that takes patience, since a slow app looks the same. In line long before.
-        end = play { _, _, moves in CGRect(origin: moves.last ?? target.origin, size: before) }
-        precondition(end.end == .keepsOwnSize && end.moves == [CGPoint(x: 728, y: 39)] && end.at >= Landing.patience && end.at < 3.2)
+        var linedUp = 0.0
+        end = play { time, _, moves in
+            if !moves.isEmpty, linedUp == 0 { linedUp = time }
+            return CGRect(origin: moves.last ?? target.origin, size: before)
+        }
+        precondition(end.end == .keepsOwnSize && end.moves == [CGPoint(x: 728, y: 39)] && end.at >= Landing.patience && end.at < 3)
+        precondition(linedUp < 0.8, "\(linedUp)")
         // Its app says at once that it can't be resized.
         end = play(resizable: false) { _, _, moves in CGRect(origin: moves.last ?? target.origin, size: before) }
         precondition(end.end == .keepsOwnSize && end.asked == 0 && end.at < 1)
@@ -1283,13 +1355,13 @@ struct CoreChecks {
         end = play { _, _, _ in CGRect(origin: CGPoint(x: 300, y: 200), size: target.size) }
         precondition(end.end == .keepsOwnSize && end.moves.count == Landing.retries)
         // Above the display, where macOS doesn't let it get as low as asked: moved first, and only then asked for its size.
-        end = play(from: CGSize(width: 702, height: 907)) { _, asked, moves in
+        end = play(from: CGSize(width: 702, height: 907), glides: true) { _, asked, moves in
             if moves.isEmpty { return CGRect(x: target.minX, y: -296, width: asked.isEmpty ? 702 : target.width, height: asked.isEmpty ? 907 : 350) }
             return CGRect(origin: target.origin, size: asked.isEmpty ? CGSize(width: 702, height: 907) : target.size)
         }
         precondition(end.end == .landed && end.moves == [target.origin] && end.asked == 1)
         // In no zone: to the place it was dropped at, also when that is half off the display.
-        end = play(zone: nil) { _, asked, moves in
+        end = play(zone: nil, glides: true) { _, asked, moves in
             CGRect(origin: moves.last ?? CGPoint(x: 1500, y: 600), size: asked.isEmpty ? before : CGSize(width: 700, height: 900))
         }
         precondition(end.end == .keepsOwnSize && end.moves == [target.origin] && end.asked == 2)
@@ -2485,6 +2557,11 @@ struct CoreChecks {
     static func checkPointerResize() {
         let frame = CGRect(x: 100, y: 100, width: 600, height: 300)
         // Thirds decide the edges; the middle resizes from the bottom-right corner.
+        // One that keeps a size of its own stays at the edges that weren't dragged.
+        precondition(PointerResize(start: CGPoint(x: 110, y: 110), frame: frame).frame(of: CGSize(width: 300, height: 200))
+            == CGRect(x: frame.maxX - 300, y: frame.maxY - 200, width: 300, height: 200))
+        precondition(PointerResize(start: CGPoint(x: 690, y: 390), frame: frame).frame(of: CGSize(width: 300, height: 200))
+            == CGRect(x: frame.minX, y: frame.minY, width: 300, height: 200))
         precondition(PointerResize(start: CGPoint(x: 110, y: 110), frame: frame).edges == [.left, .top])
         precondition(PointerResize(start: CGPoint(x: 690, y: 390), frame: frame).edges == [.right, .bottom])
         precondition(PointerResize(start: CGPoint(x: 400, y: 120), frame: frame).edges == [.top])

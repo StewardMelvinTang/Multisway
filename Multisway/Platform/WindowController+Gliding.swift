@@ -10,6 +10,10 @@ struct Gliding {
     var nextCheck: TimeInterval
     /// The mode was on, and is switched off for now.
     var isPaused = false
+    /// It was asked to switch it on again and gave no answer. It may have done it all the same.
+    var isAsked = false
+    /// The mode is on and has to stay on, or the app was too busy to say.
+    var mayGlide = false
 }
 
 // Assistants, dictation and similar tools switch an accessibility mode on in the apps they work with
@@ -34,6 +38,7 @@ extension WindowController {
     /// Called before every move and resize of a window of app `pid`: switches the mode off if it is on. While VoiceOver
     /// or Switch Control runs, it is theirs and stays on: the windows glide then.
     func stopGliding(_ pid: pid_t) {
+        guard !isQuitting else { return }
         let now = ProcessInfo.processInfo.systemUptime
         var app = gliding[pid] ?? Gliding(lastWrite: 0, nextCheck: 0)
         let inDrag = now - app.lastWrite < Self.glideStep
@@ -45,12 +50,16 @@ extension WindowController {
         var value: CFTypeRef?
         let answer = AXUIElementCopyAttributeValue(element, Self.glidingMode as CFString, &value)
         app.nextCheck = now + (answer == .cannotComplete ? Self.glideRetry : Self.glideCheck)
-        guard answer == .success, value as? Bool == true,
+        app.mayGlide = answer == .cannotComplete || answer == .success && value as? Bool == true
+        guard answer == .success, app.mayGlide,
               !NSWorkspace.shared.isVoiceOverEnabled, !NSWorkspace.shared.isSwitchControlEnabled else { return }
         // The answer is an error even when it works, so it says nothing.
         _ = AXUIElementSetAttributeValue(element, Self.glidingMode as CFString, kCFBooleanFalse)
+        app.mayGlide = false
         guard !app.isPaused else { return }
         app.isPaused = true
+        gliding[pid] = app
+        rememberPausedModes()
         log.notice("Gliding: pid \(pid, privacy: .public) is in the accessibility mode that lets its windows glide; switched off while they are moved")
         resumeGliding(pid, after: Self.glideRest)
     }
@@ -59,20 +68,65 @@ extension WindowController {
         queue.asyncAfter(deadline: .now() + delay) {
             guard let app = self.gliding[pid], app.isPaused else { return }
             let left = app.lastWrite + Self.glideRest - ProcessInfo.processInfo.systemUptime
-            if left > 0.005 { self.resumeGliding(pid, after: left) } else { self.resumeGliding(pid) }
+            if left > 0.005 { return self.resumeGliding(pid, after: left, tries: tries) }
+            guard !self.resumeGliding(pid) else { return }
+            guard tries < Self.glideTries else { self.gliding[pid] = nil; return }
+            self.resumeGliding(pid, after: min(10, Self.glideRest * pow(2, Double(tries))), tries: tries + 1)
         }
     }
 
-    /// Gives an app its mode back, if Multisway switched it off.
-    private func resumeGliding(_ pid: pid_t) {
-        guard gliding.removeValue(forKey: pid)?.isPaused == true else { return }
+    /// Gives an app its mode back, if Multisway switched it off. False when the app doesn't answer: macOS keeps only five
+    /// requests for one that hangs, so it may never get this one.
+    @discardableResult
+    private func resumeGliding(_ pid: pid_t) -> Bool {
+        guard let app = gliding[pid], app.isPaused else { gliding[pid] = nil; return true }
         let element = AXUIElementCreateApplication(pid)
-        _ = AXUIElementSetMessagingTimeout(element, 0.25)
-        _ = AXUIElementSetAttributeValue(element, Self.glidingMode as CFString, kCFBooleanTrue)
+        _ = AXUIElementSetMessagingTimeout(element, app.isAsked ? 0.1 : 0.25)
+        var value: CFTypeRef?
+        // Some apps count how often they are asked.
+        if app.isAsked, AXUIElementCopyAttributeValue(element, Self.glidingMode as CFString, &value) == .cannotComplete { return false }
+        if value as? Bool != true,
+           AXUIElementSetAttributeValue(element, Self.glidingMode as CFString, kCFBooleanTrue) == .cannotComplete {
+            gliding[pid]?.isAsked = true
+            return false
+        }
+        gliding[pid] = nil
+        rememberPausedModes()
+        return true
     }
 
-    /// Multisway quits: every app gets its mode back now.
+    /// The apps whose mode is off right now, in case Multisway is killed meanwhile.
+    private static let pausedModes = "pausedAccessibilityModes"
+
+    func rememberPausedModes() {
+        let paused = gliding.filter(\.value.isPaused).keys.map { "\($0) \(NSRunningApplication(processIdentifier: $0)?.bundleIdentifier ?? "")" }
+        UserDefaults.standard.set(paused.isEmpty ? nil : paused.sorted(), forKey: Self.pausedModes)
+    }
+
+    /// At launch: gives the mode back to apps that were left without it, because Multisway was killed while it moved a window.
+    func resumeGlidingAfterCrash() {
+        let left = UserDefaults.standard.stringArray(forKey: Self.pausedModes) ?? []
+        guard !left.isEmpty else { return }
+        queue.async {
+            for entry in left {
+                // The same app still, not another one that has got its number since.
+                let parts = entry.split(separator: " ", maxSplits: 1)
+                guard let pid = parts.first.flatMap({ pid_t($0) }), let app = NSRunningApplication(processIdentifier: pid),
+                      app.bundleIdentifier ?? "" == (parts.count > 1 ? String(parts[1]) : "") else { continue }
+                self.gliding[pid, default: Gliding(lastWrite: 0, nextCheck: 0)].isPaused = true
+                self.gliding[pid]?.isAsked = true
+                self.resumeGliding(pid, after: 0)
+                self.log.notice("Gliding: pid \(pid, privacy: .public) gets its accessibility mode back; Multisway didn't quit properly the last time")
+            }
+            self.rememberPausedModes()
+        }
+    }
+
+    /// Multisway quits: every app gets its mode back now, and none loses it again.
     func resumeGlidingNow() {
-        queue.sync { for pid in Array(self.gliding.keys) { self.resumeGliding(pid) } }
+        queue.sync {
+            self.isQuitting = true
+            for pid in Array(self.gliding.keys) { self.resumeGliding(pid) }
+        }
     }
 }

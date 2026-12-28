@@ -137,7 +137,7 @@ final class TitleBarDragMonitor {
         guard let current = gesture else { return }
         endTracking()
         if current.sharedEdge {
-            windows.trackEdgeResize(current.token, finished: true, cancelled: true, completion: edgeFinished)
+            windows.trackEdgeResize(current.token, to: current.pointer, finished: true, cancelled: true) { [edgeFinished] _ in edgeFinished() }
         } else {
             windows.cancelDrag(current.token)
         }
@@ -257,9 +257,14 @@ final class TitleBarDragMonitor {
             self.gesture?.checking = true
             self.gesture?.nextCheck = now + 1.0 / 30.0
             edgeFeedback(current.start, point)
-            windows.trackEdgeResize(current.token) { [weak self] in
-                guard self?.gesture?.token == current.token else { return }
-                self?.gesture?.checking = false
+            windows.trackEdgeResize(current.token, to: point) { [weak self] isMove in
+                guard let self, self.gesture?.token == current.token else { return }
+                self.gesture?.checking = false
+                guard isMove else { return }
+                self.edgeFeedback(nil, nil)
+                self.edgeFinished()
+                self.gesture?.accepted = .titleBar
+                self.updatePointer(self.gesture?.pointer ?? point, flags: self.gesture?.flags ?? flags)
             }
             return
         }
@@ -290,15 +295,21 @@ final class TitleBarDragMonitor {
         let region = current.selection.update(at: point, flags: flags, layout: current.layout,
                                               displays: current.displays, moving: true)
         endTracking()
-        if current.sharedEdge {
-            windows.trackEdgeResize(current.token, finished: true, completion: edgeFinished)
-            return
+        let ended = current
+        guard ended.sharedEdge else { return finishTitleBar(ended, at: point, region: region) }
+        windows.trackEdgeResize(ended.token, to: point, finished: true) { [weak self] isMove in
+            guard let self else { return }
+            self.edgeFinished()
+            if isMove { self.finishTitleBar(ended, at: point, region: region) }
         }
+    }
+
+    private func finishTitleBar(_ current: Gesture, at point: CGPoint, region: SnapRegion?) {
         // A plain drag (Shift never held) only matters when the window was snapped: on release it gets
         // back the size it had before, if that option is on.
         let plainDrag = !current.selection.wasEngaged
         guard !plainDrag || RestoreSizePreference.enabled else {
-            windows.cancelDrag(current.token)
+            windows.cancelDrag(current.token, released: point)
             return
         }
         let destination = current.displays.first { $0.bounds.contains(point) } ?? current.display

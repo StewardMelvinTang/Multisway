@@ -12,8 +12,8 @@ struct Landing: Equatable, Sendable {
         case landed
         /// Nothing is certain yet: look again after so many seconds.
         case onItsWay(Double)
-        /// It rests at another size than asked. Ask once more: while windows glide, a move that follows a resize
-        /// replaces it, and the window stops half way, or doesn't start.
+        /// It rests at another size than asked, and glides. Ask once more: a move that follows a resize replaces it then,
+        /// and the window stops half way, or doesn't start.
         case unfinished
         /// It rests, but not where a window of its size belongs. Move it there and look again.
         case misplaced(CGPoint)
@@ -45,6 +45,8 @@ struct Landing: Equatable, Sendable {
     let before: CGSize
     /// False for a window whose app says its size can't be changed.
     let isResizable: Bool
+    /// macOS lets the windows of its app glide, or may do so.
+    let glides: Bool
     let began: Double
 
     private(set) var last: CGRect?
@@ -61,12 +63,14 @@ struct Landing: Equatable, Sendable {
     /// Since when it has been where it was asked to be.
     private(set) var arrived: Double?
 
-    init(target: CGRect, zone: CGRect?, display: WindowDisplay?, before: CGSize, isResizable: Bool = true, at time: Double) {
+    init(target: CGRect, zone: CGRect?, display: WindowDisplay?, before: CGSize, isResizable: Bool = true, glides: Bool = false,
+         at time: Double) {
         self.target = target
         self.zone = zone
         self.display = display
         self.before = before
         self.isResizable = isResizable
+        self.glides = glides
         began = time
         stirred = time
     }
@@ -74,7 +78,7 @@ struct Landing: Equatable, Sendable {
     /// What the window's frame says now. Nil when its app doesn't answer.
     mutating func look(_ frame: CGRect?, at time: Double) -> Verdict {
         guard time - began < Self.limit else { return .givenUp }
-        let next = Verdict.onItsWay(time - began < 0.5 ? 0.08 : 0.2)
+        let next = Verdict.onItsWay(time - stirred < 0.75 ? 0.08 : 0.2)
         guard let frame else {
             stirred = time
             return next
@@ -96,7 +100,7 @@ struct Landing: Equatable, Sendable {
         func isOff(_ place: CGPoint) -> Bool { abs(frame.minX - place.x) > 2 || abs(frame.minY - place.y) > 2 }
         let place = if let zone, let display { StackFrames.keptSizeFrame(size: frame.size, target: target, zone: zone, on: display).origin }
             else { target.origin }
-        if isResizable, !hasSize, asked < Self.retries, kept.map({ differs(frame.size, $0, by: 2) }) ?? true {
+        if glides, isResizable, !hasSize, asked < Self.retries, kept.map({ differs(frame.size, $0, by: 2) }) ?? true {
             // First to its place: macOS keeps a part of every window on the display, and one that sticks out gets another
             // size than it was asked for.
             if isOff(target.origin), isOff(place), moved < Self.retries {

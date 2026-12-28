@@ -16,12 +16,22 @@ struct FollowedWindow {
         let note: String?
     }
 
+    /// The user has just resized it with the right button: the dividers beside it go along when it has come to rest.
+    struct Resized {
+        let grab: PointerResize
+        /// An app that answers quickly doesn't need `Landing`'s patience to show its smallest size.
+        var watch: DragSizeWatch
+    }
+
     let token = UUID()
     let window: WindowController.Window
     /// Nil for a window in no stack: it is only brought where it belongs.
     let place: Place?
     let revision: Int
     var landing: Landing
+    var resized: Resized?
+    /// Its app didn't answer the last time: it is given less time, and longer between two looks. The others wait meanwhile.
+    var isSilent = false
 }
 
 // Windows on their way to a new frame. One that isn't there right after it was asked is looked at a few times until it is,
@@ -48,15 +58,18 @@ extension WindowController {
         var settable = DarwinBoolean(true)
         let answer = AXUIElementIsAttributeSettable(window.element, kAXSizeAttribute as CFString, &settable)
         let landing = Landing(target: target, zone: zone, display: display, before: before,
-                              isResizable: answer != .success || settable.boolValue, at: ProcessInfo.processInfo.systemUptime)
+                              isResizable: answer != .success || settable.boolValue, glides: gliding[window.pid]?.mayGlide == true,
+                              at: ProcessInfo.processInfo.systemUptime)
         let followed = FollowedWindow(window: window, place: place, revision: commandDisplayRevision, landing: landing)
         following[key(window)] = followed
         look(at: followed, after: 0.04)
     }
 
-    /// Whether the stacked window is on its way to `target` already.
+    /// Whether the stacked window is on its way to `target` already, or the user has just given it another size: then its zone
+    /// goes with it in a moment.
     func isOnItsWay(_ id: WindowID, to target: CGRect) -> Bool {
-        windows[id].flatMap { following[key($0)] }?.landing.target.matchesWindowFrame(target) == true
+        guard let followed = windows[id].flatMap({ following[key($0)] }) else { return false }
+        return followed.resized != nil || followed.landing.target.matchesWindowFrame(target)
     }
 
     private func look(at followed: FollowedWindow, after delay: TimeInterval) {
@@ -76,7 +89,7 @@ extension WindowController {
             following[key] = nil
             return
         }
-        if isHeld(window) {
+        if isHeld(window) || followed.resized != nil && nativeDrag?.pid == window.pid {
             // A click on a stacked window, or a drag that ends with a look of its own. A window in no stack is the user's now.
             if followed.place == nil { following[key] = nil } else { look(at: followed, after: 0.2) }
             return
@@ -96,22 +109,43 @@ extension WindowController {
             _ = setSize(followed.landing.target.size, of: window)
             look(at: followed, after: 0.08)
         case .misplaced(let corner):
-            _ = setPosition(corner, of: window)
+            // Its stack knows at once: a window that isn't where its stack has it doesn't count as the one in front.
+            if setPosition(corner, of: window), followed.resized == nil, let place = followed.place, let observed {
+                stacks.updateFrame(of: place.id, in: place.zone, to: CGRect(origin: corner, size: observed.size), keepingPlaced: true)
+            }
             look(at: followed, after: 0.08)
         case .landed:
             following[key] = nil
             guard let place = followed.place else { return }
-            // Its zone may want it elsewhere by now (a second window joined, and the tabs need their room).
-            if let zone = zonePlace(place.zone)?.frame,
-               !stackFrame(place.zone, zoneFrame: zone, for: place.id).matchesWindowFrame(followed.landing.target) { scheduleRefit([place.zone]) }
+            if let resized = followed.resized { return finish(resized, place, at: followed.landing.target) }
+            refitIfWantedElsewhere(place)
             notifyStackChanged()
         case .keepsOwnSize:
             following[key] = nil
-            if let place = followed.place, let observed { keepOwnSize(window, at: observed, place, followed.landing) }
+            guard let place = followed.place, let observed else { return }
+            guard let resized = followed.resized else { return keepOwnSize(window, at: observed, place, followed.landing) }
+            learnLimit(place.id, requested: followed.landing.target.size, actual: observed.size, minimumOnly: true)
+            let kept = resized.grab.frame(of: observed.size)
+            if !observed.matchesWindowFrame(kept) { _ = setPosition(kept.origin, of: window) }
+            finish(resized, place, at: kept)
         case .givenUp:
             following[key] = nil
+            if let place = followed.place, followed.resized != nil { _ = reconcile(place.id) }
             log.notice("Fit: pid \(window.pid, privacy: .public)'s window hasn't come to rest at \(Self.text(followed.landing.target), privacy: .public) in \(Int(Landing.limit), privacy: .public) s; left as it is (\(Self.text(observed), privacy: .public))")
         }
+    }
+
+    /// The zone may want the window elsewhere by now: a second one joined, and the tabs need their room.
+    private func refitIfWantedElsewhere(_ followed: FollowedWindow.Place) {
+        guard let zone = zonePlace(followed.zone)?.frame,
+              !stackFrame(followed.zone, zoneFrame: zone, for: followed.id).matchesWindowFrame(followed.room) else { return }
+        scheduleRefit([followed.zone])
+    }
+
+    /// The window the user resized is at `frame` now.
+    private func finish(_ resized: FollowedWindow.Resized, _ place: FollowedWindow.Place, at frame: CGRect) {
+        if !takeDividersAlong(place.id, from: resized.grab.frame, to: frame) { _ = reconcile(place.id) }
+        notifyStackChanged()
     }
 
     /// The window has come to rest at a size of its own. It stays in its zone at that size, and isn't asked again until
@@ -143,9 +177,10 @@ extension WindowController {
             return
         }
         learnLimit(id, requested: landing.target.size, actual: current.size, minimumOnly: followed.minimumOnly)
-        lastRefit[id] = ProcessInfo.processInfo.systemUptime
-        refusals[id] = (stackFrame(followed.zone, zoneFrame: place.frame), current)
+        lastRefit[id] = (ProcessInfo.processInfo.systemUptime, followed.room)
+        refusals[id] = (followed.room, current)
         stacks.updateFrame(of: id, in: followed.zone, to: current)
+        refitIfWantedElsewhere(followed)
         log.notice("Fit: pid \(window.pid, privacy: .public)'s window in \(followed.zone.keys.joined(separator: "+"), privacy: .public) keeps its own size (\(Self.text(current), privacy: .public) for \(Self.text(landing.target), privacy: .public))\(StackFrames.overflows(current, usable: usable) ? ", more than the room it has" : "", privacy: .public)")
         notifyStackChanged()
         if let note = followed.note { report(note) }

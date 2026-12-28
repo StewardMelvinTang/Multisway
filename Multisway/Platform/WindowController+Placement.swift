@@ -34,7 +34,9 @@ extension WindowController {
         // The zone's shown members once this window is in it decide whether it sits below a tab bar: members
         // that are minimized or whose app is hidden show no tab, so with only those it fills the zone.
         let others = shownMembers(in: region.id).filter { $0.id != existingID }.count
-        let target = stackFrame(region.id, zoneFrame: region.frame, members: others + 1)
+        let zoneFrame = stackFrame(region.id, zoneFrame: region.frame, members: others + 1)
+        // One known not to get as small goes straight to where a window of its size belongs.
+        let target = existingID.map { fittedFrame(for: $0, zone: zoneFrame, within: region.frame, on: display) } ?? zoneFrame
         let placed = place(focused, from: original, at: target, motionRevision: slide, interactive: interactive)
         guard displaysAreCurrent else { return }
         if placed == nil, !canMove(focused) {
