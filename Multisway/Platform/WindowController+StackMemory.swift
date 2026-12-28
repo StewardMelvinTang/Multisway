@@ -213,12 +213,17 @@ extension WindowController {
                     restored.insert(f)
                     continue
                 }
-                var frame = open.frame
+                var frame = open.frame, isSlow = false
                 if !StackFrames.isPlaced(open.frame, zone: region.frame) {
-                    // Placed once; an app that sizes in steps lands at the zone's corner at its own size.
-                    let placed = place(window, from: open.frame, at: target) ?? readFrame(of: window)
-                    guard let placed, StackFrames.isPlaced(placed, zone: region.frame) else { continue }
-                    frame = placed
+                    // Placed once. An app that sizes in steps lands at the zone's corner at its own size, and one that is slow
+                    // (many are, right after login) gets there later.
+                    if let placed = place(window, from: open.frame, at: target) ?? readFrame(of: window),
+                       StackFrames.isPlaced(placed, zone: region.frame) {
+                        frame = placed
+                    } else {
+                        guard displaysAreCurrent, canMove(window) else { continue }
+                        isSlow = true
+                    }
                 }
                 if windows[id] == nil {
                     windows[id] = window
@@ -226,6 +231,9 @@ extension WindowController {
                 }
                 stacks.place(id, in: zone, frame: frame, restoreSize: savedWindow.restoreSize)
                 pendingRecovery.remove(id)
+                if isSlow {
+                    follow(id, to: target, room: target, from: open.frame.size, in: zone, zoneFrame: region.frame, on: display, minimumOnly: true)
+                }
                 order.append(id)
                 if stack.selected == flat[f].index { selected = id }
                 restored.insert(f)
