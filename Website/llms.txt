@@ -25,7 +25,7 @@
 - Tabs: each stack shows tabs as a bar or as a compact pill. Click a tab to bring that window forward in the same spot, or drag a tab to another zone.
 - Switching: Control-Option-Q and Control-Option-E step through the stack; Control-Option-W picks a window by number or title. Every shortcut can be changed.
 - Resizing: drag the line between two windows and both sides resize. Right-click a tab to split its zone.
-- Move and resize from anywhere: hold Option-Command and drag anywhere inside a window to move it, or right-drag to resize it. Off until you turn it on in Settings.
+- Move and resize from anywhere: hold Control-Option and drag anywhere inside a window to move it, or right-drag to resize it. Off until you turn it on in Settings.
 - Keyboard: move a window to the next zone or display with Control-Option and an arrow key.
 - Files: drop files onto a tab to open them in that app.
 - Displays and workspaces: each display keeps its own layout, and a workspace switches all of them at once.

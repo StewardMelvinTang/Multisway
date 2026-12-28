@@ -144,7 +144,7 @@ The page claims only what the README, the guide or HANDOFF backs up, and no spee
 | Files dropped on a tab open in that window's app; resting on a tab brings its window forward | Guide "Drag to snap and pick a window" (dropping files on tabs, spring-loading) |
 | Workspace profiles change every display's layout | HANDOFF M5; README "Save a workspace profile" |
 | Search data in the page head (WebSite, SoftwareApplication, SoftwareSourceCode and FAQPage): name, "UtilitiesApplication", price 0, the download, macOS 14 or later, Apple silicon | `LSMinimumSystemVersion` in the app; the release on GitHub. No rating until there is one |
-| Optional: hold ⌥⌘ and drag anywhere in a window to move it | README "Move or resize a window from its content area" (off by default; ⌥⌘ is the default keys) |
+| Optional: hold ⌃⌥ and drag anywhere in a window to move it | README "Move or resize a window from its content area" (off by default; ⌃⌥ is the default keys) |
 | Lightweight; built natively in Swift and SwiftUI, with Sparkle as the only third-party part | README on `main`, "Also built in"; HANDOFF "Current foundation"; "lightweight": `AGENTS.md`. No figures are claimed |
 | Keep any app out of Multisway | README "Leave an app alone" |
 | Touch on a touchscreen Mac, or an iPad over Sidecar, on macOS 27 | Guide "Close a window from its tab" (By touch) |
