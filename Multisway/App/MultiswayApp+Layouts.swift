@@ -44,7 +44,11 @@ extension MultiswayApp {
     func finishLayoutDrag() {
         // Windows the drag couldn't resize (slow, out of rotation, waiting) are fitted to the new zones.
         windows.fitDragCatchUp()
-        if layoutSavePending { persistLayouts() }
+        if layoutSavePending {
+            persistLayouts()
+            // Settings and the Layout menu show each layout with its split where it is now.
+            rebuildLayoutMenus()
+        }
         if layoutReflowPending {
             layoutReflowPending = false
             if AccessibilityPermission.isGranted { perform(.layout) }
