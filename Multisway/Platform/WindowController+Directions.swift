@@ -211,6 +211,12 @@ extension WindowController {
                 _ = place(focused, from: current, at: member.frame)
                 if let id = id(for: focused) { _ = reconcile(id) }
                 notifyStackChanged()
+            } else if let member, let zone = stacks.zone(of: member.id), let home = zonePlace(zone),
+                      !current.approximates(stackFrame(zone, zoneFrame: home.frame, for: member.id)) {
+                // In a zone that takes most of the screen a maximized window counts as in it, and the whole screen became its
+                // frame there. It goes back to where the zone has it.
+                fitExactly(member.id, from: current)
+                notifyStackChanged()
             } else if let index = maximizeReturns.lastIndex(where: { $0.window.matches(focused) }) {
                 let back = maximizeReturns.remove(at: index).frame
                 bring(focused, from: current, to: back)

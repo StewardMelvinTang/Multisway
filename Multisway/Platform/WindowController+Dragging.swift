@@ -138,7 +138,7 @@ extension WindowController {
         if finished, !cancelled, drag.hasResized, let observed { fitExactly(drag.id, from: observed) }
     }
 
-    /// Puts a stacked window the user has just resized exactly where its zone has it now.
+    /// Puts a stacked window the user has just resized, or brings back from maximized, exactly where its zone has it now.
     func fitExactly(_ id: WindowID, from observed: CGRect) {
         guard let window = windows[id], let zone = stacks.zone(of: id), let place = zonePlace(zone) else { return }
         let goal = fittedFrame(for: id, zone: stackFrame(zone, zoneFrame: place.frame, for: id), within: place.frame, on: place.display)
