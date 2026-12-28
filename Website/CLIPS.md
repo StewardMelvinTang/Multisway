@@ -22,6 +22,7 @@ The page shows the trailer and four short, silent, looping clips. The trailer is
 ## Rules for the files
 
 - **Both files, always.** A Mac with a Retina display plays the sharp one, so a sharp file left over from an older film would show that film there.
+- **A changed film gets a new address.** When a file is replaced under its old name, raise the number after `?v=` in `index.html` (for the trailer in three places: the source, the link in it and `data-sharp`). The parts of a video that a browser asks for come without a rule on how long to keep them, so it could go on showing the old film, or mix the two. The trailer is at `?v=2` since 28 December 2026: "Floating window" at 23 s, and ⌃⌥ as the keys from 57 to 63 s.
 - **Encoding:** MP4 with `-movflags +faststart` and BT.709 tags. The small files are H.264 (clips 30 fps, the trailer 60), the sharp ones HEVC, 10-bit, 60 fps, tagged `hvc1` (WebKit doesn't play `hev1` and falls back to the small file). The small ones keep to H.264 levels that older phones decode in hardware: 4.0 for the clips, 4.2 for the trailer. The clips have no sound.
 - **Shape:** 1440 × 714 for the clips (2400 × 1190 for the sharp file) and 16:9 for the trailer. A clip is the film's full width without the strip above the Mac, where the caption stands in the film (1920 × 952 from 98 px down).
 - **Loop:** the page repeats a clip with a plain cut, so its last frame has to lead into its first. No dissolves: two pictures on top of each other look like a mistake.
