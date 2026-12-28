@@ -252,12 +252,11 @@ enum RestoreSizePreference {
     }
 }
 
-/// Shows a pill over every stack that is on top in its zone, not only the stack being used.
-/// Costs a light check of the window list a little more than once a second while it is on.
+/// Shows a pill over every stack that is on top in its zone, not only over the one being used. On by default.
 enum AlwaysShowPillsPreference {
     static let key = "showPillsForUnfocusedStacks"
 
-    static var enabled: Bool { UserDefaults.standard.bool(forKey: key) }
+    static var enabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
 }
 
 /// Pill (a floating pill near the top of the zone) or Tab bar (a strip of tabs along the top of the

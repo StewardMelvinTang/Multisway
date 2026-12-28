@@ -1269,7 +1269,7 @@ enum DebugSnapshots {
                     }
                     if step.hasPrefix("drag:") || step.hasPrefix("chorddrag:") {
                         // "drag:x1;y1;x2;y2": a real mouse drag (files in Finder, say); the pointer goes back.
-                        // "chorddrag:…" holds ⌥⌘ on every event, the default move-from-anywhere chord.
+                        // "chorddrag:…" holds ⌃⌥ on every event, the default move-from-anywhere chord.
                         let chord = step.hasPrefix("chorddrag:")
                         let n = step.dropFirst(chord ? 10 : 5).split(separator: ";").compactMap { Double($0) }
                         guard n.count == 4 else { continue }
@@ -1279,7 +1279,7 @@ enum DebugSnapshots {
                         let source = CGEventSource(stateID: .hidSystemState)
                         func post(_ type: CGEventType, _ point: CGPoint) {
                             let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
-                            if chord { event?.flags = [.maskAlternate, .maskCommand] }
+                            if chord { event?.flags = [.maskAlternate, .maskControl] }
                             event?.post(tap: .cghidEventTap)
                         }
                         if refusesPress(at: from) { continue }

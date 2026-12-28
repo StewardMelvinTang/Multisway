@@ -387,7 +387,7 @@ private struct LayoutsPane: View {
     var body: some View {
         Form {
             Section {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+                LazyVGrid(columns: columns, alignment: .center, spacing: 14) {
                     ForEach(model.layouts) { layout in
                         let selected = layout.id == model.currentLayoutID
                         Button {
@@ -419,7 +419,7 @@ private struct LayoutsPane: View {
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, 10)
             } header: {
                 HStack(alignment: .firstTextBaseline) {
                     Text("Choose a Layout")
@@ -462,7 +462,7 @@ private struct StacksPane: View {
     @AppStorage(StackBackground.key) private var background = StackBackground.standard.rawValue
     @AppStorage(StackAppearance.opacityKey) private var pillOpacity = StackAppearance.defaultOpacity
     @AppStorage(StackAppearance.hoverSpeedKey) private var hoverSpeed = 1.0
-    @AppStorage(AlwaysShowPillsPreference.key) private var alwaysShow = false
+    @AppStorage(AlwaysShowPillsPreference.key) private var alwaysShow = true
     @AppStorage(StackStylePreference.key) private var stackStyle = StackStyle.pill
     @AppStorage(CloseButtonsPreference.key) private var closeButtons = CloseButtonsPreference.Mode.hover.rawValue
     @AppStorage(TabDragPreference.key) private var dragTabs = true

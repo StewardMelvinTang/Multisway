@@ -47,7 +47,7 @@ struct AboutPane: View {
                 } message: {
                     Text("Your settings, shortcuts, own layouts, workspaces and stacks are deleted. Your windows stay open. You can’t undo this.")
                 }
-            Text("Made for people who keep one window in view while they work in another.")
+            Text("Made with care for every small detail. Your support keeps it going.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.top, 6)
