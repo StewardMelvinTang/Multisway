@@ -76,17 +76,27 @@ enum StackBackground: String, CaseIterable {
         }
     }
 
-    /// How strongly the background colour covers it at an Opacity setting (0...1). At 0 glass and blur are bare. At 1
-    /// glass is strongly tinted but still clearly glass, and the blur is as dense as a menu. Only the plain one becomes
-    /// solid, and it keeps a trace of colour at 0. `underGlass`: the colour lies under the glass, which takes some of it
-    /// away again, so there is more of it.
+    /// How strongly the background colour covers it at an Opacity setting (0...1). At 0 the blur is bare, and glass has a
+    /// little colour where it is clear, for titles over a window of the other kind (white ones over a white page). At 1 glass is strongly
+    /// tinted but still clearly glass, and the blur is as dense as a menu. Only the plain one becomes solid, and it keeps a
+    /// trace of colour at 0. `underGlass`: the colour lies under the glass, which takes some of it away again, so there is
+    /// more of it.
     func tint(opacity: Double, underGlass: Bool) -> Double {
         switch self {
-        case .glass: underGlass ? 0.88 * opacity * (2 - opacity) : 0.76 * opacity
+        case .glass: (underGlass ? 0.88 * opacity * (2 - opacity) : 0.76 * opacity) + 0.25 * Self.clarity(opacity: opacity)
         case .frosted: 0.92 * opacity
         case .plain: 0.2 + 0.8 * opacity
         }
     }
+
+    /// How much of Liquid Glass is macOS's clear kind at an Opacity setting (0...1): most of it at 0, and none from half on,
+    /// where it is regular glass alone. All clear, the text of a window behind would be as sharp as the titles.
+    static func clarity(opacity: Double) -> Double {
+        let share = min(max(opacity / 0.5, 0), 1)
+        return clearest * (1 - share * share * (3 - 2 * share))
+    }
+
+    static let clearest = 0.7
 }
 
 enum AppAppearance: String, CaseIterable {

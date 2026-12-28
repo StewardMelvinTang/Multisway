@@ -2461,6 +2461,9 @@ private final class StackBarModel {
         let underGlass = background == .glass && !tabBar
         return max(highContrast ? (underGlass ? 1 : 0.9) : 0, background.tint(opacity: opacity, underGlass: underGlass))
     }
+    /// How much of the glass is macOS's clear kind (`GlassLayer`): the less Opacity, the more.
+    var clarity: Double { surface == .glass && !highContrast ? StackBackground.clarity(opacity: opacity) : 0 }
+    func legibleTitle(dimming: Double = 0) -> LegibleTitle { LegibleTitle(tint: tint, clarity: clarity, dimming: dimming) }
     /// The same for the soft shadow around app icons, which have none on glass (`LegibilityShadow`).
     var iconTint: Double { surface == .glass ? 1 : tint }
     var reduceMotion = false
@@ -2616,9 +2619,9 @@ private struct StackBarContent: View {
                 let room = model.shadowless ? 1 / displayScale : 0
                 BackgroundTint(tint: model.tint).clipShape(shape).padding(room)
                 if model.shadowless {
-                    GlassLayer(shape: shape).padding(room).clipShape(shape)
+                    GlassLayer(shape: shape, clarity: model.clarity).padding(room).clipShape(shape)
                 } else {
-                    GlassLayer(shape: shape)
+                    GlassLayer(shape: shape, clarity: model.clarity)
                 }
             }
         }
@@ -2780,7 +2783,7 @@ private struct StackBarContent: View {
         } label: {
             ZStack(alignment: .leading) {
                 TabTitle(text: choice.title, size: 12 * scale, emphasis: emphasis)
-                    .modifier(LegibleTitle(tint: model.tint))
+                    .modifier(model.legibleTitle())
                     .padding(.leading, 28 * scale)
                     .padding(.trailing, touchTarget ?? 6 * scale)
                     .opacity(model.titleOpacity)
@@ -2789,7 +2792,7 @@ private struct StackBarContent: View {
                     if let icon = model.icons[choice.pid] {
                         Image(nsImage: icon).resizable()
                     } else {
-                        Image(systemName: "macwindow").modifier(LegibleTitle(tint: model.tint))
+                        Image(systemName: "macwindow").modifier(model.legibleTitle())
                     }
                 }
                 .frame(width: 16 * scale, height: 16 * scale)
@@ -2825,7 +2828,7 @@ private struct StackBarContent: View {
                 if model.pickerIndex != nil, Int(index) < 9, model.filter.isEmpty {
                     Text("\(Int(index) + 1)")
                         .font(.system(size: 9 * scale, weight: .bold, design: .rounded))
-                        .modifier(LegibleTitle(tint: model.tint, dimming: 0.45))
+                        .modifier(model.legibleTitle(dimming: 0.45))
                         // Clear of the ring's round end on glass.
                         .padding(.trailing, (model.surface == .glass ? 9 : 4) * scale)
                         .padding(.top, (model.surface == .glass ? 3.5 : 2) * scale)
@@ -2930,7 +2933,7 @@ private struct TabBarContent: View {
                 BackgroundTint(tint: 0.02).clipShape(shape)
                 // The glass goes on under the window and is cut to the strip: an edge of its own at the window would draw
                 // a line between the two. Its shadow goes too; the panel ends at the strip and would show only scraps of it.
-                GlassLayer(shape: glass)
+                GlassLayer(shape: glass, clarity: model.clarity)
                     .padding([.horizontal, .top], pixel)
                     .padding(.bottom, -40)
                     .clipShape(shape)
@@ -2994,7 +2997,7 @@ private struct TabBarContent: View {
                     if let icon = model.icons[choice.pid] {
                         Image(nsImage: icon).resizable()
                     } else {
-                        Image(systemName: "macwindow").modifier(LegibleTitle(tint: model.tint))
+                        Image(systemName: "macwindow").modifier(model.legibleTitle())
                     }
                 }
                 .frame(width: 16, height: 16)
@@ -3012,7 +3015,7 @@ private struct TabBarContent: View {
                 }
                 .modifier(LegibilityShadow(tint: model.iconTint))
                 TabTitle(text: choice.title, size: 12, emphasis: weight)
-                    .modifier(LegibleTitle(tint: model.tint))
+                    .modifier(model.legibleTitle())
             }
             .padding(.leading, 10)
             // Room for the × whenever it can show, so the label never runs under it or shifts on hover.
@@ -3033,7 +3036,7 @@ private struct TabBarContent: View {
                 if model.pickerIndex != nil, index < 9, model.filter.isEmpty {
                     Text("\(index + 1)")
                         .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .modifier(LegibleTitle(tint: model.tint, dimming: 0.45))
+                        .modifier(model.legibleTitle(dimming: 0.45))
                         .padding(.trailing, 6)
                         .padding(.top, 2)
                 }
@@ -3319,7 +3322,8 @@ struct TabStripShape: Shape {
 /// background colour (`tint`, from the Opacity setting). Fading the blur itself would let the sharp background show
 /// through it.
 ///
-/// Regular glass, because it follows the system-wide Liquid Glass setting. It lies behind the
+/// Regular glass, because it follows the system-wide Liquid Glass setting, and towards 0 % Opacity macOS's clear glass
+/// (`StackBackground.clarity`). It lies behind the
 /// content, not around it: glass recolours what is inside it, app icons included. The panel's own appearance decides
 /// whether it is light or dark, so the titles always match. The colour is a layer of its own, which leaves the edge of
 /// the glass alone: macOS ignores the glass's own tint in a window that isn't active, as here.
@@ -3351,36 +3355,49 @@ private struct StackBackdrop<Outline: Shape, Glass: View>: View {
 /// The system's Liquid Glass. It draws a fine line one pixel outside `shape`: a cut around it has to leave room for that.
 private struct GlassLayer<S: Shape>: View {
     let shape: S
+    /// How much of it is macOS's clear glass, which hides nothing. The rest is the regular one, over it. The clear one
+    /// lights up what lies on it, so it goes as gradually as the other comes.
+    var clarity = 0.0
 
     var body: some View {
         // Never asked for before macOS 26 (`StackBackground.available`).
-        if #available(macOS 26, *) { Color.clear.glassEffect(.regular, in: shape) }
+        if #available(macOS 26, *) {
+            ZStack {
+                if clarity > 0 { Color.clear.glassEffect(.clear, in: shape).opacity(clarity / StackBackground.clearest) }
+                if clarity < 1 { Color.clear.glassEffect(.regular, in: shape).opacity(1 - clarity) }
+            }
+        }
     }
 }
 
 /// A title or a symbol on the pill or the tab bar: white in dark, black in light, whatever is behind, with a soft shadow.
 private struct LegibleTitle: ViewModifier {
     let tint: Double
+    var clarity = 0.0
     var dimming = 0.0
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
         content.foregroundStyle((scheme == .dark ? Color.white : .black).opacity(1 - dimming))
-            .modifier(LegibilityShadow(tint: tint))
+            .modifier(LegibilityShadow(tint: tint, clarity: clarity))
     }
 }
 
 /// A soft shadow of the opposite colour. It keeps titles readable on a clear background without more colour under the
-/// whole bar, and goes as the background gets solid (`tint`). App icons have it on Frosted and Plain only
+/// whole bar, and goes as the background gets solid (`tint`). On clear glass (`clarity`) the text of the window behind is
+/// nearly as sharp as the title: a second, wider shadow makes room for it. App icons have a shadow on Frosted and Plain only
 /// (`StackBarModel.iconTint`): on clear glass it looked like dirt around them.
 private struct LegibilityShadow: ViewModifier {
     let tint: Double
+    var clarity = 0.0
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        let strength = 0.8 * min(1, (1 - tint) * 3)
-        if strength > 0 {
-            content.shadow(color: (scheme == .dark ? Color.black : .white).opacity(strength), radius: 2.5)
+        let strength = 0.8 * min(1, (1 - tint) * 3), color = scheme == .dark ? Color.black : .white
+        if clarity > 0 {
+            content.shadow(color: color.opacity(strength), radius: 2.5).shadow(color: color.opacity(0.8 * clarity), radius: 5)
+        } else if strength > 0 {
+            content.shadow(color: color.opacity(strength), radius: 2.5)
         } else {
             content
         }
@@ -3393,7 +3410,7 @@ private struct ButtonSymbol: ViewModifier {
     let model: StackBarModel
 
     func body(content: Content) -> some View {
-        content.modifier(model.surface == .glass ? LegibleTitle(tint: 1) : LegibleTitle(tint: model.tint, dimming: 0.25))
+        content.modifier(model.surface == .glass ? LegibleTitle(tint: 1) : model.legibleTitle(dimming: 0.25))
     }
 }
 
