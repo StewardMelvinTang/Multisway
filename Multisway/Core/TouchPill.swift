@@ -87,6 +87,13 @@ enum TouchPill {
         cell.width >= 2 * target + 2 * scale ? min(target, cell.height) : nil
     }
 
+    /// How much of the pill's end without the buttons moves the pill when a finger drags it: a finger's width, also over the
+    /// first app. On an open pill it leaves that app, `step` long, three quarters of its room, so a finger can pull it out
+    /// too: a docked pill's rows are hardly higher than a finger is wide, and its buttons make a second grip.
+    static func endGrip(step: CGFloat, open: Bool) -> CGFloat {
+        open ? min(target, step / 4) : target
+    }
+
     /// Whether a pill opened by a finger stays open. Times are seconds on one clock (uptime).
     struct State: Equatable, Sendable {
         private(set) var isOpen = false

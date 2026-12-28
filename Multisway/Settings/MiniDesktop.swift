@@ -59,9 +59,9 @@ struct MiniScene {
         let kind: Kind
         /// 0…1 as it leaves the bar.
         let shown: Double
-        /// Over another zone it grows. Over a line between zones it shrinks into a window's outline.
+        /// Over another zone it grows. Far enough from its bar it turns into a window's outline.
         var overZone = 0.0
-        var overLine = 0.0
+        var floating = 0.0
     }
 
     struct Caption: Equatable {
@@ -80,8 +80,6 @@ struct MiniScene {
     var windows: [Window]
     var bars: [Bar] = []
     var highlights: [Highlight] = []
-    /// The line between two zones, lit (0…1) while a carried tab is close to it.
-    var line: (x: CGFloat, amount: Double)?
     var carried: Carried?
     var pointer: CGPoint
     /// 0…1 while the button is down.
@@ -218,7 +216,6 @@ struct MiniDesktop: View {
                 ForEach(scene.windows) { window($0).zIndex($0.depth) }
                 ForEach(scene.bars) { MiniBar(bar: $0).zIndex(20) }
                 ForEach(scene.highlights) { highlight($0).zIndex(21) }
-                if let line = scene.line, line.amount > 0 { litLine(line.x).opacity(line.amount).zIndex(21) }
             }
             .frame(width: MiniLayout.size.width, height: MiniLayout.size.height, alignment: .topLeading)
             .mask(alignment: .topLeading) {
@@ -255,31 +252,23 @@ struct MiniDesktop: View {
             .opacity(highlight.amount)
     }
 
-    private func litLine(_ x: CGFloat) -> some View {
-        Capsule().fill(accent)
-            .frame(width: 4, height: MiniLayout.area.height - 4)
-            .shadow(color: accent.opacity(0.9), radius: 6)
-            .shadow(color: accent.opacity(0.5), radius: 2)
-            .offset(x: x - 2, y: MiniLayout.area.minY + 2)
-    }
-
     private func carried(_ tab: MiniScene.Carried) -> some View {
-        let nothing = 1 - min(1, max(tab.overZone, tab.overLine)), free = tab.overLine > 0.5
+        let nothing = 1 - min(1, max(tab.overZone, tab.floating)), free = tab.floating > 0.5
         let outline = RoundedRectangle(cornerRadius: 6, style: .continuous)
         return VStack(spacing: 3 + 5 * tab.overZone) {
             ZStack {
                 outline.fill(isDark ? Color(white: 0.18) : .white)
                     .overlay { outline.strokeBorder(accent, style: StrokeStyle(lineWidth: 1.5, dash: [3.5, 2.2])) }
                     .frame(width: 41, height: 32)
-                    .scaleEffect(0.6 + 0.4 * tab.overLine)
-                    .opacity(min(1, tab.overLine))
+                    .scaleEffect(0.6 + 0.4 * tab.floating)
+                    .opacity(min(1, tab.floating))
                 Image(tab.kind.icon).resizable()
                     .frame(width: 30, height: 30)
                     .shadow(color: .black.opacity(0.3), radius: 4 + 3 * tab.overZone, y: 2 + 2 * tab.overZone)
-                    .scaleEffect((0.7 + 0.3 * tab.shown) * (1 + 0.35 * tab.overZone - 0.3 * tab.overLine))
+                    .scaleEffect((0.7 + 0.3 * tab.shown) * (1 + 0.35 * tab.overZone - 0.3 * tab.floating))
             }
             .frame(width: 41, height: 32)
-            Text(free ? "Free window" : tab.kind.title)
+            Text(free ? "Floating window" : tab.kind.title)
                 .font(.system(size: 8.5, weight: free ? .semibold : .medium))
                 .fixedSize()
                 .padding(.horizontal, 7).padding(.vertical, 2.5)

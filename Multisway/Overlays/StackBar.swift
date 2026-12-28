@@ -1670,9 +1670,9 @@ private final class StackPill: NSObject {
         // The pill's end without the buttons (left, or top when docked) is a grip even over the first icon.
         let vertical = model.docking >= 0.5
         let along = vertical ? location.y - model.origin.y : location.x - model.origin.x
+        let fingerGrip = touch ? TouchPill.endGrip(step: model.pillTabs(vertical: vertical).step, open: model.expansion >= 0.5) : 0
         let source = TabLiftGesture.pillSource(along: along, length: vertical ? model.size.height : model.size.width,
-                                               onEntry: pressedChoice != nil && dragsOut,
-                                               minimumGrip: touch ? TouchPill.target : 0)
+                                               onEntry: pressedChoice != nil && dragsOut, minimumGrip: fingerGrip)
         if source == .grip, pressedChoice != nil, dragsOut {
             // A click there is a click on the pill, not on that app.
             pressedChoice = nil
@@ -1689,7 +1689,7 @@ private final class StackPill: NSObject {
         self.gesture = gesture
         switch (before, phase) {
         case (.lifted, .lifted):
-            lift?.move(to: pointer, overHome: gesture.isHome(pointer))
+            lift?.move(to: pointer, reach: reach(of: gesture, at: pointer))
         case (_, .lifted):
             liftPressedTab(at: pointer)
         case (.lifted, .docked):
@@ -1705,19 +1705,23 @@ private final class StackPill: NSObject {
     /// The pull passed the threshold: the pressed entry's window is lifted. Its tab dims until the drop
     /// moves the window or the lift is cancelled.
     private func liftPressedTab(at pointer: CGPoint) {
-        guard let choice = pressedChoice, let snapshot = model.snapshot, let lift, let press = gesture?.press else {
-            gesture?.cancel()
+        guard let choice = pressedChoice, let snapshot = model.snapshot, let lift, let gesture else {
+            self.gesture?.cancel()
             return
         }
         suppressClick = true
         model.lifted = choice.id
         model.pulledOut = true
         lift.begin(.init(zone: snapshot.zone, window: choice.id, title: choice.title, icon: model.icons[choice.pid],
-                         home: press, byFinger: pressByFinger), at: pointer) { [weak self] in
+                         home: gesture.press, byFinger: pressByFinger), at: pointer, reach: reach(of: gesture, at: pointer)) { [weak self] in
             guard let self else { return }
             self.gesture?.cancel()
             self.model.lifted = nil
         }
+    }
+
+    private func reach(of gesture: TabLiftGesture, at pointer: CGPoint) -> TabLift.Reach {
+        .init(isHome: gesture.isHome(pointer), distance: gesture.distanceFromHome(pointer))
     }
 
     /// The button was released. Returns what the press was (nil when no press is tracked).
@@ -1732,7 +1736,7 @@ private final class StackPill: NSObject {
         case .drop:
             // The dropped window is focused in its new zone: the pill's own doing.
             if let lifted { actedOn(lifted) }
-            let dropped = lift?.window == lifted && lift?.finish(at: pointer, overHome: gesture.isHome(pointer)) == true
+            let dropped = lift?.window == lifted && lift?.finish(at: pointer, reach: reach(of: gesture, at: pointer)) == true
             if dropped, let lifted {
                 // The tab stays dimmed until its window has left this stack (`update`), or a moment passes.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in

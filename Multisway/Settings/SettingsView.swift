@@ -489,7 +489,7 @@ private struct StacksPane: View {
                 ExplainedToggle("Stack maximized windows", isOn: $stackMaximized,
                                 help: "Maximized windows share one stack, so you can switch between them with tabs.")
                 ExplainedToggle("Drag tabs to other zones", isOn: $dragTabs,
-                                help: "Drag a tab to another zone to move its window. Drop it between two zones to take it out of the stack.")
+                                help: "Drag a tab to another zone to move its window. Pull it away from the tabs for a floating window.")
             }
             Section("Tabs") {
                 Picker("Close buttons", selection: $closeButtons) {

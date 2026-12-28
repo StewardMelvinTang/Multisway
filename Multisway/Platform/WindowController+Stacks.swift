@@ -850,6 +850,30 @@ extension WindowController {
         log.notice("Divider: \(since, privacy: .public) ms after the release, pid \(window.pid, privacy: .public)'s window is \(Int(observed.width), privacy: .public)x\(Int(observed.height), privacy: .public), asked \(Int(goal.width), privacy: .public)x\(Int(goal.height), privacy: .public) (\(timed, privacy: .public)): \(outcome, privacy: .public)")
     }
 
+    /// The user is about to send this window somewhere else: what a drag left to check about it is over. It comes back to the
+    /// frame its zone has for it now, also when it is still on its way there. One that is larger than that may be at its
+    /// smallest size, and comes back to where a window of its size belongs.
+    func rememberPlace(of id: WindowID) {
+        let isLeft = dragCatchUp.remove(id) != nil
+        dragFront.remove(id)
+        dragFitRetries[id] = nil
+        releaseWatches[id] = nil
+        guard let window = windows[id], let member = stacks.member(id), !member.isResized,
+              let zone = stacks.zone(of: id), let place = zonePlace(zone),
+              isLeft || following[key(window)] != nil
+                || ownWrites[key(window)]?.isAnswering(besides: member.frame.size, at: ProcessInfo.processInfo.systemUptime) == true
+        else { return }
+        var back = fittedFrame(for: id, zone: stackFrame(zone, zoneFrame: place.frame, for: id), within: place.frame, on: place.display)
+        if !isLeft {
+            // There already, give or take its app's size steps.
+            if following[key(window)] == nil, member.frame.approximates(back) { return }
+            if member.frame.width > back.width + 2 || member.frame.height > back.height + 2 {
+                back = StackFrames.keptSizeFrame(size: member.frame.size, target: back, zone: place.frame, on: place.display)
+            }
+        }
+        stacks.updateFrame(of: id, in: zone, to: back)
+    }
+
     /// A divider drag ended: every member it touched is fitted and checked (`refitStacks`), and the size watch
     /// starts over for the next drag.
     func fitDragCatchUp(delay: Int = 120) {

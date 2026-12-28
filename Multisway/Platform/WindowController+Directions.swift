@@ -47,8 +47,10 @@ extension WindowController {
              restoreSize: existing.flatMap { stacks.member($0)?.restoreSize } ?? original.size, motionRevision: motionRevision)
     }
 
-    func send(_ focused: Window?, to zone: ZoneID, layout: DisplayLayouts, displays: [WindowDisplay], motionRevision: Int) {
-        guard let focused, case .frame(let original) = frame(of: focused),
+    /// - Parameter known: where the window is as far as Multisway knows, for an app that is too busy to say.
+    func send(_ focused: Window?, to zone: ZoneID, layout: DisplayLayouts, displays: [WindowDisplay], motionRevision: Int,
+              known: CGRect? = nil) {
+        guard let focused, let original = frame(of: focused, orKnown: known),
               let display = displays.first(where: { $0.id == zone.display }),
               let region = layout.layout(for: display.id).region(zone, in: display.usableBounds) else {
             report("Focus a standard window before sending it to a stack.")
@@ -78,7 +80,7 @@ extension WindowController {
                 return
             }
             let behind = self.memberBehind(id, in: source)
-            self.send(window, to: zone, layout: layout, displays: displays, motionRevision: motionRevision)
+            self.send(window, to: zone, layout: layout, displays: displays, motionRevision: motionRevision, known: self.stacks.member(id)?.frame)
             guard self.displaysAreCurrent, self.stacks.zone(of: id) == zone else { return }
             if let behind { self.stacks.select(behind, in: source) }
             self.log.notice("Tab drag: window moved to \(zone.keys.joined(separator: "+"), privacy: .public) from \(source.keys.joined(separator: "+"), privacy: .public)")
@@ -87,8 +89,8 @@ extension WindowController {
         }
     }
 
-    /// A tab dragged out of its stack and dropped close to a line between zones (`TabLift`): the window
-    /// leaves its stack and every zone, the same way Restore takes it out (`leaveStack`), at its own size
+    /// A tab dragged out of its stack and dropped over its own zone or on a line between zones (`TabLift`): the window
+    /// leaves its stack and every zone and floats, the same way Restore takes it out (`leaveStack`), at its own size
     /// centred where it was dropped (`point`, Quartz coordinates), and is focused. If it was its stack's
     /// selection, the window behind it takes its place, as when a tab is dropped on another zone.
     func releaseStackWindow(_ id: WindowID, at point: CGPoint, displays: [WindowDisplay]) {
@@ -103,19 +105,18 @@ extension WindowController {
             guard self.displaysAreCurrent, self.displaysAreReady else { return }
             guard self.permissionAvailable() else { return }
             guard let window = self.windows[id], let member = self.stacks.member(id), let source = self.stacks.zone(of: id),
-                  case .frame(let current) = self.frame(of: window),
+                  let current = self.frame(of: window, orKnown: member.frame),
                   let display = displays.first(where: { $0.usableBounds.contains(point) })
             else {
                 self.report("That window is no longer in this stack.")
                 return
             }
             let behind = self.memberBehind(id, in: source)
-            let free = TabLiftGesture.freeFrame(size: self.restoreFrames[id]?.size ?? member.restoreSize,
-                                                at: point, in: display.usableBounds)
-            self.leaveStack(window, id: id, from: current, to: free, on: display,
-                            reason: "dragged by its tab to a line between zones: a window of its own")
+            let free = TabLiftGesture.floatingFrame(size: self.restoreFrames[id]?.size ?? member.restoreSize, at: point,
+                                                    leaving: self.zonePlace(source)?.frame, in: display.usableBounds)
+            self.leaveStack(window, id: id, from: current, to: free, on: display, reason: "dragged out by its tab: a floating window")
             if let behind { self.stacks.select(behind, in: source) }
-            self.log.notice("Tab drag: window freed from \(source.keys.joined(separator: "+"), privacy: .public) at \(Self.text(free), privacy: .public)")
+            self.log.notice("Tab drag: window floats, taken from \(source.keys.joined(separator: "+"), privacy: .public) at \(Self.text(free), privacy: .public)")
             self.notifyStackChanged()
             self.focusFreed(window, id: id)
         }
@@ -219,7 +220,9 @@ extension WindowController {
             }
             return
         }
-        if member == nil {
+        if let member {
+            rememberPlace(of: member.id)
+        } else {
             maximizeReturns.removeAll { $0.window.matches(focused) }
             maximizeReturns.append((focused, current))
             if maximizeReturns.count > 24 { maximizeReturns.removeFirst() }

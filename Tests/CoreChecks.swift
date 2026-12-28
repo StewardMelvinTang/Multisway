@@ -1968,16 +1968,52 @@ struct CoreChecks {
         precondition(gripHome.update(pointer: press) == .movingPill)
         precondition(gripHome.release == .pillMoved)
 
-        // Where the drop goes: another zone (or a span) yes; no zone, or the window's own zone, cancels.
+        // Where the drop goes. Another zone (or a span, or another display's zone) takes it, however near the tabs.
         let source = ZoneID(display: "a", key: "left")
-        let other = ZoneID(display: "a", key: "right")
-        let span = ZoneID(display: "a", keys: ["left", "right"])
-        precondition(TabLiftGesture.destination(other, source: source) == other)
-        precondition(TabLiftGesture.destination(span, source: source) == span)
-        precondition(TabLiftGesture.destination(source, source: source) == nil)
-        precondition(TabLiftGesture.destination(nil, source: source) == nil)
-        precondition(TabLiftGesture.destination(ZoneID(display: "b", key: "left"), source: source)
-                     == ZoneID(display: "b", key: "left"))
+        func drop(_ target: ZoneID?, home: Bool = false, loose: Bool = true, line: Bool = false, command: Bool = false) -> TabLiftGesture.Drop<ZoneID> {
+            TabLiftGesture.drop(over: target, ownsTarget: target == source, isHome: home, isLoose: loose, isOnLine: line, isSpanning: command)
+        }
+        for target in [ZoneID(display: "a", key: "right"), ZoneID(display: "a", keys: ["left", "right"]), ZoneID(display: "b", key: "left")] {
+            for loose in [false, true] { for command in [false, true] { precondition(drop(target, loose: loose, command: command) == .zone(target)) } }
+        }
+        // Its own zone: it floats once it is pulled away from its tabs, and goes back near them.
+        precondition(drop(source) == .floating && drop(source, loose: false) == .home)
+        // Back over its tabs, or where there is no zone, nothing happens.
+        for target in [source, ZoneID(display: "a", key: "right"), nil] { precondition(drop(target, home: true, line: true) == .home) }
+        precondition(drop(nil) == .home)
+        // On a line between zones it floats, whichever zone that is in. In its own zone only away from its tabs, as everywhere:
+        // a pill can lie right beside a line.
+        for target in [source, ZoneID(display: "a", key: "right")] { precondition(drop(target, line: true) == .floating) }
+        precondition(drop(ZoneID(display: "a", key: "right"), loose: false, line: true) == .floating)
+        precondition(drop(source, loose: false, line: true) == .home)
+        // Not while ⌘ picks several zones.
+        precondition(drop(source, command: true) == .home)
+        precondition(drop(ZoneID(display: "a", key: "right"), line: true, command: true) == .zone(ZoneID(display: "a", key: "right")))
+
+        // How far that is, measured from the tab bar or pill in every direction: 24 pt, 36 for a finger. Once loose it takes
+        // 8 pt less to stay so.
+        let lifted = TabLiftGesture(source: .entry, press: press, home: bar)
+        for (point, distance) in [(CGPoint(x: 1100, y: 52), 0.0), (CGPoint(x: 1300, y: 94), 24), (CGPoint(x: 1300, y: 10), 30), (CGPoint(x: 960, y: 55), 40),
+                                  (CGPoint(x: 1630, y: 110), 50)] {
+            precondition(abs(lifted.distanceFromHome(point) - distance) < 0.001)
+        }
+        precondition(TabLiftGesture(source: .entry, press: press).distanceFromHome(CGPoint(x: 1100, y: 100)) == 24)
+        for (distance, was, finger, loose) in [(23.9, false, false, false), (24, false, false, true), (16, true, false, true), (15.9, true, false, false),
+                                               (35.9, false, true, false), (36, false, true, true), (28, true, true, true), (27.9, true, true, false)] {
+            precondition(TabLiftGesture.isLoose(distance: distance, wasLoose: was, byFinger: finger) == loose)
+        }
+        // From the middle of a tab that is a pull of 39 pt straight down. Whatever a hand does around a click inside 24 pt of
+        // the press never even lifts it.
+        var generator = SystemRandomNumberGenerator()
+        for _ in 0..<2_000 {
+            let start = CGPoint(x: .random(in: bar.minX...bar.maxX, using: &generator), y: .random(in: bar.minY...bar.maxY, using: &generator))
+            var click = TabLiftGesture(source: .entry, press: start, home: bar)
+            for _ in 0..<20 {
+                let angle = CGFloat.random(in: 0...(2 * .pi), using: &generator), reach = CGFloat.random(in: 0..<23.9, using: &generator)
+                precondition(click.update(pointer: CGPoint(x: start.x + reach * cos(angle), y: start.y + reach * sin(angle))) == .pending)
+            }
+            precondition(click.release == .click)
+        }
 
         // Close to a line between zones, a drop frees the window. Four Quarters on a 1600×1000 area at (0, 25).
         let usable = CGRect(x: 0, y: 25, width: 1600, height: 1000)
@@ -2017,13 +2053,23 @@ struct CoreChecks {
         precondition(!TabLiftGesture.isNearZoneBoundary(CGPoint(x: 78, y: 250), zones: narrow, usable: area, band: 24))
         precondition(TabLiftGesture.isNearZoneBoundary(CGPoint(x: 120, y: 250), zones: narrow, usable: area, band: 24))
 
-        // Where a freed window goes: centred on the drop, kept on the display, never bigger than it.
-        precondition(TabLiftGesture.freeFrame(size: CGSize(width: 600, height: 400), at: CGPoint(x: 800, y: 525), in: usable)
-                     == CGRect(x: 500, y: 325, width: 600, height: 400))
-        precondition(TabLiftGesture.freeFrame(size: CGSize(width: 600, height: 400), at: CGPoint(x: 1590, y: 30), in: usable)
-                     == CGRect(x: 1000, y: 25, width: 600, height: 400))
-        precondition(TabLiftGesture.freeFrame(size: CGSize(width: 2000, height: 1200), at: CGPoint(x: 800, y: 525), in: usable)
-                     == usable)
+        // Where a window floats: centred on the drop, kept on the display, never bigger than it.
+        func floating(_ width: CGFloat, _ height: CGFloat, _ x: CGFloat, _ y: CGFloat, leaving zone: CGRect? = quarters[0]) -> CGRect {
+            TabLiftGesture.floatingFrame(size: CGSize(width: width, height: height), at: CGPoint(x: x, y: y), leaving: zone, in: usable)
+        }
+        precondition(floating(600, 400, 800, 525) == CGRect(x: 500, y: 325, width: 600, height: 400))
+        precondition(floating(600, 400, 1590, 30) == CGRect(x: 1000, y: 25, width: 600, height: 400))
+        precondition(floating(2000, 1200, 800, 525, leaving: nil) == usable)
+        // One that only knows its zone's size gets three quarters of it, or it would lie where it was and join again. In Tab
+        // bar style that size is a strip shorter, and an app that sizes in steps is a little shorter still.
+        for (width, height) in [(CGFloat(800), CGFloat(500)), (800, 470), (780, 450)] {
+            let frame = floating(width, height, 400, 270)
+            precondition(frame.size == CGSize(width: 600, height: 375))
+            for zone in quarters + [usable] { for style in StackStyle.allCases { precondition(!StackFrames.matchesZone(frame, zone: zone, style: style)) } }
+        }
+        // A narrow or low window of its own stays as it is, also one larger than its zone in one direction.
+        precondition(floating(800, 300, 400, 270).size == CGSize(width: 800, height: 300))
+        precondition(floating(500, 900, 400, 270).size == CGSize(width: 500, height: 900))
     }
 
     /// The two old app lists merge into one, exactly: the user's own lists as of December 2026.

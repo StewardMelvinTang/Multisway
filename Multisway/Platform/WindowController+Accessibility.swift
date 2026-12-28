@@ -203,6 +203,16 @@ extension WindowController {
         return .frame(CGRect(origin: point, size: dimensions))
     }
 
+    /// The window's frame, or the known one while its app is too busy to say: it does what it is asked as soon as it can.
+    /// Nil for a window that is closed.
+    func frame(of window: Window, orKnown known: CGRect?) -> CGRect? {
+        switch frame(of: window) {
+        case .frame(let frame): frame
+        case .unavailable: known
+        case .closed, .parked: nil
+        }
+    }
+
     /// Moves and resizes `window` to `target` and returns the frame it took, or nil when it isn't at exactly that frame
     /// yet: its app keeps a size of its own, or is only slow. It is never put back at `original`, which a slow app would do
     /// after it has taken the new frame.
