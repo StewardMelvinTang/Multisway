@@ -563,9 +563,9 @@ private final class DividerGrip: NSView {
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.slider)
-        setAccessibilityLabel(axis == .columns ? "Left and Right Zone Divider" : "Upper and Lower Zone Divider")
-        setAccessibilityHelp("Drag to resize the zones on both sides. Right-click to combine them.")
-        setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "Combine Zones") { [weak self] in
+        setAccessibilityLabel(axis == .columns ? "Left and Right Zone Divider" : "Top and Bottom Zone Divider")
+        setAccessibilityHelp("Drag to resize the zones on both sides. Right-click to merge them.")
+        setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "Merge Zones") { [weak self] in
             self?.onMenu?(nil)
             return true
         }])

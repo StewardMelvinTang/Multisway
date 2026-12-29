@@ -13,7 +13,7 @@ import os
 extension WindowController {
     var stacksMaximized: Bool { MaximizedWindowsPreference.stacksMaximized }
 
-    // MARK: Maximize / Return to Zone
+    // MARK: Maximize and back
 
     /// ⌃⌥↩ (and the green button, and a title-bar double-click) with Stack maximized windows on. A window in a zone
     /// goes to the whole-screen stack and remembers its zone; pressed again it goes back into that zone's stack.

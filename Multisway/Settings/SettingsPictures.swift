@@ -144,7 +144,7 @@ enum StackScript {
         }
 
         var scene = MiniScene(windows: windows, bars: [leftBar, rightBar], pointer: point)
-        scene.highlights = [.init(title: "Left Zone", frame: left, amount: Motion.pulse(time, toZone.over, toZone.drop))]
+        scene.highlights = [.init(title: "Left", frame: left, amount: Motion.pulse(time, toZone.over, toZone.drop))]
         if outZone > 0 {
             scene.carried = .init(kind: .chat, shown: outZone, overZone: Motion.spring(time, toZone.over) * (1 - Motion.ramp(time, toZone.drop, toZone.drop + 0.12)))
         } else if outFree > 0 {
@@ -238,8 +238,8 @@ enum SnapScript {
         }
 
         var scene = MiniScene(windows: windows, pointer: point)
-        scene.highlights = [.init(title: "Left Zone", frame: first, amount: Motion.pulse(time, one.over, one.drop)),
-                            .init(title: "Right Zone", frame: last, amount: Motion.pulse(time, two.over, two.command + 0.2)),
+        scene.highlights = [.init(title: "Left", frame: first, amount: Motion.pulse(time, one.over, one.drop)),
+                            .init(title: "Right", frame: last, amount: Motion.pulse(time, two.over, two.command + 0.2)),
                             .init(title: "2 Zones", frame: both, amount: Motion.pulse(time, two.command + 0.2, two.drop))]
         scene.pressed = max(Motion.pulse(time, one.grab - 0.1, one.drop, over: 0.08), Motion.pulse(time, two.grab - 0.1, two.drop, over: 0.08))
         let shift = time > one.shift && time < one.drop + 0.2 || time > two.shift && time < two.drop + 0.2

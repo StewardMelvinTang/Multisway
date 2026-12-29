@@ -268,7 +268,7 @@ extension WindowController {
             bring(focused, from: current, to: back)
             return
         }
-        report("This window isn’t in a zone, so there’s nothing to restore.")
+        report("This window isn’t in a zone.")
     }
 
     // MARK: Helpers

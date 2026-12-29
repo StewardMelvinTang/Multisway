@@ -96,7 +96,7 @@ enum MaximizedStacks {
         return .screen(region.display)
     }
 
-    /// What ⌃⌥↩ (Maximize / Return to Zone, and the green button) does with the setting on.
+    /// What ⌃⌥↩ (Maximize, and the green button) does with the setting on.
     enum Toggle: Equatable, Sendable {
         /// Fill the screen and join the whole-screen stack.
         case joinScreenStack

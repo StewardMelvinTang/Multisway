@@ -393,7 +393,7 @@ enum DebugSnapshots {
                             for side in ZoneSplitSide.allCases {
                                 print("MENU \(side.title): \(availability.problems[side] ?? "available")\(availability.notes[side].map { " (note: \($0))" } ?? "")")
                             }
-                            print("MENU merge: \(availability.merge.map { "Merge with \($0) Zone" } ?? "none")"); fflush(stdout)
+                            print("MENU merge: \(availability.canMerge ? "Merge Zones" : "none")"); fflush(stdout)
                         } else if step == "merge" {
                             app.mergeZone(zone)
                         } else if let side = ZoneSplitSide(rawValue: String(step.dropFirst(6))) {
@@ -479,7 +479,7 @@ enum DebugSnapshots {
                         // main thread, which the open menu holds.
                         // "rightclick:tab;right;0;wiggle": on tab 0 of the stack in zone "right" instead of a point;
                         // "wiggle" sweeps the pointer over the menu's items for 4 s (every 8 ms), then Escape;
-                        // "typem" chooses the first item starting with M ("Merge with … Zone") by typing it.
+                        // "typem" chooses the first item starting with M ("Merge Zones") by typing it.
                         var fields = step.dropFirst(11).split(separator: ";").map(String.init)
                         var aimed: CGPoint?
                         if fields.first == "tab", fields.count >= 3, let display = app.layoutDisplay, let index = Int(fields[2]) {

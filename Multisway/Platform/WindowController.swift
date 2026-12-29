@@ -269,8 +269,8 @@ final class WindowController: @unchecked Sendable {
     /// Windows Multisway maximized that don't fill the screen exactly, because their apps size in steps (a terminal's rows): the
     /// frame each one got, and the usable area that was for.
     var nearlyFull: [WindowKey: (frame: CGRect, usable: CGRect)] = [:]
-    /// Members of a whole-screen stack that were maximized out of a zone, with that zone: Maximize / Return to
-    /// Zone (⌃⌥↩) takes them back there, and un-maximizing one back onto its zone rejoins that zone's stack.
+    /// Members of a whole-screen stack that were maximized out of a zone, with that zone: ⌃⌥↩ takes them back
+    /// there, and un-maximizing one back onto its zone rejoins that zone's stack.
     var zoneReturns: [WindowID: ZoneID] = [:]
     /// The app in front, watched for windows that get maximized (Stack maximized windows), even when it has no
     /// stacked window: its observer stays while it is in front.

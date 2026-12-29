@@ -45,7 +45,7 @@ final class ZonePreview {
             window.hidesOnDeactivate = false
             window.collectionBehavior = [.transient, .ignoresCycle]
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: PreviewSurface(title: side.keys.count == 1 ? "\(region.title) Zone" : region.title))
+            window.contentView = NSHostingView(rootView: PreviewSurface(title: region.title))
             panels[side] = window
         }
         window.setFrame(WindowDisplay.appKitFrame(region.frame).insetBy(dx: 4, dy: 4), display: true)

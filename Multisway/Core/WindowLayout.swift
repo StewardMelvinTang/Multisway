@@ -107,8 +107,8 @@ indirect enum ZoneNode: Equatable, Codable, Sendable {
             return sides.count == 2 ? between : sides.first.map { $0 ? first : last }
         }
         let names = places.map { place in
-            let words = [word(place, .rows, "Upper", "Middle", "Lower"), word(place, .columns, "Left", "Center", "Right")]
-            return words.allSatisfy { $0 == nil } ? "Full" : words.compactMap { $0 }.joined(separator: " ")
+            let words = [word(place, .rows, "Top", "Middle", "Bottom"), word(place, .columns, "Left", "Center", "Right")]
+            return words.allSatisfy { $0 == nil } ? "Whole Screen" : words.compactMap { $0 }.joined(separator: " ")
         }
         guard Set(names).count < names.count else { return names }
         // Several lie between others, for example in four columns. Their order tells them apart.
@@ -122,7 +122,7 @@ indirect enum ZoneNode: Equatable, Codable, Sendable {
             guard alike.count <= 3, Set(axes).count == 1 else { return "\(name) \(number + 1)" }
             let isFirst = number == 0, isLast = number == alike.count - 1
             guard isFirst || isLast else { return name }
-            return axes[0] == .columns ? "\(name) \(isFirst ? "Left" : "Right")" : "\(isFirst ? "Upper" : "Lower") \(name)"
+            return axes[0] == .columns ? "\(name) \(isFirst ? "Left" : "Right")" : "\(isFirst ? "Top" : "Bottom") \(name)"
         }
     }
 
@@ -824,14 +824,6 @@ extension ZoneNode {
             return self
         }
     }
-
-    /// The single zone that shares a split with zone `key`, if the other side of that split is one zone.
-    func sibling(of key: String) -> (key: String, axis: SplitAxis, keyIsFirst: Bool)? {
-        guard case .split(_, let axis, _, let first, let second) = self else { return nil }
-        if case .zone(let a) = first, a == key, case .zone(let b) = second { return (b, axis, true) }
-        if case .zone(let b) = second, b == key, case .zone(let a) = first { return (a, axis, false) }
-        return first.sibling(of: key) ?? second.sibling(of: key)
-    }
 }
 
 extension WindowLayout {
@@ -862,31 +854,6 @@ extension WindowLayout {
         split.root = root.splitting(key, axis: side.axis, newKey: newKey, splitID: splitID)
         guard split.isValid else { return .failure(.tooSmall) }
         return .success(split)
-    }
-
-    /// The zone that zone `key` can merge with (the other half of the split holding it), and how to
-    /// name it from `key`'s side: "Right", "Lower", "Left" or "Upper".
-    func mergePartner(of key: String) -> (key: String, direction: String)? {
-        guard let sibling = root.sibling(of: key) else { return nil }
-        let direction = switch (sibling.axis, sibling.keyIsFirst) {
-        case (.columns, true): "Right"
-        case (.columns, false): "Left"
-        case (.rows, true): "Lower"
-        case (.rows, false): "Upper"
-        }
-        return (sibling.key, direction)
-    }
-
-    /// The layout with zone `key` and its partner merged back into one zone. The first (left or upper)
-    /// of the two keeps its key, so after Split → Merge the original zone is back with its own key.
-    func mergingPartner(of key: String) -> (layout: WindowLayout, kept: String, removed: String)? {
-        guard let sibling = root.sibling(of: key) else { return nil }
-        let kept = sibling.keyIsFirst ? key : sibling.key
-        let removed = sibling.keyIsFirst ? sibling.key : key
-        guard let root = root.merging(kept, removed) else { return nil }
-        var merged = self
-        merged.root = root
-        return merged.isValid ? (merged, kept, removed) : nil
     }
 }
 

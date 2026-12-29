@@ -377,31 +377,31 @@ struct CoreChecks {
         }
         let zone = ZoneNode.zone("zone")
         let builtIn: [(WindowLayout, [String])] = [
-            (.fullScreen, ["Full"]), (.halves, ["Left", "Right"]), (.wideRight, ["Left", "Right"]), (.wideLeft, ["Left", "Right"]),
+            (.fullScreen, ["Whole Screen"]), (.halves, ["Left", "Right"]), (.wideRight, ["Left", "Right"]), (.wideLeft, ["Left", "Right"]),
             (.thirds, ["Left", "Center", "Right"]), (.centerFocus, ["Left", "Center", "Right"]),
-            (.threeZones, ["Left", "Upper Right", "Lower Right"]), (.twoLeftWideRight, ["Upper Left", "Lower Left", "Right"]),
-            (.quarters, ["Upper Left", "Lower Left", "Upper Right", "Lower Right"]),
-            (.rows, ["Upper", "Lower"]), (.mainAndStrip, ["Upper", "Lower"]),
-            (.sixGrid, ["Upper Left", "Lower Left", "Upper Center", "Lower Center", "Upper Right", "Lower Right"])
+            (.threeZones, ["Left", "Top Right", "Bottom Right"]), (.twoLeftWideRight, ["Top Left", "Bottom Left", "Right"]),
+            (.quarters, ["Top Left", "Bottom Left", "Top Right", "Bottom Right"]),
+            (.rows, ["Top", "Bottom"]), (.mainAndStrip, ["Top", "Bottom"]),
+            (.sixGrid, ["Top Left", "Bottom Left", "Top Center", "Bottom Center", "Top Right", "Bottom Right"])
         ]
         precondition(Set(builtIn.map(\.0.id)) == Set(WindowLayout.presets.map(\.id)))
         for (layout, expected) in builtIn { precondition(names(layout.root) == expected, "\(layout.name): \(names(layout.root))") }
         let own: [(ZoneNode, [String])] = [
-            (row(.rows, 3), ["Upper", "Middle", "Lower"]),
+            (row(.rows, 3), ["Top", "Middle", "Bottom"]),
             (row(.columns, 4), ["Left", "Center Left", "Center Right", "Right"]),
             // The same four columns, made by halving both halves.
             (split(.columns, row(.columns, 2), row(.columns, 2)), ["Left", "Center Left", "Center Right", "Right"]),
-            (row(.rows, 4), ["Upper", "Upper Middle", "Lower Middle", "Lower"]),
+            (row(.rows, 4), ["Top", "Top Middle", "Bottom Middle", "Bottom"]),
             (row(.columns, 5), ["Left", "Center Left", "Center", "Center Right", "Right"]),
             (row(.columns, 6), ["Left", "Center 1", "Center 2", "Center 3", "Center 4", "Right"]),
             // Three rows between two columns.
             (split(.columns, zone, split(.columns, row(.rows, 3), zone)),
-             ["Left", "Upper Center", "Middle Center", "Lower Center", "Right"]),
+             ["Left", "Top Center", "Middle Center", "Bottom Center", "Right"]),
             // The lower right in two: the first of them is not at the left edge.
-            (split(.columns, zone, split(.rows, zone, row(.columns, 2))), ["Left", "Upper Right", "Lower Center", "Lower Right"]),
+            (split(.columns, zone, split(.rows, zone, row(.columns, 2))), ["Left", "Top Right", "Bottom Center", "Bottom Right"]),
             // Four above two.
             (split(.columns, split(.rows, row(.columns, 2), zone), split(.rows, row(.columns, 2), zone)),
-             ["Upper Left", "Upper Center Left", "Lower Left", "Upper Center Right", "Upper Right", "Lower Right"])
+             ["Top Left", "Top Center Left", "Bottom Left", "Top Center Right", "Top Right", "Bottom Right"])
         ]
         for (root, expected) in own { precondition(names(root) == expected, "\(expected): \(names(root))") }
 
@@ -430,7 +430,7 @@ struct CoreChecks {
                     precondition(expected == [between] ? found.contains(between) : found == expected, "\(zone.title) in \(titles)")
                 }
                 check(zone.frame.minX == 0, zone.frame.maxX == 1_000, "Left", "Center", "Right")
-                check(zone.frame.minY == 0, zone.frame.maxY == 1_000, "Upper", "Middle", "Lower")
+                check(zone.frame.minY == 0, zone.frame.maxY == 1_000, "Top", "Middle", "Bottom")
             }
             // The menu and the preview on a real display say the same.
             precondition(layout.geometry(in: CGRect(x: -137, y: 44, width: 1001, height: 743)).zones.map(\.title) == titles)
@@ -457,7 +457,7 @@ struct CoreChecks {
         precondition(preset.root.mergeGroup("left", "lower-right") == ["left", "right", "lower-right"])
         // Everything can merge down to a single full-screen zone.
         let single = WindowLayout(id: "x", name: "X", root: preset.root.merging("left", "right")!)
-        precondition(single.isValid && single.zones.count == 1 && single.zones[0].title == "Full")
+        precondition(single.isValid && single.zones.count == 1 && single.zones[0].title == "Whole Screen")
         precondition(single.frame(for: "left", in: bounds) == bounds && single.geometry(in: bounds).dividers.isEmpty)
         precondition(single.destination(for: ZoneID(display: "d", key: "lower-right"), on: "d", from: preset).keys == ["left"])
         // Every built-in preset is valid, has unique IDs and tiles the screen exactly.
@@ -2172,7 +2172,7 @@ struct CoreChecks {
 
     /// The user's case on December 3: Split Below in the left zone (0,39 703x1073 → upper "left" 0,39 703x536 and
     /// lower "new" 0,575 703x537), the split-off window dragged by its title bar back up into the upper half (which
-    /// frees it), then Merge with Lower Zone. That window lies in the merged zone and rejoins its stack.
+    /// frees it), then Merge Zones. That window lies in the merged zone and rejoins its stack.
     static func checkMergeRejoin() {
         let merged = CGRect(x: 0, y: 39, width: 703, height: 1073)
         let draggedBack = CGRect(x: 0, y: 137, width: 703, height: 537)
@@ -2195,7 +2195,7 @@ struct CoreChecks {
                                               mergedFrame: merged, age: 1))
     }
 
-    /// The user's case on December 3: a click on "Merge with Lower Zone" in a tab's menu, over a test window.
+    /// The user's case on December 3: a click on Merge Zones in a tab's menu, over a test window.
     /// The click chose the menu item; taking it for a title-bar press on the window below started a drag, and
     /// the merge's windows stayed where they were while it lasted.
     static func checkPressTarget() {
@@ -2514,15 +2514,10 @@ struct CoreChecks {
                                     in: CGRect(x: 0, y: 0, width: 6000, height: 4000)) == .failure(.tooManyZones))
 
         // Merging: the new zone's partner is "left"; merging gives the original layout back.
-        precondition(split.mergePartner(of: "new")?.key == "left" && split.mergePartner(of: "new")?.direction == "Left")
-        precondition(split.mergePartner(of: "left")?.direction == "Right")
-        precondition(layout.mergePartner(of: "right")?.key == "lower-right" && layout.mergePartner(of: "right")?.direction == "Lower")
-        precondition(layout.mergePartner(of: "lower-right")?.direction == "Upper")
-        precondition(layout.mergePartner(of: "left") == nil)   // its neighbour is two zones
-        for key in ["new", "left"] {
-            let merged = split.mergingPartner(of: key)!
-            precondition(merged.kept == "left" && merged.removed == "new" && merged.layout == layout)
-        }
+        precondition(split.root.pairSplit(of: "new") == "s" && split.root.pairSplit(of: "left") == "s")
+        precondition(layout.root.pairSplit(of: "left") == nil)   // its neighbour is two zones
+        let merged = split.combining(divider: "s")!
+        precondition(merged.kept == "left" && merged.removed == ["new"] && merged.layout == layout)
     }
 
     static func checkTabStrip() {

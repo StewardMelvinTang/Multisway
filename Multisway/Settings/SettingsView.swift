@@ -343,7 +343,7 @@ private struct AppearancePane: View {
                         .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(color, lineWidth: 2) }
                         .overlay {
                             if showLabel {
-                                Text("Right Zone")
+                                Text("Right")
                                     .font(.caption.weight(.semibold))
                                     .padding(.horizontal, 8).padding(.vertical, 4)
                                     .background(.regularMaterial, in: Capsule())
@@ -433,7 +433,7 @@ private struct LayoutsPane: View {
                         .help("Each display has its own layout.")
                     }
                     Spacer()
-                    Button("Edit Layouts…", action: actions.editLayouts)
+                    Button("Edit Layout…", action: actions.editLayouts)
                         .help("Change zones and their shortcuts.")
                 }
             } footer: {
@@ -890,14 +890,14 @@ private struct ShortcutsPane: View {
                 Footnote("Click a shortcut, then press the new keys. A layout with three zones uses the first three.")
             }
             Section("Stacks") {
-                ForEach([HotKeyAction.previous, .next, .stackPicker], id: \.self) { recorderRow($0) }
-                Footnote("Click a shortcut, then press the new keys.")
+                ForEach([HotKeyAction.previous, .next, .stackPicker, .restore], id: \.self) { recorderRow($0) }
+                Footnote("Make Floating Window takes a window out of its stack and gives it its earlier size back.")
             }
             Section("Move and Resize") {
-                ForEach([HotKeyAction.move(.left), .move(.right), .move(.up), .move(.down), .maximize, .restore], id: \.self) {
+                ForEach([HotKeyAction.move(.left), .move(.right), .move(.up), .move(.down), .maximize], id: \.self) {
                     recorderRow($0)
                 }
-                Footnote("Restore puts a window back as it was before snapping.")
+                Footnote("Maximize a second time to go back.")
             }
             Section {
                 HStack {

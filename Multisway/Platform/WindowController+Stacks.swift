@@ -906,7 +906,7 @@ struct SplitAvailability: Sendable {
     /// A window known (from the last 30 s) not to go as small as its half: the split still happens, and that
     /// window keeps its own size, as on a first split before its limit was known. The menu says so.
     var notes: [ZoneSplitSide: String] = [:]
-    var merge: String?
+    var canMerge = false
 }
 
 // Splitting a window out of its stack (right-click on a tab, Split Right / Split Below). The layout
@@ -938,7 +938,7 @@ extension WindowController {
                 refuse("Not available for a window across several zones.")
                 return
             }
-            result.merge = current.mergePartner(of: key)?.direction
+            result.canMerge = current.root.pairSplit(of: key) != nil
             let name = NSRunningApplication(processIdentifier: window.pid)?.localizedName ?? "This app"
             if AppExceptions.excludes(pid: window.pid, .snapping) {
                 refuse("\(name) is set to be left alone.")

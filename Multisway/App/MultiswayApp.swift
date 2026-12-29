@@ -478,7 +478,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
             MainLoop.openMenu { [weak self] in
                 guard let self else { return }
                 guard let snapshot else {
-                    self.lastWindowMessage = "Choose Window in Stack works when a zone holds two or more windows."
+                    self.lastWindowMessage = "Choose Window needs a stack of two or more windows."
                     NSSound.beep()
                     return
                 }

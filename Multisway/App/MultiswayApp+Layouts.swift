@@ -201,7 +201,7 @@ extension MultiswayApp {
 // change, as a divider drag is: the window's zone keeps its key for the left or upper half, the new
 // half gets a new key, and the layout is saved at once.
 extension MultiswayApp {
-    /// The right-click menu of a tab: Split Right, Split Below, Merge with … Zone.
+    /// The right-click menu of a tab: Split Right, Split Below, Merge Zones.
     func showTabMenu(for id: WindowID, in zone: ZoneID, view: NSView, at point: NSPoint) {
         // Asked for twice before the first answer came: only the last one opens.
         let request = UUID()
@@ -220,10 +220,9 @@ extension MultiswayApp {
                 item.toolTip = availability.problems[side]
                 menu.addItem(item)
             }
-            if let direction = availability.merge {
+            if availability.canMerge {
                 menu.addItem(.separator())
-                let item = NSMenuItem(title: "Merge with \(direction) Zone", action: #selector(self.tabMenuMerge(_:)),
-                                      keyEquivalent: "")
+                let item = NSMenuItem(title: "Merge Zones", action: #selector(self.tabMenuMerge(_:)), keyEquivalent: "")
                 item.target = self
                 item.representedObject = TabMenuChoice(id: id, zone: zone, side: nil)
                 item.image = Self.menuSymbol("rectangle")
@@ -236,7 +235,7 @@ extension MultiswayApp {
             close.image = Self.menuSymbol("xmark")
             menu.addItem(close)
             menu.addItem(.separator())
-            let edit = NSMenuItem(title: "Edit Zones…", action: #selector(self.editZonesFromMenu(_:)), keyEquivalent: "")
+            let edit = NSMenuItem(title: "Edit Layout…", action: #selector(self.editZonesFromMenu(_:)), keyEquivalent: "")
             edit.target = self
             edit.representedObject = zone.display
             edit.image = Self.menuSymbol("rectangle.split.3x1")
@@ -268,8 +267,8 @@ extension MultiswayApp {
         }
     }
 
-    /// Edit Zones… in a tab's or a divider's menu: the layout editor for that display's layout, as the
-    /// menu bar's Edit Layouts… opens it.
+    /// Edit Layout… in a tab's or a divider's menu: the layout editor for that display's layout, as the
+    /// menu bar's opens it.
     @objc func editZonesFromMenu(_ item: NSMenuItem) {
         guard let display = item.representedObject as? String else { return }
         // Let the menu finish closing before the editor takes the screen.
@@ -307,8 +306,8 @@ extension MultiswayApp {
         }
     }
 
-    /// Merges the zone with the other half of its split (Merge on a tab): the same as combining the
-    /// zones of the divider between them.
+    /// Merges the zone with the other half of its split (Merge Zones on a tab): the same as on the divider
+    /// between them.
     func mergeZone(_ zone: ZoneID) {
         guard zone.keys.count == 1, let key = zone.keys.first,
               let divider = displayLayouts.layout(for: zone.display).root.pairSplit(of: key) else {
@@ -318,7 +317,7 @@ extension MultiswayApp {
         combineZones(display: zone.display, divider: divider)
     }
 
-    /// Combines every zone on both sides of a divider into one (right-click on its grip, or Merge on a
+    /// Combines every zone on both sides of a divider into one (Merge Zones on its grip or on a
     /// tab). The layout changes like a divider drag (a built-in layout becomes customized), and the windows of
     /// all those zones become one stack in the remaining zone.
     func combineZones(display: String, divider: String) {
@@ -336,24 +335,22 @@ extension MultiswayApp {
                              displays: WindowDisplay.connected)
     }
 
-    /// The right-click menu of a divider's grip: Combine Zones (or Combine 3 Zones when one side holds two).
+    /// The right-click menu of a divider's grip: Merge Zones.
     func showDividerMenu(display: String, divider: String, view: NSView, at point: NSPoint) {
-        guard let combined = displayLayouts.layout(for: display).combining(divider: divider) else { return }
-        let count = combined.removed.count + 1
+        guard displayLayouts.layout(for: display).combining(divider: divider) != nil else { return }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let item = NSMenuItem(title: count == 2 ? "Combine Zones" : "Combine \(count) Zones",
-                              action: #selector(dividerMenuCombine(_:)), keyEquivalent: "")
+        let item = NSMenuItem(title: "Merge Zones", action: #selector(dividerMenuCombine(_:)), keyEquivalent: "")
         item.target = self
         item.representedObject = [display, divider]
         item.image = Self.menuSymbol("rectangle")
         let busy = dividers.isDragging || pointerMove.isMoving || pointerResize.isResizing
         item.isEnabled = !busy
         item.toolTip = busy ? "Finish moving or resizing first." :
-            "Merges the zones on both sides of this divider into one; their windows share one stack."
+            "The zones on both sides become one, and their windows one stack."
         menu.addItem(item)
         menu.addItem(.separator())
-        let edit = NSMenuItem(title: "Edit Zones…", action: #selector(editZonesFromMenu(_:)), keyEquivalent: "")
+        let edit = NSMenuItem(title: "Edit Layout…", action: #selector(editZonesFromMenu(_:)), keyEquivalent: "")
         edit.target = self
         edit.representedObject = display
         edit.image = Self.menuSymbol("rectangle.split.3x1")

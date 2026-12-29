@@ -138,9 +138,9 @@ enum HotKeyAction: Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .next: "Next Window in Stack"
-        case .previous: "Previous Window in Stack"
-        case .snapZone(let number): "Snap to Zone \(number)"
+        case .next: "Next Window"
+        case .previous: "Previous Window"
+        case .snapZone(let number): "Zone \(number)"
         case .move(let direction):
             switch direction {
             case .left: "Move to Zone on the Left"
@@ -148,9 +148,9 @@ enum HotKeyAction: Hashable, Sendable {
             case .up: "Move to Zone Above"
             case .down: "Move to Zone Below"
             }
-        case .maximize: "Maximize / Return to Zone"
-        case .restore: "Restore Size and Leave Stack"
-        case .stackPicker: "Choose Window in Stack…"
+        case .maximize: "Maximize"
+        case .restore: "Make Floating Window"
+        case .stackPicker: "Choose Window"
         }
     }
 
