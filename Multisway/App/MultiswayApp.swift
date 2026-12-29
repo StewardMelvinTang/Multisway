@@ -37,12 +37,8 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     /// A live divider drag changed a layout that another display also uses.
     var layoutReflowPending = false
     var layoutEditor: NSWindow?
-    var snapItems: [NSMenuItem] = []
-    /// Present in builds with Sparkle (Debug and Release); enabled while the updater can check.
-    var checkForUpdatesItem: NSMenuItem?
     let settings = ShortcutSettings()
     let menu = NSMenu()
-    let statusMessage = NSMenuItem()
     let layoutMenu = NSMenu(title: "Layout")
     var statusItem: NSStatusItem?
     var settingsWindow: NSWindow?
@@ -68,6 +64,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     /// Bumped when a Dock hold ends, so its pending pointer check stops.
     var dockHoldGeneration = 0
     var menuContext: (token: UUID, pid: pid_t?)?
+    var menuWindow: MenuWindow?
     lazy var windows = WindowController(stackChanged: { [weak self] in
         self?.refreshStackBar()
     }, displayChanged: { [weak self] in
@@ -183,8 +180,6 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     lazy var shortcuts = GlobalShortcuts { [weak self] action in
         self?.handle(action, fromMenu: false)
     }
-    let sendToStackMenu = NSMenu(title: "Send to Stack")
-    var stackSummaries: [StackSummary] = []
 
     static func main() {
         let application = NSApplication.shared
@@ -268,22 +263,6 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         applyMenuBarVisibility()
         applyAppearance(AppAppearance.current)
 
-        menu.addItem(.separator())
-        for action in [HotKeyAction.next, .previous, .stackPicker] {
-            let item = addMenuItem(action.title, #selector(windowAction(_:)))
-            item.tag = Int(action.id)
-            item.image = Self.menuSymbol(action == .stackPicker ? "ms.stack.switch.fill" : "ms.stack.switch")
-        }
-        let pullOut = addMenuItem("Pull Out of Stack", #selector(windowAction(_:)))
-        pullOut.tag = Int(HotKeyAction.restore.id)
-        pullOut.image = Self.menuSymbol("rectangle.portrait.and.arrow.right")
-        let sendItem = addMenuItem("Send to Stack", nil)
-        sendItem.submenu = sendToStackMenu
-        sendItem.image = Self.menuSymbol("square.stack.3d.down.right")
-        let moveItem = addMenuItem("Move Window", nil)
-        moveItem.submenu = buildMoveMenu()
-        moveItem.image = Self.menuSymbol("arrow.up.and.down.and.arrow.left.and.right")
-        windows.stacksSummary = { [weak self] summaries in self?.stackSummaries = summaries }
         windows.dividerSettled = { [weak self] previous, proposed, display, changed in
             guard let self else { return }
             self.acceptLinkedLayout(previous: previous, proposed: proposed, display: display, changed: changed)
@@ -298,28 +277,9 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
             windows.saveStackData = { data in MultiswayApp.stackDefaults.set(data, forKey: key) }
         }
 
-        menu.addItem(.separator())
-        let layoutItem = addMenuItem("Layout", nil)
-        layoutItem.submenu = layoutMenu
-        layoutItem.image = Self.menuSymbol("rectangle.split.3x1")
-        let workspaceItem = addMenuItem("Workspaces", nil)
-        workspaceItem.submenu = workspaceMenu
-        workspaceItem.image = Self.menuSymbol("rectangle.stack.badge.person.crop")
         rebuildLayoutMenus()
         rebuildWorkspaceMenu()
-        menu.addItem(.separator())
-        statusMessage.target = self
-        statusMessage.action = #selector(showPermissions)
-        menu.addItem(statusMessage)
-        if SoftwareUpdate.shared.isAvailable {
-            let item = NSMenuItem(title: "Check for Updates…", action: #selector(SoftwareUpdate.checkForUpdates(_:)),
-                                  keyEquivalent: "")
-            item.target = SoftwareUpdate.shared
-            menu.addItem(item)
-            checkForUpdatesItem = item
-        }
-        addMenuItem("Settings…", #selector(showSettings), key: ",")
-        addMenuItem("Quit Multisway", #selector(quit), key: "q")
+        rebuildMenu()
 
         settings.onChange = { [weak self] in self?.registerShortcuts() }
         settings.onRecordingChange = { [weak self] recording in self?.shortcuts.setSuspended(recording) }
@@ -332,7 +292,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
             self?.showTabMenu(for: id, in: zone, view: view, at: point)
         }
         stackBar.onCloseWindow = { [weak self] zone, id in self?.windows.closeStackWindow(id, in: zone) }
-        // A tab dragged out of its stack: the same zone picker as a Shift drag, and Send to Stack's move.
+        // A tab dragged out of its stack: the same zone picker as a Shift drag, and the menu's move.
         stackBar.lift.layout = { [weak self] in self?.displayLayouts ?? DisplayLayouts() }
         stackBar.lift.preview = { [weak self] region in self?.updatePreview(region) }
         stackBar.lift.drop = { [weak self] _, id, target in
@@ -391,9 +351,6 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         drag.cancel()
         pointerMove.cancel()
         pointerResize.cancel()
-        let context = (token: UUID(), pid: externalPID)
-        menuContext = context
-        windows.captureMenuTarget(context.token, pid: context.pid)
     }
 
     func menuDidClose(_ menu: NSMenu) {
@@ -405,17 +362,15 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     func menuNeedsUpdate(_ menu: NSMenu) {
         drag.refreshPermission()
         refreshPointerMove()
-        // While macOS doesn't allow Multisway to arrange windows, the line says so and leads to the Permissions page.
-        let access = WindowAccess.current
-        statusMessage.title = access == .all ? lastWindowMessage ?? "" : PermissionText.current.menuTitle(access)
-        statusMessage.isEnabled = access != .all
-        statusMessage.isHidden = statusMessage.title.isEmpty
-        if let checkForUpdatesItem {
-            checkForUpdatesItem.isEnabled = SoftwareUpdate.shared.canCheckForUpdates
-            checkForUpdatesItem.toolTip = SoftwareUpdate.shared.unavailableReason
+        let context = (token: UUID(), pid: externalPID)
+        menuContext = context
+        menuWindow = windows.captureMenuTarget(context.token, pid: context.pid, displays: WindowDisplay.connected) { [weak self] window in
+            // Its app took a while, and the menu is open by now.
+            guard let self, self.menuContext?.token == context.token, self.menuWindow != window else { return }
+            self.menuWindow = window
+            self.rebuildMenu()
         }
-        rebuildSendToStackMenu()
-        refreshShortcutHints()
+        rebuildMenu()
     }
 
     var externalPID: pid_t? {
@@ -443,7 +398,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         // The keys that opened the picker may still be held, and then the number of a tab arrives as a zone's shortcut.
         if case .snapZone(let number) = action, stackBar.pick(tab: number) { return }
         if action == .stackPicker {
-            showStackPicker(fromMenu: fromMenu)
+            showStackPicker()
         } else {
             perform(action.command, fromMenu: fromMenu)
         }
@@ -465,14 +420,11 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
         return false
     }
 
-    func showStackPicker(fromMenu: Bool) {
+    func showStackPicker() {
         guard permitted() else { return }
-        let context = fromMenu ? menuContext : nil
-        if fromMenu && context == nil { return }
-        let pid = fromMenu ? context?.pid : NSWorkspace.shared.frontmostApplication?.processIdentifier
         drag.cancel()
         pointerMove.cancel()
-        windows.pickerSnapshot(pid: pid, menuToken: context?.token, layout: displayLayouts,
+        windows.pickerSnapshot(pid: NSWorkspace.shared.frontmostApplication?.processIdentifier, layout: displayLayouts,
                                displays: WindowDisplay.connected) { [weak self] snapshot in
             // Wait for AppKit to leave menu tracking before the pill takes the keyboard.
             MainLoop.openMenu { [weak self] in

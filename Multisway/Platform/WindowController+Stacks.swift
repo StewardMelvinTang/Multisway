@@ -49,21 +49,14 @@ extension WindowController {
     }
 
     /// The stack the stack picker should show: the focused window's, or the last one used.
-    func pickerSnapshot(pid: pid_t?, menuToken: UUID?, layout: DisplayLayouts, displays: [WindowDisplay],
+    func pickerSnapshot(pid: pid_t?, layout: DisplayLayouts, displays: [WindowDisplay],
                         completion: @escaping @MainActor @Sendable (StackSnapshot?) -> Void) {
         queue.async {
             var snapshot: StackSnapshot?
-            if self.displaysAreReady, self.permissionAvailable() {
-                let focused: Window?
-                if let menuToken {
-                    focused = self.menuTarget?.token == menuToken ? self.menuTarget?.window : nil
-                } else {
-                    focused = self.focusedWindow(pid: pid)
-                }
-                if let (zone, focusedID) = self.stackZone(for: focused, displays: displays) {
-                    let marked = focusedID.map { self.markedInsteadOf($0, in: zone) ?? $0 }
-                    snapshot = self.stackSnapshot(in: zone, focusedID: marked, layout: layout, displays: displays)
-                }
+            if self.displaysAreReady, self.permissionAvailable(),
+               let (zone, focusedID) = self.stackZone(for: self.focusedWindow(pid: pid), displays: displays) {
+                let marked = focusedID.map { self.markedInsteadOf($0, in: zone) ?? $0 }
+                snapshot = self.stackSnapshot(in: zone, focusedID: marked, layout: layout, displays: displays)
             }
             let result = snapshot
             DispatchQueue.main.async { completion(result) }

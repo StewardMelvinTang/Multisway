@@ -6,7 +6,7 @@ import SwiftUI
 /// passes `TabLiftGesture`'s threshold until the button is released. The app's icon follows the pointer
 /// (a ghost: a small panel that ignores the mouse), and over another zone the same zone picker as a
 /// Shift drag shows, chosen by the same selection (`DragSnapSelection`: ⌘ spans zones, other displays
-/// use their own layouts). Dropping there sends the window through Send to Stack's path.
+/// use their own layouts). Dropping there does what choosing that zone in the menu does.
 /// Over its own zone, a short way from its tab bar or pill (`TabLiftGesture.looseDistance`), the ghost says "Floating
 /// window", and dropping it takes the window out of its stack and leaves it where it was dropped, in no zone
 /// (`release`). The same close to a line between zones (`TabLiftGesture.zoneBoundaries`), which lights up then. Not while

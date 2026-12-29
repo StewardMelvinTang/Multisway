@@ -6,10 +6,6 @@ import SwiftUI
 extension MultiswayApp {
     static let layoutLog = Logger(subsystem: "com.multisway.app", category: "Layouts")
 
-    @objc func snapToZone(_ item: NSMenuItem) {
-        perform(.snapSlot(item.tag), fromMenu: true)
-    }
-
     @objc func chooseDisplay(_ item: NSMenuItem) {
         selectLayoutDisplay(item.representedObject as? String)
     }

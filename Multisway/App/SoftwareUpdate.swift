@@ -4,11 +4,11 @@ import os
 import Sparkle
 #endif
 
-/// Software updates for the direct-download build, through Sparkle 2. The menu bar item's
-/// **Check for Updates…** and **Settings → General → Updates** both go through this one object.
+/// Software updates for the direct-download build, through Sparkle 2. The menu's **Update Available…**, **Check for Updates…**
+/// on the About page and the switches in Settings → General all go through this one object.
 ///
 /// Debug and Release define `SPARKLE` and link Sparkle.framework. The AppStore configuration doesn't:
-/// Sparkle is compiled out, `isAvailable` is false and the menu item and setting are not shown, since
+/// Sparkle is compiled out, `isAvailable` is false and the settings are not shown, since
 /// the Mac App Store updates the app itself.
 ///
 /// The updater starts only in a release, which has a feed address and a key in its Info.plist
@@ -21,6 +21,9 @@ final class SoftwareUpdate: NSObject, ObservableObject {
 
     /// Why updates are off in this build, or nil once the updater has started.
     private(set) var unavailableReason: String?
+
+    /// A newer version has been found and not skipped. The menu then offers it.
+    private(set) var hasFoundUpdate = false
 
     #if SPARKLE
     private var updater: SPUUpdater?
@@ -130,6 +133,15 @@ final class SoftwareUpdate: NSObject, ObservableObject {
 
 #if SPARKLE
 extension SoftwareUpdate: SPUUpdaterDelegate {
+    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) { hasFoundUpdate = true }
+
+    func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: any Error) { hasFoundUpdate = false }
+
+    func updater(_ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate updateItem: SUAppcastItem,
+                 state: SPUUserUpdateState) {
+        if choice == .skip { hasFoundUpdate = false }
+    }
+
     /// Now macOS asks for an administrator's password if this user may not replace the app. Sparkle waits for it on the main
     /// thread, and every click would wait too.
     func updater(_ updater: SPUUpdater, willExtractUpdate item: SUAppcastItem) {

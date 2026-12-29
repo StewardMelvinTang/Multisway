@@ -48,25 +48,25 @@ extension WindowController {
     }
 
     /// - Parameter known: where the window is as far as Multisway knows, for an app that is too busy to say.
-    func send(_ focused: Window?, to zone: ZoneID, layout: DisplayLayouts, displays: [WindowDisplay], motionRevision: Int,
+    func send(_ focused: Window?, to zone: ZoneID, layout: DisplayLayouts, displays: [WindowDisplay], motionRevision: Int?,
               known: CGRect? = nil) {
         guard let focused, let original = frame(of: focused, orKnown: known),
               let display = displays.first(where: { $0.id == zone.display }),
               let region = layout.layout(for: display.id).region(zone, in: display.usableBounds) else {
-            report("Focus a standard window before sending it to a stack.")
+            report("Focus a standard window on the desktop before snapping.")
             return
         }
         guard allowsSnapping(focused.pid) else { return }
-        snap(focused, from: original, to: region, display: display, restoreSize: original.size, motionRevision: nil)
+        snap(focused, from: original, to: region, display: display, restoreSize: original.size, motionRevision: motionRevision)
     }
 
-    /// A tab dragged out of its stack and dropped on another zone: the same move as Send to Stack, for
+    /// A tab dragged out of its stack and dropped on another zone: the same move as choosing that zone in the menu, for
     /// that window rather than the focused one. The window becomes the selection of the stack it joins and
     /// is focused; if it was its old stack's selection, the window behind it takes its place (`memberBehind`).
     func sendStackWindow(_ id: WindowID, to zone: ZoneID, layout: DisplayLayouts, displays: [WindowDisplay]) {
-        let (revision, motionRevision) = displayState.withLock {
+        let revision = displayState.withLock {
             $0.inputRevision += 1
-            return ($0.revision, $0.inputRevision)
+            return $0.revision
         }
         let started = DispatchTime.now()
         queue.async {
@@ -80,7 +80,7 @@ extension WindowController {
                 return
             }
             let behind = self.memberBehind(id, in: source)
-            self.send(window, to: zone, layout: layout, displays: displays, motionRevision: motionRevision, known: self.stacks.member(id)?.frame)
+            self.send(window, to: zone, layout: layout, displays: displays, motionRevision: nil, known: self.stacks.member(id)?.frame)
             guard self.displaysAreCurrent, self.stacks.zone(of: id) == zone else { return }
             if let behind { self.stacks.select(behind, in: source) }
             self.log.notice("Tab drag: window moved to \(zone.keys.joined(separator: "+"), privacy: .public) from \(source.keys.joined(separator: "+"), privacy: .public)")

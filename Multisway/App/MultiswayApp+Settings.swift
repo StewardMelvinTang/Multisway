@@ -5,7 +5,6 @@ import SwiftUI
 extension MultiswayApp {
     func registerShortcuts() {
         settings.unavailable = shortcuts.update(settings.bindings)
-        refreshShortcutHints()
     }
 
     func applyAppearance(_ appearance: AppAppearance) {

@@ -103,11 +103,12 @@ struct StackChoice: Identifiable, Equatable, Sendable {
     let pid: pid_t
 }
 
-/// A stack as the menu lists it, without reading any window titles.
-struct StackSummary: Equatable, Sendable {
-    let zone: ZoneID
-    let title: String
-    let count: Int
+/// What the menu shows of the window its commands are for.
+struct MenuWindow: Equatable, Sendable {
+    /// The display it is on. Nil while its app hasn't said.
+    var display: String?
+    /// It shares its zone with other windows.
+    var isStacked = false
 }
 
 struct StackSnapshot: Equatable, Sendable {
@@ -290,8 +291,6 @@ final class WindowController: @unchecked Sendable {
     /// Windows the user dragged out of a zone (most recent last), with that zone and when: a merge that takes
     /// in that zone brings one still lying inside the merged zone back into its stack (`StackFrames.rejoinsMerge`).
     var draggedOut: [(window: Window, zone: ZoneID, at: TimeInterval)] = []
-    /// Lets the app list stacks in its menu without asking the worker queue. Set once at launch.
-    var stacksSummary: (@MainActor @Sendable ([StackSummary]) -> Void)?
     /// Each stack's selected window, sent as soon as it changes so the tabs' highlight moves at once,
     /// before the slower refresh that reads window titles. Set once at launch.
     var selectionsChanged: (@MainActor @Sendable ([ZoneID: WindowID]) -> Void)?
@@ -412,15 +411,12 @@ final class WindowController: @unchecked Sendable {
         scheduleRefitForCountChanges()
         scheduleStackSave()
         let seams = resizeSeams()
-        let summaries = stackSummaries()
-        let publish = stacksSummary
         let selections = currentSelections()
         let publishSelections = selectionsChanged
         DispatchQueue.main.async {
             publishSelections?(selections)
             self.seamsChanged(seams)
             self.stackChanged()
-            publish?(summaries)
         }
     }
 
@@ -549,20 +545,6 @@ final class WindowController: @unchecked Sendable {
             guard let focused = self.focusedWindow(pid: pid),
                   self.selectFocusedWindow(focused, source: "app came forward") else { return }
             self.publishSelections()
-        }
-    }
-
-    /// Every zone that holds at least one window, with its title and member count. No Accessibility calls.
-    func stackSummaries() -> [StackSummary] {
-        stacks.occupiedZones.compactMap { zone in
-            let count = stacks.members(in: zone).count
-            guard count > 0 else { return nil }
-            let title = settledLayouts.flatMap { layouts in
-                settledDisplays.first { $0.id == zone.display }.flatMap {
-                    layouts.layout(for: zone.display).region(zone, in: $0.usableBounds)?.title
-                }
-            } ?? "Zone"
-            return StackSummary(zone: zone, title: title, count: count)
         }
     }
 
@@ -752,10 +734,28 @@ final class WindowController: @unchecked Sendable {
         return anchors
     }
 
-    func captureMenuTarget(_ token: UUID, pid: pid_t?) {
+    /// Keeps the focused window for the commands of the menu that is about to open, and tells the menu about it (nil: there
+    /// is none). An app that takes longer than a moment to answer doesn't hold the menu up: `completion` gets the answer too.
+    func captureMenuTarget(_ token: UUID, pid: pid_t?, displays: [WindowDisplay],
+                           completion: @escaping @MainActor @Sendable (MenuWindow?) -> Void) -> MenuWindow? {
+        let answer = OSAllocatedUnfairLock<MenuWindow?>(initialState: MenuWindow()), answered = DispatchSemaphore(value: 0)
         queue.async {
-            self.menuTarget = (token, self.permissionAvailable() ? self.focusedWindow(pid: pid) : nil)
+            let focused = self.permissionAvailable() ? self.focusedWindow(pid: pid) : nil
+            self.menuTarget = (token, focused)
+            let window = focused.map { self.menuWindow($0, displays: displays) }
+            answer.withLock { $0 = window }
+            answered.signal()
+            MainLoop.run { completion(window) }
         }
+        _ = answered.wait(timeout: .now() + .milliseconds(100))
+        return answer.withLock { $0 }
+    }
+
+    private func menuWindow(_ window: Window, displays: [WindowDisplay]) -> MenuWindow {
+        var shown = MenuWindow()
+        if case .frame(let frame) = frame(of: window) { shown.display = display(for: frame, in: displays)?.id }
+        if let id = id(for: window), let zone = stacks.zone(of: id) { shown.isStacked = shownMembers(in: zone, including: id).count >= 2 }
+        return shown
     }
 
     func perform(_ command: WindowCommand, pid: pid_t?, menuToken: UUID?,

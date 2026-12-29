@@ -5,13 +5,31 @@ import SwiftUI
 enum LayoutThumbnail {
     /// A template image that draws lazily, so building a menu allocates no bitmaps.
     static func image(for layout: WindowLayout, size: CGSize = CGSize(width: 20, height: 13)) -> NSImage {
-        let image = NSImage(size: size, flipped: true) { rect in
-            NSColor.black.setStroke()
+        template(size) { rect in
             for zone in layout.geometry(in: rect.insetBy(dx: 0.5, dy: 0.5)).zones {
                 let path = NSBezierPath(roundedRect: zone.frame.insetBy(dx: 0.75, dy: 0.75), xRadius: 1.5, yRadius: 1.5)
                 path.lineWidth = 1
                 path.stroke()
             }
+        }
+    }
+
+    /// The screen with this zone filled, as macOS shows the places for its own window tiling. `zone` is one of `WindowLayout.zones`.
+    static func image(of zone: WindowLayout.Zone) -> NSImage {
+        template(CGSize(width: 20, height: 14)) { rect in
+            let screen = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 3, yRadius: 3)
+            screen.lineWidth = 1.2
+            screen.stroke()
+            let inner = rect.insetBy(dx: 2.75, dy: 2.75), share = CGAffineTransform(scaleX: inner.width / 1000, y: inner.height / 1000)
+            let filled = zone.frame.applying(share).offsetBy(dx: inner.minX, dy: inner.minY)
+            NSBezierPath(roundedRect: filled, xRadius: 1, yRadius: 1).fill()
+        }
+    }
+
+    private static func template(_ size: CGSize, draw: @escaping (CGRect) -> Void) -> NSImage {
+        let image = NSImage(size: size, flipped: true) { rect in
+            NSColor.black.set()
+            draw(rect)
             return true
         }
         image.isTemplate = true

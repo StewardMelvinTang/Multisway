@@ -155,7 +155,7 @@ enum DebugSnapshots {
                     }
                     if step == "picker" {
                         print(String(format: "CMD %.4f picker", ProcessInfo.processInfo.systemUptime)); fflush(stdout)
-                        app.showStackPicker(fromMenu: false)
+                        app.showStackPicker()
                         try? await Task.sleep(for: .seconds(0.6))
                         print("PICKING \(app.stackBar.isPicking) key=\(NSApp.keyWindow?.title ?? "none")"); fflush(stdout)
                         continue
@@ -223,7 +223,7 @@ enum DebugSnapshots {
                         continue
                     }
                     if step.hasPrefix("send:"), let display = app.layoutDisplay {
-                        // "send:right+lower-right" sends the window into that zone or span, like Send to Stack.
+                        // "send:right+lower-right" sends the window into that zone or span, as the menu does.
                         let keys = step.dropFirst(5).split(separator: "+").map(String.init)
                         print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
                         app.windows.perform(.sendTo(ZoneID(display: display, keys: keys)), pid: pid, menuToken: nil,
@@ -312,7 +312,7 @@ enum DebugSnapshots {
                         continue
                     }
                     if step.hasPrefix("combine:"), let display = app.layoutDisplay {
-                        // "combine:main": what Combine Zones on that divider's grip does.
+                        // "combine:main": what Merge Zones on that divider's grip does.
                         print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
                         app.combineZones(display: display, divider: String(step.dropFirst(8)))
                         try? await Task.sleep(for: .seconds(0.6))

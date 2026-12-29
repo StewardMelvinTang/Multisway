@@ -298,7 +298,7 @@ private struct GeneralPane: View {
 }
 
 /// Shown only in builds with Sparkle (Debug and Release). Reads and writes through `SoftwareUpdate`,
-/// the same object as the menu bar item's Check for Updates….
+/// the same object as the menu bar item's Update Available….
 private struct UpdatesSection: View {
     @ObservedObject private var updater = SoftwareUpdate.shared
 
