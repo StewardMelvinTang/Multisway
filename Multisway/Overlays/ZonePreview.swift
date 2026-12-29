@@ -4,10 +4,16 @@ import SwiftUI
 
 @MainActor
 final class ZonePreview {
+    /// The shortcut that snaps to a zone, shown beside its name.
+    private let shortcut: (SnapRegion) -> String?
     private var panels: [ZoneID: NSPanel] = [:]
     private var fades: [ZoneID: UUID] = [:]
     private var visibleSide: ZoneID?
     private var purge: DispatchWorkItem?
+
+    init(shortcut: @escaping (SnapRegion) -> String?) {
+        self.shortcut = shortcut
+    }
 
     func update(_ region: SnapRegion?) {
         let side = region?.id
@@ -45,7 +51,7 @@ final class ZonePreview {
             window.hidesOnDeactivate = false
             window.collectionBehavior = [.transient, .ignoresCycle]
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: PreviewSurface(title: region.title))
+            window.contentView = NSHostingView(rootView: PreviewSurface(title: region.title, shortcut: shortcut(region)))
             panels[side] = window
         }
         window.setFrame(WindowDisplay.appKitFrame(region.frame).insetBy(dx: 4, dy: 4), display: true)
@@ -102,6 +108,7 @@ final class ZonePreview {
 
 private struct PreviewSurface: View {
     let title: String
+    let shortcut: String?
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
@@ -115,7 +122,7 @@ private struct PreviewSurface: View {
             }
             .overlay {
                 if HighlightPreference.showsLabel {
-                    Text(title)
+                    ZoneLabel(title: title, shortcut: shortcut)
                         .font(.headline)
                         .padding(.horizontal, 13)
                         .padding(.vertical, 8)
@@ -123,5 +130,18 @@ private struct PreviewSurface: View {
                 }
             }
             .accessibilityHidden(true)
+    }
+}
+
+/// A zone's name with its shortcut: Right ⌃⌥2.
+struct ZoneLabel: View {
+    let title: String
+    let shortcut: String?
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Text(title)
+            if let shortcut { Text(shortcut).foregroundStyle(.secondary) }
+        }
     }
 }

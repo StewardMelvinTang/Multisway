@@ -93,6 +93,11 @@ final class ShortcutSettings {
         bindings[action]
     }
 
+    /// The shortcut as the menu and the zone highlight show it: none when macOS or another app has taken it.
+    func working(_ action: HotKeyAction) -> KeyCombo? {
+        unavailable.contains(action) ? nil : bindings[action]
+    }
+
     /// The action that already uses `combo`, if any (ignoring `action` itself).
     func owner(of combo: KeyCombo, excluding action: HotKeyAction? = nil,
                zones zoneDraft: [Int: KeyCombo]? = nil) -> HotKeyAction? {

@@ -46,7 +46,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     let settingsModel = SettingsModel()
     var lastExternalPID: pid_t?
     var lastWindowMessage: String?
-    let preview = ZonePreview()
+    lazy var preview = ZonePreview(shortcut: { [weak self] region in self?.shortcut(for: region) })
     lazy var stackBar = StackBar(readBadges: { [weak self] pids, completion in
         self?.windows.readDockBadges(for: pids, completion: completion)
     })
@@ -175,6 +175,13 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
             refreshAutomaticDividers()
         }
         preview.update(region)
+    }
+
+    /// The shortcut of the zone with this one's number. An area over several zones has none.
+    private func shortcut(for region: SnapRegion) -> String? {
+        let zones = displayLayouts.layout(for: region.id.display).root.leaves
+        guard region.id.keys.count == 1, let index = zones.firstIndex(of: region.id.keys[0]) else { return nil }
+        return settings.working(.snapZone(index + 1))?.displayString
     }
 
     lazy var shortcuts = GlobalShortcuts { [weak self] action in

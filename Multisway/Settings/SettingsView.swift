@@ -112,7 +112,7 @@ struct SettingsView: View {
                 Group {
                     switch model.pane {
                     case .general: GeneralPane(actions: actions)
-                    case .appearance: AppearancePane(actions: actions)
+                    case .appearance: AppearancePane(shortcuts: shortcuts, actions: actions)
                     case .layouts: LayoutsPane(model: model, actions: actions)
                     case .stacks: StacksPane(actions: actions)
                     case .movement: MovementPane(actions: actions)
@@ -322,6 +322,7 @@ private struct UpdatesSection: View {
 // MARK: - Appearance
 
 private struct AppearancePane: View {
+    let shortcuts: ShortcutSettings
     let actions: SettingsActions
     @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
     @AppStorage(HighlightPreference.styleKey) private var highlight = HighlightPreference.Style.accent
@@ -343,7 +344,7 @@ private struct AppearancePane: View {
                         .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(color, lineWidth: 2) }
                         .overlay {
                             if showLabel {
-                                Text("Right")
+                                ZoneLabel(title: "Right", shortcut: shortcuts.working(.snapZone(2))?.displayString)
                                     .font(.caption.weight(.semibold))
                                     .padding(.horizontal, 8).padding(.vertical, 4)
                                     .background(.regularMaterial, in: Capsule())
@@ -622,7 +623,10 @@ private struct MovementPane: View {
                 Toggle("Resize by right-dragging", isOn: $pointerResizeEnabled)
                 HoldKeysRow(chord: $pointerMoveChord)
                     .disabled(!pointerMoveEnabled && !pointerResizeEnabled)
-                Footnote("Hold the keys, then drag inside a window. Escape cancels.")
+                // With Shift among the keys the zones show from the start.
+                let hint = pointerMoveEnabled && !pointerMoveChord.keys.contains(.shift)
+                    ? "You can let go of these keys once the window moves. Hold Shift to snap it to a zone. " : ""
+                Footnote("Hold the keys, then drag inside a window. \(hint)Escape cancels.")
             }
             AppExceptionsSection()
             if MacTiling.available { MacTilingSection() }

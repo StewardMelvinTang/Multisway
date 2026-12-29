@@ -82,7 +82,7 @@ extension MultiswayApp {
     private func commandItem(_ action: HotKeyAction, symbol: String) -> NSMenuItem {
         let item = menuItem(action.title, #selector(windowAction(_:)), symbol: symbol)
         item.tag = Int(action.id)
-        show(settings.combo(for: action), beside: item)
+        show(settings.working(action), beside: item)
         return item
     }
 
@@ -94,7 +94,7 @@ extension MultiswayApp {
             let item = menuItem(zone.title, #selector(snapToZone(_:)))
             item.image = LayoutThumbnail.image(of: zone)
             item.representedObject = ZoneID(display: display, key: zone.id)
-            if withShortcuts { show(settings.combo(for: .snapZone(index + 1)), beside: item) }
+            if withShortcuts { show(settings.working(.snapZone(index + 1)), beside: item) }
             return item
         }
     }
