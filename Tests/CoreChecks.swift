@@ -1528,10 +1528,10 @@ struct CoreChecks {
         let zone = CGRect(x: 864, y: 39, width: 864, height: 1021), before = CGSize(width: 1000, height: 600)
         /// Plays a window whose app answers with `frame(time, asked again at, moved to)` and returns how it ends, when, and what was asked of it.
         func play(from size: CGSize = before, to goal: CGRect = landingTarget, zone: CGRect? = zone, resizable: Bool = true, isUnsure: Bool = false,
-                  wasInside: Bool = false, earlier: CGSize? = nil,
+                  wasInside: Bool = false, isKnownToKeep: Bool = false, mayLag: Bool = false, earlier: CGSize? = nil,
                   _ frame: (_ time: Double, _ asked: [Double], _ moves: [CGPoint]) -> CGRect?) -> (end: Landing.Verdict, at: Double, asked: Int, moves: [CGPoint]) {
             var landing = Landing(target: goal, zone: zone, display: zone == nil ? nil : display, before: size, isResizable: resizable, isUnsure: isUnsure,
-                                  wasInside: wasInside, at: 100)
+                                  wasInside: wasInside, isKnownToKeep: isKnownToKeep, mayLag: mayLag, at: 100)
             var time = 100.04, asked: [Double] = [], moves: [CGPoint] = []
             while true {
                 let seen = frame(time - 100, asked, moves)
@@ -1608,6 +1608,17 @@ struct CoreChecks {
             precondition(end.end == .keepsOwnSize && end.asked == (isUnsure ? 1 : 0) && end.moves == [CGPoint(x: 828, y: 39)])
             precondition(end.at < (isUnsure ? 1.2 : 0.7), "\(end)")
         }
+        // Asked for another size shortly before, it may show what its app made of that first. It is in line as soon, but nothing is
+        // concluded from its size until the right one had its time to come.
+        for (mayLag, late) in [(false, 9.0), (true, 0.5), (true, 9)] {
+            var inLine = 0.0
+            end = play(mayLag: mayLag) { time, _, moves in
+                if !moves.isEmpty, inLine == 0 { inLine = time }
+                return CGRect(origin: moves.last ?? target.origin, size: time < late ? CGSize(width: 900, height: 1021) : target.size)
+            }
+            precondition(end.end == (late < 1 ? .landed : .keepsOwnSize) && end.moves.first == CGPoint(x: 828, y: 39) && inLine < 0.4, "\(inLine), \(end)")
+            precondition(end.end == .landed || end.at < (mayLag ? 1.2 : 0.7), "\(end)")
+        }
         // The size it has already is its smallest: that takes patience, since a slow app looks the same. In line long before.
         var linedUp = 0.0
         end = play { time, _, moves in
@@ -1639,6 +1650,13 @@ struct CoreChecks {
             }
             precondition(end.end == .landed && end.moves.last == lower.origin && end.moves.count <= 3 && end.at < 3, "\(isUnsure), \(wasInside), \(String(describing: earlier)): \(end)")
         }
+        // It still has the size it was asked for just before, so it hasn't answered at all: inside at once all the same.
+        var wentInside = 0.0
+        end = play(to: lower, zone: lower, earlier: before) { time, asked, moves in
+            if !moves.isEmpty, wentInside == 0 { wentInside = time }
+            return CGRect(origin: moves.last ?? lower.origin, size: asked.isEmpty ? before : lower.size)
+        }
+        precondition(end.end == .landed && end.moves == [inside, lower.origin] && wentInside < 0.4, "\(wentInside), \(end)")
         // One that doesn't get smaller there either goes back to the top of its zone, and is not moved again.
         var back = 0.0
         end = play(to: lower, zone: lower) { time, _, moves in
@@ -1649,6 +1667,24 @@ struct CoreChecks {
         // One that was asked inside before (a display change) isn't moved up again.
         end = play(to: lower, zone: lower, wasInside: true) { _, _, moves in CGRect(origin: moves.last ?? lower.origin, size: before) }
         precondition(end.end == .keepsOwnSize && end.moves == [CGPoint(x: 728, y: 549)] && end.asked == 1, "\(end)")
+        // Asked inside before, and its app needs a second and a half: it waits there, because out there it would miss its new size.
+        end = play(to: lower, zone: lower, wasInside: true) { time, _, moves in
+            CGRect(origin: moves.last ?? inside, size: time >= 1.5 && moves.isEmpty || moves.last == lower.origin ? lower.size : before)
+        }
+        precondition(end.end == .landed && end.moves == [lower.origin] && end.asked == 0 && end.at < 2, "\(end)")
+        // The size of the layout before comes first and makes it reach past, so it misses the new one: inside, and asked once more.
+        let short = CGSize(width: 864, height: 400), tall = CGSize(width: 864, height: 900)
+        end = play(from: short, to: lower, zone: lower, wasInside: true, earlier: tall) { time, asked, moves in
+            CGRect(origin: moves.last ?? lower.origin, size: asked.isEmpty ? time < 0.3 ? short : tall : lower.size)
+        }
+        precondition(end.end == .landed && end.moves == [CGPoint(x: 864, y: 160), lower.origin] && end.asked == 1, "\(end)")
+        // One that has kept this size before doesn't have to wait for that long.
+        back = 0
+        end = play(to: lower, zone: lower, wasInside: true, isKnownToKeep: true) { time, _, moves in
+            if !moves.isEmpty, back == 0 { back = time }
+            return CGRect(origin: moves.last ?? inside, size: before)
+        }
+        precondition(end.end == .keepsOwnSize && end.moves == [CGPoint(x: 728, y: 549)] && back < 0.8, "\(back), \(end)")
         // Its app says at once that it can't be resized.
         end = play(resizable: false) { _, _, moves in CGRect(origin: moves.last ?? target.origin, size: before) }
         precondition(end.end == .keepsOwnSize && end.asked == 0 && end.at < 1)
@@ -1704,6 +1740,36 @@ struct CoreChecks {
         precondition(two.includes(last, at: 201) && !two.includes(CGSize(width: 700, height: 885), at: 201))
         two.settled()
         precondition(!two.includes(CGSize(width: 700, height: 907), at: 201) && two.includes(last, at: 201) && two.size == last)
+        // There and back: the size it has got may be the first answer, so the one in between can still come. What was before both can't.
+        let wide = CGSize(width: 1020, height: 1000), narrow = CGSize(width: 567, height: 1000), half = CGSize(width: 850, height: 1000)
+        var there = AskedSizes(at: 400)
+        for (step, size) in [wide, half, narrow, half].enumerated() { there.note(size, isStep: false, at: 400 + Double(step) / 10) }
+        there.arrived()
+        precondition(!there.includes(wide, at: 401) && there.includes(narrow, at: 401) && there.includes(half, at: 401) && there.size == half)
+        precondition(there.isBehind(at: narrow, now: 401) && !there.isBehind(at: half, now: 401) && !there.isBehind(at: wide, now: 401) && !there.isBehind(at: narrow, now: 406))
+        // An app never makes a size much smaller. This is what it made of the narrow one, and not for one that was asked for nothing else.
+        let least = CGSize(width: 700, height: 1000)
+        precondition(there.isEarlier(least, than: half, at: 401) && !there.isEarlier(least, than: half, at: 406))
+        precondition(!there.isEarlier(CGSize(width: 900, height: 1000), than: half, at: 401) && !there.isEarlier(CGSize(width: 840, height: 990), than: half, at: 401))
+        // The sizes of a drag are many, and the user can choose one of them, also when the drag goes slowly. They hide none of the others.
+        for (time, width) in [(400.35, 700.0), (400.4, 760), (400.45, 820), (401, 640)] { there.note(CGSize(width: width, height: 1000), at: time) }
+        there.note(half, isStep: false, at: 401.5)
+        for width in [760.0, 640] {
+            precondition(there.includes(CGSize(width: width, height: 1000), at: 402) && !there.isBehind(at: CGSize(width: width, height: 1000), now: 402))
+        }
+        precondition(there.isBehind(at: narrow, now: 402) && there.hasOthers(than: half, at: 402))
+        there.arrived()
+        precondition(there.hasOthers(than: half, at: 402) && !there.hasOthers(than: half, at: 407))
+        var only = AskedSizes(at: 400)
+        only.note(half, at: 400)
+        precondition(!only.isEarlier(least, than: half, at: 401))
+        // Two layouts chosen right after each other. A size between theirs was never asked for: that is the window's own answer.
+        for isStep in [false, true] {
+            var quick = AskedSizes(at: 300)
+            quick.note(CGSize(width: 1020, height: 1000), isStep: isStep, at: 300)
+            quick.note(CGSize(width: 567, height: 500), isStep: isStep, at: 300.05)
+            precondition(quick.includes(CGSize(width: 1020, height: 1000), at: 300.1) && quick.includes(CGSize(width: 700, height: 600), at: 300.1) == isStep)
+        }
         // A move is no size.
         asked.note(nil, at: 120)
         precondition(!asked.isAnswering(besides: CGSize(width: 709, height: 900), at: 120))
@@ -2078,6 +2144,11 @@ struct CoreChecks {
         precondition(StackFrames.stagingOrigin(observed: below, target: below, usable: usable) == nil)
         precondition(StackFrames.stagingOrigin(observed: below, target: full, usable: usable) == nil)
         precondition(StackFrames.stagingOrigin(observed: full, target: terminal, usable: usable) == nil)
+        // A window that is larger than the room it has gets its size inside all the same, then it goes down.
+        let tall = CGRect(x: 900, y: 577, width: 900, height: 600)
+        precondition(StackFrames.insideOrigin(from: full.size, to: tall, usable: usable) == CGPoint(x: 607, y: 39))
+        precondition(StackFrames.insideOrigin(from: CGSize(width: 600, height: 500), to: tall, usable: usable) == CGPoint(x: 900, y: 512))
+        precondition(StackFrames.insideOrigin(from: CGSize(width: 600, height: 500), to: below, usable: usable) == below.origin)
         let hidden = CGRect(x: 0, y: 39, width: 1800, height: 1130)
         precondition(StackFrames.stagingOrigin(observed: CGRect(x: 0, y: 69, width: 607, height: 1043),
                                                target: CGRect(x: 0, y: 69, width: 607, height: 1100), usable: hidden) == nil)

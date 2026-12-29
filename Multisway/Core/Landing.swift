@@ -49,6 +49,10 @@ struct Landing: Equatable, Sendable {
     let isUnsure: Bool
     /// It was asked from inside the display's usable area already. Browser windows take no new size while they reach past it.
     let wasInside: Bool
+    /// The size it has is the smallest it has shown before, so no late answer is expected of it.
+    let isKnownToKeep: Bool
+    /// It was asked for other sizes shortly before. What it shows first may be what its app made of those.
+    let mayLag: Bool
     let began: Double
 
     private(set) var last: CGRect?
@@ -68,7 +72,7 @@ struct Landing: Equatable, Sendable {
     private(set) var arrived: Double?
 
     init(target: CGRect, zone: CGRect?, display: WindowDisplay?, before: CGSize?, isResizable: Bool = true, isUnsure: Bool = false,
-         wasInside: Bool = false, at time: Double) {
+         wasInside: Bool = false, isKnownToKeep: Bool = false, mayLag: Bool = false, at time: Double) {
         self.target = target
         self.zone = zone
         self.display = display
@@ -76,6 +80,8 @@ struct Landing: Equatable, Sendable {
         self.isResizable = isResizable
         self.isUnsure = isUnsure
         self.wasInside = wasInside
+        self.isKnownToKeep = isKnownToKeep
+        self.mayLag = mayLag
         began = time
         stirred = time
     }
@@ -108,17 +114,22 @@ struct Landing: Equatable, Sendable {
         let answered = hasAnswered && !isEarlier || hasSize || !isResizable
         let rested = time - stirred
         // It hasn't answered, and would reach past the usable area at its place. Browser windows take no new size out there.
-        // So it goes inside, with all of its size, and is asked once more. Also when it was asked inside before and its app
-        // said nothing: nobody knows whether it got that.
-        let inside = answered || isRepeated || wasInside && !isUnsure ? nil : display.flatMap {
+        // So it goes inside, with all of its size, and is asked once more. Also when it was asked inside before, but its app said
+        // nothing (nobody knows whether it got that) or gave it an earlier size since, and that may be what reaches past.
+        let inside = answered || isRepeated || wasInside && !isUnsure && !hasAnswered ? nil : display.flatMap {
             StackFrames.stagingOrigin(observed: frame, target: target, usable: $0.usableBounds)
         }
-        // At its new size it only has to stand still. With another one it may still be on its way there.
-        let isStuck = inside != nil && !isUnsure && !isEarlier
-        guard stays, time >= pausedUntil, hasSize || rested >= (answered || isStuck ? Self.rest : Self.lineUp) else { return next }
-        func isOff(_ place: CGPoint) -> Bool { abs(frame.minX - place.x) > 2 || abs(frame.minY - place.y) > 2 }
         let place = if let zone, let display { StackFrames.keptSizeFrame(size: frame.size, target: target, zone: zone, on: display).origin }
             else { target.origin }
+        // Asked inside, it would reach past the usable area at its place, and a slow browser window would miss its new size there.
+        let waitsInside = wasInside && !isUnsure && !isKnownToKeep && display.map {
+            StackFrames.overflows(CGRect(origin: place, size: frame.size), usable: $0.usableBounds) && !StackFrames.overflows(frame, usable: $0.usableBounds)
+        } ?? false
+        // At its new size it only has to stand still. With another one it may still be on its way there.
+        let isStuck = inside != nil && !isUnsure && !(hasAnswered && isEarlier)
+        let wait = answered || isStuck ? Self.rest : waitsInside ? Self.patience : Self.lineUp
+        guard stays, time >= pausedUntil, hasSize || rested >= wait else { return next }
+        func isOff(_ place: CGPoint) -> Bool { abs(frame.minX - place.x) > 2 || abs(frame.minY - place.y) > 2 }
         if isUnsure, isResizable, !hasSize, asked < Self.retries, kept.map({ differs(frame.size, $0, by: 2) }) ?? true {
             // First to its place: macOS keeps a part of every window on the display, and one that sticks out gets another
             // size than it was asked for.
@@ -148,7 +159,7 @@ struct Landing: Equatable, Sendable {
             return .unfinished
         }
         if frame.approximates(target) { return .landed }
-        return rested >= (answered ? Self.rest : Self.patience) ? .keepsOwnSize : next
+        return rested >= (!answered ? Self.patience : mayLag ? Self.lineUp : Self.rest) ? .keepsOwnSize : next
     }
 }
 
@@ -162,8 +173,14 @@ struct AskedSizes: Equatable, Sendable {
 
     struct Range: Equatable, Sendable {
         let from: Double
+        let isStep: Bool
         var smallest: CGSize
         var largest: CGSize
+
+        func includes(_ size: CGSize) -> Bool {
+            size.width >= smallest.width - 2 && size.width <= largest.width + 2
+                && size.height >= smallest.height - 2 && size.height <= largest.height + 2
+        }
     }
 
     /// When the window was last moved or resized, and the last size it was asked for, with when that was.
@@ -180,17 +197,19 @@ struct AskedSizes: Equatable, Sendable {
         self.time = time
     }
 
-    mutating func note(_ asked: CGSize?, at now: Double) {
+    /// - Parameter isStep: true for the many sizes of a drag, and for one on the way to another. They are kept as ranges. The size a window
+    ///   is meant to get in the end is kept by itself, so nothing between it and others counts.
+    mutating func note(_ asked: CGSize?, isStep: Bool = true, at now: Double) {
         time = now
         guard let asked else { return }
         size = asked
         sized = now
-        if let last = ranges.last, now - last.from < Self.step {
+        if isStep, let last = ranges.last, last.isStep, now - last.from < Self.step {
             ranges[ranges.count - 1].smallest = CGSize(width: min(last.smallest.width, asked.width), height: min(last.smallest.height, asked.height))
             ranges[ranges.count - 1].largest = CGSize(width: max(last.largest.width, asked.width), height: max(last.largest.height, asked.height))
         } else {
             ranges.removeAll { now - $0.from > Self.memory + Self.step }
-            ranges.append(Range(from: now, smallest: asked, largest: asked))
+            ranges.append(Range(from: now, isStep: isStep, smallest: asked, largest: asked))
         }
     }
 
@@ -202,21 +221,38 @@ struct AskedSizes: Equatable, Sendable {
 
     /// The window has the size it was asked for last, and shows each one at once: nothing earlier is on its way.
     mutating func settled() {
-        ranges = size.map { [Range(from: sized, smallest: $0, largest: $0)] } ?? []
+        ranges = size.map { [Range(from: sized, isStep: false, smallest: $0, largest: $0)] } ?? []
     }
 
-    /// Whether `size` is one the window was asked for before `target`: no size of its own, but an earlier answer.
+    /// The window has given its answer to the size it was asked for last. What it was asked before that size came up for the first time
+    /// isn't on its way any more.
+    mutating func arrived() {
+        guard let size, let first = ranges.firstIndex(where: { $0.includes(size) }) else { return }
+        ranges.removeSubrange(..<first)
+    }
+
+    /// Whether `size` is no answer to `target`, but to a size the window was asked for before it: one of those, or clearly smaller than
+    /// `target`. An app makes a size larger (its smallest one) or takes off a step, but not more.
     func isEarlier(_ size: CGSize, than target: CGSize, at now: Double) -> Bool {
-        (abs(size.width - target.width) > 2 || abs(size.height - target.height) > 2) && includes(size, at: now)
+        guard abs(size.width - target.width) > 2 || abs(size.height - target.height) > 2 else { return false }
+        return includes(size, at: now)
+            || (size.width < target.width - 32 || size.height < target.height - 32) && hasOthers(than: target, at: now)
+    }
+
+    /// Whether the window was to get another size than `target` within `memory`. Its answer to that may still come.
+    func hasOthers(than target: CGSize, at now: Double) -> Bool {
+        ranges.contains { !$0.isStep && now - $0.from <= Self.memory && !$0.includes(target) }
+    }
+
+    /// Whether the window shows a size it was to get before the last one: its app works through them, and the last one is still to come.
+    /// The steps of a drag don't count. Any size among them can be the user's own.
+    func isBehind(at size: CGSize, now: Double) -> Bool {
+        isAnswering(besides: size, at: now) && ranges.contains { !$0.isStep && now - $0.from <= Self.memory && $0.includes(size) }
     }
 
     /// Whether `size` is one the window was asked for within `memory`, and not one its app has rounded.
     func includes(_ size: CGSize, at now: Double) -> Bool {
-        ranges.contains {
-            now - $0.from <= Self.memory + Self.step
-                && size.width >= $0.smallest.width - 2 && size.width <= $0.largest.width + 2
-                && size.height >= $0.smallest.height - 2 && size.height <= $0.largest.height + 2
-        }
+        ranges.contains { now - $0.from <= Self.memory + Self.step && $0.includes(size) }
     }
 
     /// Whether `size` lies between the sizes asked for within `memory`, give or take `tolerance`.

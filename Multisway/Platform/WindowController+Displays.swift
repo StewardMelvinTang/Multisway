@@ -46,6 +46,8 @@ extension WindowController {
             self.lastRefit.removeAll()
             self.overflowRefits.removeAll()
             self.sizeLimits.removeAll()
+            // One that was still on its way is asked again.
+            self.pendingRecovery.formUnion(self.following.values.compactMap { $0.place?.id })
             self.following.removeAll()
             if self.permissionAvailable() {
                 self.reflow(layout, displays: displays, summary: true)

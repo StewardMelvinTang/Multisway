@@ -32,6 +32,14 @@ extension WindowController {
         return limit
     }
 
+    /// Whether `size` is what the window makes of `target`, by the smallest size it has shown and give or take its size steps.
+    /// However long ago that was: apps change their limits, but no late answer has to be expected of it.
+    func isKnownToKeep(_ size: CGSize, askedFor target: CGSize, _ id: WindowID?) -> Bool {
+        guard let least = id.flatMap({ sizeLimits[$0] })?.minimum else { return false }
+        return (-2...Self.stepTolerance).contains(size.width - max(target.width, least.width))
+            && (-2...Self.stepTolerance).contains(size.height - max(target.height, least.height))
+    }
+
     /// A learned minimum that the window has since gone below (the user made it smaller, or the app
     /// relaxed its limit) is out of date: lower it to what the window is now. Reads the frame with a
     /// short timeout; no limit is learned here.

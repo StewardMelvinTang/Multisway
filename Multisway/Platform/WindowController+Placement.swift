@@ -305,6 +305,8 @@ extension WindowController {
         }.sorted { first, second in
             (stacks.selectedWindow(in: first.0) == first.1.id) && (stacks.selectedWindow(in: second.0) != second.1.id)
         }
+        // Apps that didn't answer when a layout was chosen. The other windows don't wait for them twice.
+        var busy: Set<pid_t> = []
         for (source, member) in placements {
             guard displaysAreCurrent, !isOvertaken else { return }
             guard let window = windows[member.id], pid == nil || window.pid == pid,
@@ -317,9 +319,9 @@ extension WindowController {
             let selected = layout.layout(for: source.display)
             let layoutChanged = settled.layout(for: source.display) != selected
             let geometryChanged = previous != destination
-            let reading = frame(of: window, checkingParked: true)
+            let reading = busy.contains(window.pid) ? .unavailable : frame(of: window, checkingParked: true)
             guard displaysAreCurrent else { return }
-            let observed: CGRect
+            let observed: CGRect?
             switch reading {
             case .frame(let frame):
                 observed = frame
@@ -337,6 +339,10 @@ extension WindowController {
                     waiting += 1
                 }
                 continue
+            case .unavailable where all && !member.isResized && !unshown.contains(member.id):
+                // Its app is too busy to say where it is. It is asked as soon as it answers.
+                observed = nil
+                busy.insert(window.pid)
             case .parked, .unavailable:
                 pendingRecovery.insert(member.id)
                 // Minimized or its app hidden: no tab, no room for the strip. Only slow: still a tab.
@@ -344,7 +350,7 @@ extension WindowController {
                 waiting += 1
                 continue
             }
-            if member.isResized {
+            if member.isResized, let observed {
                 let zoneFrame = layout.layout(for: source.display).region(source, in: destination.usableBounds)?.frame
                 // Part of a recovery: whatever frame the window has, it never leaves its stack for its size here.
                 stacks.reconcile(member.id, observedFrame: observed, zoneFrame: zoneFrame, movedByUser: false, answered: true,
@@ -365,7 +371,7 @@ extension WindowController {
                 changed = true
             }
             guard everyWindow || geometryChanged || layoutChanged || pendingRecovery.contains(member.id)
-                    || !observed.matchesWindowFrame(member.frame) else { inPlace += 1; continue }
+                    || observed?.matchesWindowFrame(member.frame) != true else { inPlace += 1; continue }
             guard let zoneFrame = selected.region(source, in: destination.usableBounds)?.frame, !zoneFrame.isEmpty else { continue }
             // A window that keeps its own size is asked for that size, so it is not nudged on every reflow.
             let target = fittedFrame(for: member.id, zone: stackFrame(source, zoneFrame: zoneFrame, for: member.id),
@@ -380,31 +386,25 @@ extension WindowController {
             }
             // Placed anew: what a drag left to check about it is over.
             dragCatchUp.remove(member.id)
-            // A slow app gets a moment to take it (`placeConfirmed`).
-            let result = placeConfirmed(window, from: observed, at: target, usable: destination.usableBounds, context: "reflow")
+            // Asked once, and nobody waits for it: a window that isn't there yet is followed.
+            let current = observed.flatMap { ask(window, from: $0, for: target, on: destination) }
             guard displaysAreCurrent else { return }
-            if let placed = result.placed {
-                stacks.updateFrame(of: member.id, in: source, to: placed)
-                pendingRecovery.remove(member.id)
-                changed = true
-                placedCount += 1
-                continue
-            }
-
-            // Its app is slow, or keeps a larger size than the zone. Its title bar is brought into reach at once, in case
-            // the system left it offscreen. The rest is seen when it has come to rest.
-            let current = settle(window, inZone: target, of: zoneFrame, on: destination) ?? result.obtained
-            guard displaysAreCurrent else { return }
-            guard let current, destination.hasReachableTitleBar(current) else {
+            if let current, !destination.hasReachableTitleBar(current) {
                 pendingRecovery.insert(member.id)
                 waiting += 1
                 continue
             }
-            stacks.updateFrame(of: member.id, in: source, to: current, keepingPlaced: true)
+            let isThere = current?.matchesWindowFrame(target) == true
+            // One that couldn't be asked yet is still where it was.
+            if observed != nil { stacks.updateFrame(of: member.id, in: source, to: current ?? target, keepingPlaced: !isThere) }
             pendingRecovery.remove(member.id)
-            follow(member.id, to: target, from: observed.size, wasInside: true, in: source, zoneFrame: zoneFrame, on: destination, minimumOnly: true,
-                   note: "Some windows kept a larger size because they couldn’t fit their zones.")
             changed = true
+            if isThere {
+                placedCount += 1
+                continue
+            }
+            follow(member.id, to: target, from: observed?.size, wasInside: true, in: source, zoneFrame: zoneFrame, on: destination, minimumOnly: true,
+                   note: "Some windows kept a larger size because they couldn’t fit their zones.")
             followed += 1
         }
         guard displaysAreCurrent else { return }

@@ -43,7 +43,7 @@ extension WindowController {
     /// - Parameters:
     ///   - before: its size when it was asked. Nil when its app was too busy to say, and may not have been asked at all.
     ///   - room: what its zone had for it when `target` was worked out, if its stack has changed since.
-    ///   - wasInside: it was asked from inside the display's usable area already (`placeConfirmed`).
+    ///   - wasInside: it was asked from inside the display's usable area already (`ask`, `placeConfirmed`).
     func follow(_ id: WindowID, to target: CGRect, room: CGRect? = nil, from before: CGSize?, wasInside: Bool = false, in zone: ZoneID, zoneFrame: CGRect,
                 on display: WindowDisplay, minimumOnly: Bool = false, note: String? = nil) {
         guard let window = windows[id] else { return }
@@ -70,11 +70,14 @@ extension WindowController {
     private func follow(_ window: Window, to target: CGRect, from before: CGSize?, wasInside: Bool = false, zone: CGRect?, on display: WindowDisplay?,
                         resized: FollowedWindow.Resized? = nil, place: FollowedWindow.Place?) {
         var settable = DarwinBoolean(true)
-        let answer = AXUIElementIsAttributeSettable(window.element, kAXSizeAttribute as CFString, &settable)
+        // An app that was too busy to say where the window is isn't asked this either. The others would wait for it.
+        let answer = before == nil ? .cannotComplete : AXUIElementIsAttributeSettable(window.element, kAXSizeAttribute as CFString, &settable)
+        let now = ProcessInfo.processInfo.systemUptime
         let landing = Landing(target: target, zone: zone, display: display, before: before,
                               isResizable: answer != .success || settable.boolValue,
                               isUnsure: before == nil || gliding[window.pid]?.mayGlide == true || isUnanswered(window),
-                              wasInside: wasInside, at: ProcessInfo.processInfo.systemUptime)
+                              wasInside: wasInside, isKnownToKeep: before.map { isKnownToKeep($0, askedFor: target.size, place?.id) } ?? false,
+                              mayLag: ownWrites[key(window)]?.hasOthers(than: target.size, at: now) == true, at: now)
         let followed = FollowedWindow(window: window, place: place, revision: commandDisplayRevision, landing: landing, resized: resized)
         following[key(window)] = followed
         look(at: followed, after: 0.04)
@@ -98,8 +101,10 @@ extension WindowController {
     private func look(at known: FollowedWindow) {
         var followed = known
         let window = followed.window, key = key(window), revision = followed.revision
+        // The displays are changing: it is asked again after that (`recoverDisplays`).
+        guard displaysAreReady else { return }
         // Anything that changed this meanwhile places the window itself.
-        guard displayState.withLock({ $0.ready && $0.revision == revision }), permissionAvailable(),
+        guard displayState.withLock({ $0.revision == revision }), permissionAvailable(),
               followed.place.map({ stacks.zone(of: $0.id) == $0.zone && !pendingRecovery.contains($0.id) }) ?? (id(for: window) == nil) else {
             following[key] = nil
             return
@@ -120,6 +125,14 @@ extension WindowController {
                 reconcileMovedByUser(place.id)
                 return
             }
+        }
+        if let observed, followed.landing.before == nil, let place = followed.place, let zone = followed.landing.zone, let display = followed.landing.display {
+            // Its app was too busy, and may not have been asked at all. Now it answers.
+            let target = followed.landing.target
+            _ = ask(window, from: observed, for: target, on: display)
+            follow(place.id, to: target, room: place.room, from: observed.size, wasInside: true, in: place.zone, zoneFrame: zone, on: display,
+                   minimumOnly: place.minimumOnly, note: place.note)
+            return
         }
         let isEarlier = observed.map { isEarlierAnswer($0.size, of: window, than: followed.landing.target.size) } ?? false
         var verdict = followed.landing.look(observed, isEarlier: isEarlier, at: now)
@@ -147,6 +160,7 @@ extension WindowController {
             look(at: followed, after: 0.08)
         case .landed:
             following[key] = nil
+            if followed.landing.hasAnswered { ownWrites[key]?.arrived() }
             guard let place = followed.place else { return }
             if let resized = followed.resized { return finish(resized, place, at: followed.landing.target) }
             refitIfWantedElsewhere(place)
@@ -162,6 +176,8 @@ extension WindowController {
         case .givenUp:
             following[key] = nil
             if let place = followed.place, followed.resized != nil { _ = reconcile(place.id) }
+            // Its app hangs. It does what it was asked when it wakes up, and then it is asked again.
+            if let place = followed.place, followed.isSilent { pendingRecovery.insert(place.id) }
             log.notice("Fit: pid \(window.pid, privacy: .public)'s window hasn't come to rest at \(Self.text(followed.landing.target), privacy: .public) in \(Int(Landing.limit), privacy: .public) s; left as it is (\(Self.text(observed), privacy: .public))")
         }
     }
@@ -184,11 +200,9 @@ extension WindowController {
     private func keepOwnSize(_ window: Window, at observed: CGRect, _ followed: FollowedWindow.Place, _ landing: Landing) {
         guard let place = zonePlace(followed.zone) else { return }
         let id = followed.id, usable = place.display.usableBounds
-        var current = observed, fitted: CGRect?
-        if landing.hasAnswered {
-            // It sizes in steps and rounded up past the usable area (under the Dock).
-            fitted = stepDown(window, from: observed, asked: landing.target, before: landing.before ?? observed.size, usable: usable)
-        }
+        var current = observed
+        // It sizes in steps and rounded up past the usable area (under the Dock).
+        let fitted = stepDown(window, from: observed, asked: landing.target, before: .zero, usable: usable)
         guard displaysAreCurrent else { return }
         if let fitted {
             stacks.updateFrame(of: id, in: followed.zone, to: fitted)
@@ -202,7 +216,10 @@ extension WindowController {
             report("The window couldn’t be moved into the selected area.")
             return
         }
-        learnLimit(id, requested: landing.target.size, actual: current.size, minimumOnly: followed.minimumOnly)
+        if !isEarlierAnswer(current.size, of: window, than: landing.target.size) {
+            learnLimit(id, requested: landing.target.size, actual: current.size, minimumOnly: followed.minimumOnly)
+            ownWrites[key(window)]?.arrived()
+        }
         lastRefit[id] = (ProcessInfo.processInfo.systemUptime, followed.room)
         refusals[id] = (followed.room, current)
         stacks.updateFrame(of: id, in: followed.zone, to: current)

@@ -164,9 +164,13 @@ enum StackFrames {
         guard !overflows(target, usable: usable) else { return nil }
         let atTarget = CGRect(origin: target.origin, size: observed.size)
         guard overflows(observed, usable: usable) || overflows(atTarget, usable: usable) else { return nil }
-        let width = max(observed.width, target.width), height = max(observed.height, target.height)
-        return CGPoint(x: max(usable.minX, min(target.minX, usable.maxX - width)),
-                       y: max(usable.minY, min(target.minY, usable.maxY - height)))
+        return insideOrigin(from: observed.size, to: target, usable: usable)
+    }
+
+    /// As close to `target` as a window can be while it lies inside `usable` both at its present size and at the new one.
+    static func insideOrigin(from size: CGSize, to target: CGRect, usable: CGRect) -> CGPoint {
+        CGPoint(x: max(usable.minX, min(target.minX, usable.maxX - max(size.width, target.width))),
+                y: max(usable.minY, min(target.minY, usable.maxY - max(size.height, target.height))))
     }
 
     /// A smaller size to ask for when an app that sizes its windows in steps rounded `asked` up to

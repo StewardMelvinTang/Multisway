@@ -192,6 +192,14 @@ extension WindowController {
                reconcileMaximized(id, window: window, observed: observed, zone: zone, place: place, answered: answered) {
                 return stacks.member(id)?.isResized == false ? observed : nil
             }
+            // It stands where it was put, at a size it was asked for before the last one.
+            if !wasResized, let zone, let place, !zone.isScreen, let stored, !stored.matchesWindowFrame(observed),
+               stored.matchesWindowFrame(CGRect(origin: observed.origin, size: stored.size)),
+               ownWrites[key(window)]?.isBehind(at: observed.size, now: ProcessInfo.processInfo.systemUptime) == true {
+                let target = fittedFrame(for: id, zone: stackFrame(zone, zoneFrame: place.frame, for: id), within: place.frame, on: place.display)
+                follow(id, to: target, from: observed.size, in: zone, zoneFrame: place.frame, on: place.display, minimumOnly: true)
+                return observed
+            }
             let maximum = limit(for: id)?.maximum ?? CGSize(width: CGFloat.infinity, height: CGFloat.infinity)
             // Clearly smaller than its zone, and not for Multisway: it leaves its stack for that, but only if it is still so
             // in a moment. A window can pass through such a size on its way to another one.
