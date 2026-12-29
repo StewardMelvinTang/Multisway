@@ -11,6 +11,7 @@ struct CoreChecks {
         checkWorkspaceProfiles()
         checkDisplayAssignments()
         checkLayoutChange()
+        checkHomes()
         checkZoneNavigation()
         checkStacks()
         checkStackPill()
@@ -682,6 +683,145 @@ struct CoreChecks {
         stacks.place(ids[2], in: zone("center", on: "gone"), frame: bounds)
         stacks.change(on: "gone", from: .sixGrid, to: .halves, of: "d", returns: &away)
         precondition(stacks.members(in: zone("left")).map(\.id) == [ids[0]] && stacks.members(in: zone("right")).map(\.id) == [ids[1], ids[2]])
+    }
+
+    /// Every window has a home, the zone where the user left it. Another layout only borrows it.
+    static func checkHomes() {
+        let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
+        func zone(_ key: String) -> ZoneID { ZoneID(display: "d", key: key) }
+        /// Which windows are where, in which order, and which one is in front.
+        func seen(_ stacks: WindowStacks) -> [ZoneID: [WindowID?]] {
+            Dictionary(uniqueKeysWithValues: stacks.occupiedZones.map { ($0, stacks.members(in: $0).map(\.id) + [stacks.selectedWindow(in: $0)]) })
+        }
+        func change(_ stacks: inout WindowStacks, _ away: inout [WindowID: ZoneID], _ path: WindowLayout...) {
+            for (old, new) in zip(path, path.dropFirst()) { stacks.change(on: "d", from: old, to: new, of: "d", returns: &away) }
+        }
+        var none: [WindowID: ZoneID] = [:]
+        // There and back between all built-in layouts, also over a third one: everything is as it was.
+        for old in WindowLayout.presets {
+            var stacks = WindowStacks()
+            let ids = (0..<old.zones.count * 2).map { _ in WindowID() }
+            for (index, id) in ids.enumerated() { stacks.place(id, in: zone(old.zones[index % old.zones.count].id), frame: bounds) }
+            stacks.select(ids[0], in: stacks.zone(of: ids[0])!)
+            let before = seen(stacks)
+            for first in WindowLayout.presets where first.id != old.id {
+                for second in WindowLayout.presets {
+                    var copy = stacks
+                    change(&copy, &none, old, first, second, old)
+                    precondition(seen(copy) == before, "\(old.name), \(first.name), \(second.name)")
+                }
+            }
+        }
+        // Two or three windows on the right and none on the left: that is how it comes back.
+        for count in 2...3 {
+            var stacks = WindowStacks()
+            for _ in 0..<count { stacks.place(WindowID(), in: zone("right"), frame: bounds) }
+            let before = seen(stacks)
+            for first in WindowLayout.presets {
+                for second in WindowLayout.presets {
+                    change(&stacks, &none, .halves, first, second, .halves)
+                    precondition(seen(stacks) == before && stacks.members(in: zone("left")).isEmpty, "\(first.name), \(second.name)")
+                }
+            }
+        }
+        // Moved by hand meanwhile: that window has a new home, and the other ones go back to theirs.
+        var stacks = WindowStacks()
+        let mail = WindowID(), notes = WindowID(), safari = WindowID()
+        stacks.place(mail, in: zone("left"), frame: bounds)
+        stacks.place(notes, in: zone("left"), frame: bounds)
+        stacks.place(safari, in: zone("right"), frame: bounds)
+        change(&stacks, &none, .halves, .quarters)
+        stacks.place(notes, in: zone("lower-left"), frame: bounds)
+        change(&stacks, &none, .quarters, .halves)
+        precondition(stacks.members(in: zone("left")).map(\.id) == [mail, notes] && stacks.zone(of: safari) == zone("right"))
+        change(&stacks, &none, .halves, .quarters)
+        precondition(stacks.zone(of: mail) == zone("left") && stacks.zone(of: notes) == zone("lower-left"))
+        // Put on a stack, it goes along with the window in front, wherever that one is at home.
+        stacks.place(notes, in: zone("right"), frame: bounds)
+        for (old, new) in zip([.quarters] + WindowLayout.presets, WindowLayout.presets) {
+            change(&stacks, &none, old, new)
+            precondition(stacks.zone(of: notes) == stacks.zone(of: safari), new.name)
+        }
+        // A line dragged, or another window closed, is nothing that the others have to do with.
+        stacks = WindowStacks()
+        for (id, key) in [(mail, "left"), (notes, "center"), (safari, "right")] { stacks.place(id, in: zone(key), frame: bounds) }
+        change(&stacks, &none, .thirds, .halves)
+        var dragged = WindowLayout.halves
+        dragged.root = dragged.root.resizing("main", to: 0.7)
+        change(&stacks, &none, .halves, dragged)
+        stacks.remove(mail)
+        change(&stacks, &none, dragged, .thirds)
+        precondition(stacks.zone(of: notes) == zone("center") && stacks.zone(of: safari) == zone("right"))
+        // Zones merged: their windows belong together from then on, whatever home they had before.
+        var merged = WindowLayout.quarters
+        merged.root = merged.root.merging("left", "lower-left")!
+        stacks = WindowStacks()
+        stacks.place(mail, in: zone("upper"), frame: bounds)
+        stacks.place(notes, in: zone("lower"), frame: bounds)
+        change(&stacks, &none, .rows, .quarters)
+        precondition(stacks.zone(of: mail) == zone("left") && stacks.zone(of: notes) == zone("lower-left"))
+        stacks.combine([zone("left"), zone("lower-left")], into: zone("left"), selecting: notes)
+        change(&stacks, &none, .quarters, merged)
+        change(&stacks, &none, merged, .rows)
+        precondition(stacks.members(in: zone("upper")).map(\.id) == [mail, notes] && stacks.selectedWindow(in: zone("upper")) == notes)
+        // Maximized meanwhile: it goes with the others, and comes back to its home.
+        stacks = WindowStacks()
+        var away: [WindowID: ZoneID] = [:]
+        stacks.place(mail, in: zone("left"), frame: bounds)
+        stacks.place(safari, in: zone("right"), frame: bounds)
+        change(&stacks, &away, .halves, .rows)
+        away[safari] = zone("lower")
+        stacks.place(safari, in: .screen("d"), frame: bounds)
+        change(&stacks, &away, .rows, .thirds)
+        precondition(away[safari] == zone("right") && stacks.zone(of: safari) == .screen("d") && stacks.zone(of: mail) == zone("left"))
+        // Taken from there to another zone by hand: it moves like any other, the zone it came from counts no more.
+        stacks.place(safari, in: zone("center"), frame: bounds)
+        change(&stacks, &away, .thirds, .fullScreen)
+        precondition(stacks.members(in: zone("main")).map(\.id) == [mail, safari])
+
+        // Used like a person does, at random: every window is at home in the layout where it was put, and the ones that were put
+        // together stay together.
+        var state: UInt64 = 11
+        func roll(_ count: Int) -> Int {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var value = (state ^ (state >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
+            return Int((value ^ (value >> 31)) % UInt64(count))
+        }
+        func layout() -> WindowLayout { WindowLayout.presets[roll(WindowLayout.presets.count)] }
+        for round in 0..<400 {
+            var stacks = WindowStacks(), current = layout(), ids: [WindowID] = [], homes: [WindowID: [String]] = [:]
+            for step in 0..<10 {
+                // One thing by hand: a new window, one moved, one used, one closed.
+                switch ids.isEmpty ? 0 : roll(5) {
+                case let hand where hand < 3:
+                    if hand == 0 { ids.append(WindowID()) }
+                    let id = hand == 0 ? ids.last! : ids[roll(ids.count)], target = current.zones[roll(current.zones.count)].id
+                    if stacks.zone(of: id) != zone(target) {
+                        homes[id] = stacks.selectedWindow(in: zone(target)).flatMap { homes[$0] } ?? [current.id, target]
+                    }
+                    stacks.place(id, in: zone(target), frame: bounds)
+                case 3: let id = ids[roll(ids.count)]; stacks.select(id, in: stacks.zone(of: id)!)
+                default: stacks.remove(ids.remove(at: roll(ids.count)))
+                }
+                for zone in stacks.occupiedZones where stacks.selectedWindow(in: zone) == nil {
+                    stacks.mark(stacks.members(in: zone)[0].id, in: zone)
+                }
+                for _ in 0..<(1 + roll(3)) {
+                    let next = layout()
+                    change(&stacks, &none, current, next)
+                    current = next
+                }
+                for id in ids {
+                    precondition(homes[id]![0] != current.id || stacks.zone(of: id) == zone(homes[id]![1]), "round \(round), step \(step): \(current.name)")
+                    precondition(ids.allSatisfy { homes[$0] != homes[id] || stacks.zone(of: $0) == stacks.zone(of: id) }, "round \(round), step \(step): \(current.name)")
+                }
+                // Without a hand in between, a layout looks the same every time.
+                let left = seen(stacks)
+                change(&stacks, &none, current, layout(), layout(), current)
+                precondition(seen(stacks) == left, "round \(round), step \(step): \(current.name)")
+            }
+        }
     }
 
     static func checkZoneNavigation() {

@@ -176,15 +176,15 @@ extension WindowController {
             }
             guard MaximizedStacks.leaves(observed, usable: usable, answered: answered, isFullScreen: false) else { return false }
             let back = zoneReturns.removeValue(forKey: id)
+            if let back, let home = zonePlace(back), StackFrames.isPlaced(observed, zone: home.frame) {
+                stacks.place(id, in: back, frame: observed)
+                log.notice("Maximized: pid \(window.pid, privacy: .public)'s window is back on \(back.keys.joined(separator: "+"), privacy: .public) and rejoined its stack")
+                notifyStackChanged()
+                return true
+            }
             let restoreSize = stacks.member(id)?.restoreSize ?? observed.size
             remove(id, reason: "no longer fills the screen (un-maximized, resized or moved)")
-            if let back, let home = zonePlace(back), StackFrames.isPlaced(observed, zone: home.frame) {
-                let rejoined = WindowID()
-                windows[rejoined] = window
-                observe(window)
-                stacks.place(rejoined, in: back, frame: observed, restoreSize: restoreSize)
-                log.notice("Maximized: pid \(window.pid, privacy: .public)'s window is back on \(back.keys.joined(separator: "+"), privacy: .public) and rejoined its stack")
-            } else if let other = settledDisplays.first(where: {
+            if let other = settledDisplays.first(where: {
                 $0.id != place.display.id && MaximizedStacks.fillsScreen(observed, usable: $0.usableBounds)
             }) {
                 joinScreenStack(window, frame: observed, display: other, restoreSize: restoreSize)

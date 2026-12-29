@@ -26,6 +26,9 @@ struct WindowStacks {
         /// When the window came into its stack, and when the user turned to it last (`moment`). Stacks that come together or
         /// apart keep their order and their front window by it.
         var joined = 0, used = 0.0
+        /// Where the user left the window, and the zone that another layout has given it since. Nil as long as it is at home: until
+        /// another layout comes, and again when the user has moved the window.
+        var home: (place: ZonePlace, zone: ZoneID)?
 
         init(id: WindowID, frame: CGRect, restoreSize: CGSize) {
             self.id = id
@@ -108,10 +111,13 @@ struct WindowStacks {
         var member = Member(id: id, frame: frame, restoreSize: known?.restoreSize ?? restoreSize ?? frame.size)
         if let index = stack.members.firstIndex(where: { $0.id == id }) {
             member.joined = stack.members[index].joined
+            member.home = known?.home
             stack.members[index] = member
         } else {
             moment += 1
             member.joined = moment
+            // Put on a stack, it goes along with the window in front from now on. One that is maximized, or back from that, keeps its home.
+            member.home = zone.isScreen || known?.home?.zone == zone ? known?.home : stack.front?.home
             stack.members.append(member)
         }
         stack.snapRevision = UUID()
@@ -255,18 +261,21 @@ struct WindowStacks {
     }
 
     /// The layout of `display` changes from `old` to `new`, or the display is gone and its windows go to `target`. They all move
-    /// at once, so that they spread over its zones (`WindowLayout.zones(for:)`).
+    /// at once, so that they spread over its zones (`WindowLayout.zones(for:)`). Another layout only borrows them, so they go by
+    /// their homes. In a changed version of the same layout they stay where they are, as far as it has their zones.
     /// - Parameter returns: the zones that windows in a whole-screen stack come back to. They change along.
     mutating func change(on display: String, from old: WindowLayout, to new: WindowLayout, of target: String,
                          returns: inout [WindowID: ZoneID]) {
         guard target != display || old.root != new.root else { return }
+        let isAnother = target != display || old.id != new.id
         var places: [WindowID: ZonePlace] = [:], present: [ZonePlace] = []
         for (zone, stack) in zones {
             for member in stack.members {
                 guard let here = zone.isScreen ? returns[member.id] : zone else { continue }
                 if here.display == display {
-                    places[member.id] = old.place(of: here) ?? ZonePlace(keys: here.keys, frame: .zero)
-                } else if here.display == target, let place = new.place(of: here) {
+                    let place = old.place(of: here) ?? ZonePlace(keys: here.keys, frame: .zero)
+                    places[member.id] = isAnother ? member.home?.place ?? place : place
+                } else if here.display == target, let place = member.home?.place ?? new.place(of: here) {
                     // It is there already and stays, but its zone isn't empty.
                     present.append(place)
                 }
@@ -274,7 +283,16 @@ struct WindowStacks {
         }
         let goals = new.zones(for: Array(places.values) + present)
         var moves = places.mapValues { ZoneID(display: target, keys: goals[$0]!) }
-        for id in moves.keys where zone(of: id)?.isScreen == true { returns[id] = moves.removeValue(forKey: id) }
+        for (zone, stack) in zones {
+            for (index, member) in stack.members.enumerated() {
+                guard let place = places[member.id], let goal = moves[member.id] else { continue }
+                if isAnother || member.home != nil { zones[zone]!.members[index].home = (member.home?.place ?? place, goal) }
+                if zone.isScreen {
+                    returns[member.id] = goal
+                    moves[member.id] = nil
+                }
+            }
+        }
         regroup(moves)
     }
 
@@ -314,6 +332,8 @@ struct WindowStacks {
             if lastUsedZone == zone { lastUsedZone = target }
         }
         guard !members.isEmpty else { return }
+        // The user has put them together: from now on this is home to all of them.
+        for index in members.indices { members[index].home = nil }
         let chosen = [selected, firstSelection].compactMap { $0 }.first { id in members.contains { $0.id == id } }
         zones[target] = Stack(members: numbered(members), snapRevision: UUID())
         select(chosen ?? members[0].id, in: target)
