@@ -57,14 +57,15 @@ final class SettingsModel {
     /// Connected displays and the one that the layout choices below apply to.
     var displays: [DisplayChoice] = []
     var displayID = ""
-    /// The layout each connected display uses, as zone shortcuts resolve it. Marks the shortcuts whose
-    /// zone none of them has.
-    var screenLayouts: [ScreenLayout] = []
-}
+    /// The names of the zones on each connected display, in the order of their numbers.
+    var zoneNames: [[String]] = []
 
-struct ScreenLayout: Hashable, Sendable {
-    let name: String
-    let zoneCount: Int
+    /// What zone `number` is on the connected displays: "Left", "Left or Top Left", or nothing when no layout has that many.
+    func name(ofZone number: Int) -> String? {
+        var names: [String] = []
+        for zones in zoneNames where zones.indices.contains(number - 1) && !names.contains(zones[number - 1]) { names.append(zones[number - 1]) }
+        return names.isEmpty ? nil : names.joined(separator: " or ")
+    }
 }
 
 struct DisplayChoice: Identifiable, Hashable, Sendable {
@@ -115,7 +116,7 @@ struct SettingsView: View {
                     case .layouts: LayoutsPane(model: model, actions: actions)
                     case .stacks: StacksPane(actions: actions)
                     case .movement: MovementPane(actions: actions)
-                    case .shortcuts: ShortcutsPane(model: model, shortcuts: shortcuts, actions: actions)
+                    case .shortcuts: ShortcutsPane(model: model, shortcuts: shortcuts)
                     case .permissions: PermissionsPane()
                     case .about: AboutPane(actions: actions)
                     }
@@ -845,55 +846,49 @@ private struct MacTilingSection: View {
     }
 }
 
-struct KeyCap: View {
-    let text: String
-
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 12, weight: .medium, design: .rounded))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
-            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(Color.primary.opacity(0.14)) }
-    }
-}
-
 // MARK: - Shortcuts
 
 private struct ShortcutsPane: View {
     let model: SettingsModel
     let shortcuts: ShortcutSettings
-    let actions: SettingsActions
 
     private func recorderRow(_ action: HotKeyAction) -> some View {
-        LabeledContent(action.title) {
-            VStack(alignment: .trailing, spacing: 2) {
-                ShortcutRecorder(combo: shortcuts.combo(for: action), onRecord: { combo in
-                    shortcuts.set(combo, for: action).map { "Already used by \($0.title)." }
-                }, onClear: {
-                    shortcuts.set(nil, for: action)
-                }, onRecordingChange: { shortcuts.isRecording = $0 })
-                if shortcuts.unavailable.contains(action) {
-                    Text("macOS or another app already uses this shortcut.")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
-            }
-            // The field is a little higher than a row's text. This keeps the row as high as any other.
-            .padding(.vertical, -3)
-        }
+        LabeledContent(action.title) { recorder(action) }
     }
 
-    /// Why a zone shortcut does nothing now: no connected display's layout has that zone.
-    private var missingZoneNote: String {
-        let names = Set(model.screenLayouts.map(\.name))
-        return names.count == 1 ? "Not in \(names.first!)" : "Not in the layouts on your displays"
+    private func recorder(_ action: HotKeyAction) -> some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            ShortcutRecorder(combo: shortcuts.combo(for: action), onRecord: { combo in
+                shortcuts.set(combo, for: action).map { "Already used by \($0.title)." }
+            }, onClear: {
+                shortcuts.set(nil, for: action)
+            }, onRecordingChange: { shortcuts.isRecording = $0 })
+            if shortcuts.unavailable.contains(action) {
+                Text("macOS or another app already uses this shortcut.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+        }
+        // The field is a little higher than a row's text. This keeps the row as high as any other.
+        .padding(.vertical, -3)
     }
 
     var body: some View {
         Form {
+            Section("Zones") {
+                ForEach(1...WindowLayout.maximumZones, id: \.self) { number in
+                    let name = model.name(ofZone: number)
+                    LabeledContent {
+                        recorder(.snapZone(number))
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("Zone \(number)").foregroundStyle(name == nil ? .secondary : .primary)
+                            if let name { Text(name).foregroundStyle(.secondary) }
+                        }
+                    }
+                }
+                Footnote("Click a shortcut, then press the new keys. A layout with three zones uses the first three.")
+            }
             Section("Stacks") {
                 ForEach([HotKeyAction.previous, .next, .stackPicker], id: \.self) { recorderRow($0) }
                 Footnote("Click a shortcut, then press the new keys.")
@@ -903,37 +898,6 @@ private struct ShortcutsPane: View {
                     recorderRow($0)
                 }
                 Footnote("Restore puts a window back as it was before snapping.")
-            }
-            Section("Zones") {
-                let zones = shortcuts.zones.sorted { $0.key < $1.key }
-                // Kept, not removed: the shortcut snaps again once a display uses a layout with that zone.
-                let missing = WindowLayout.missingZoneNumbers(zones.map(\.key),
-                                                              zoneCounts: model.screenLayouts.map(\.zoneCount))
-                if zones.isEmpty {
-                    Text("No zone shortcuts yet.").foregroundStyle(.secondary)
-                }
-                ForEach(zones, id: \.key) { zone, combo in
-                    let isMissing = missing.contains(zone)
-                    LabeledContent {
-                        HStack(spacing: 6) {
-                            if shortcuts.unavailable.contains(.snapZone(zone)) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(.orange)
-                                    .help("macOS or another app already uses this shortcut.")
-                            }
-                            KeyCap(combo.displayString)
-                                .opacity(isMissing ? 0.45 : 1)
-                        }
-                    } label: {
-                        Text("Snap to Zone \(zone)")
-                            .foregroundStyle(isMissing ? .secondary : .primary)
-                        if isMissing { Text(missingZoneNote) }
-                    }
-                    .help(isMissing ? "Works again when a display uses a layout with \(zone) zones or more." : "")
-                }
-                LabeledContent("Zone shortcuts") {
-                    Button("Edit in Layout Editor…", action: actions.editLayouts)
-                }
             }
             Section {
                 HStack {

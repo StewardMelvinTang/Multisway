@@ -18,7 +18,7 @@ struct LayoutEditorResult {
 /// - One layout menu switches between layouts and holds New, Duplicate, Rename, Reset and Delete.
 /// - Every layout is edited in place, built-in presets included (Reset restores a preset).
 /// - Drag across zones to merge them, down to a single zone. Right-click a zone, or use Split, to divide it.
-/// - Each zone number has its own global snap shortcut ("Add Shortcut" assigns ⌃⌥<number>).
+/// - Each zone number has its own global shortcut, the same one as in Settings.
 struct LayoutEditor: View {
     let originals: [WindowLayout]
     let canvasFrame: CGRect
@@ -31,7 +31,8 @@ struct LayoutEditor: View {
     @State private var layouts: [WindowLayout]
     @State private var deleted: [String] = []
     @State private var currentID: String
-    @State private var zoneShortcuts: [Int: KeyCombo]
+    /// The shortcuts recorded or removed here (nil), by zone number.
+    @State private var changedShortcuts: [Int: KeyCombo?] = [:]
     @State private var selectedZone: String
     @State private var activeDivider: String?
     /// The zone a divider drag has snapped to a common shape, and that shape: its label is highlighted.
@@ -57,7 +58,6 @@ struct LayoutEditor: View {
         self.cancel = cancel
         _layouts = State(initialValue: layouts)
         _currentID = State(initialValue: initial.id)
-        _zoneShortcuts = State(initialValue: shortcuts.zones)
         _selectedZone = State(initialValue: initial.zones[0].id)
     }
 
@@ -65,6 +65,12 @@ struct LayoutEditor: View {
 
     private var draft: WindowLayout {
         layouts.first { $0.id == currentID } ?? layouts[0]
+    }
+
+    private var zoneShortcuts: [Int: KeyCombo] {
+        var all = shortcuts.zones
+        for (number, combo) in changedShortcuts { all[number] = combo }
+        return all
     }
 
     private func edit(_ change: (inout WindowLayout) -> Void) {
@@ -128,7 +134,7 @@ struct LayoutEditor: View {
                 Button("Done", action: commitRename)
             } else {
                 if displays.count > 1 {
-                    let edited = !deleted.isEmpty || layouts.contains { isModified($0) }
+                    let edited = !deleted.isEmpty || !changedShortcuts.isEmpty || layouts.contains { isModified($0) }
                     Picker("Display", selection: Binding(get: { display }, set: { switchDisplay($0) })) {
                         ForEach(displays) { Text($0.name).tag($0.id) }
                     }
@@ -282,8 +288,7 @@ struct LayoutEditor: View {
 
     private func commit() {
         let changed = layouts.filter { isModified($0) && $0.isValid }
-        save(LayoutEditorResult(changed: changed, deleted: deleted, selected: currentID,
-                                zoneShortcuts: zoneShortcuts.filter { (1...WindowLayout.maximumZones).contains($0.key) }))
+        save(LayoutEditorResult(changed: changed, deleted: deleted, selected: currentID, zoneShortcuts: zoneShortcuts))
     }
 
     private func splitActions(for zone: String) -> some View {
@@ -352,34 +357,18 @@ struct LayoutEditor: View {
         .accessibilityLabel("\(Int(zone.frame.width.rounded())) by \(Int(zone.frame.height.rounded())) points, \(ZoneShapes.ratioLabel(for: zone.frame.size))")
     }
 
-    @ViewBuilder
     private func zoneShortcut(_ number: Int) -> some View {
-        if let combo = zoneShortcuts[number] {
-            ShortcutRecorder(combo: combo, onRecord: { recorded in
-                if let owner = shortcuts.owner(of: recorded, excluding: .snapZone(number), zones: zoneShortcuts) {
-                    return "Already used by \(owner.title)."
-                }
-                zoneShortcuts[number] = recorded
-                return nil
-            }, onClear: {
-                zoneShortcuts[number] = nil
-            }, onRecordingChange: { shortcuts.isRecording = $0 })
-            .padding(6)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
-        } else {
-            Button {
-                zoneShortcuts[number] = shortcuts.defaultCombo(forZone: number, zones: zoneShortcuts)
-            } label: {
-                Label("Add Shortcut", systemImage: "keyboard")
-                    .font(.callout)
-                    .padding(.horizontal, 11).padding(.vertical, 6)
-                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 15))
-                    .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(Color.white.opacity(0.18)) }
-                    .contentShape(RoundedRectangle(cornerRadius: 15))
+        ShortcutRecorder(combo: zoneShortcuts[number], onRecord: { recorded in
+            if let owner = shortcuts.owner(of: recorded, excluding: .snapZone(number), zones: zoneShortcuts) {
+                return "Already used by \(owner.title)."
             }
-            .buttonStyle(.plain)
-            .help("Assigns ⌃⌥\(number) when it is free. Click the shortcut afterwards to record a different one.")
-        }
+            changedShortcuts[number] = recorded
+            return nil
+        }, onClear: {
+            changedShortcuts.updateValue(nil, forKey: number)
+        }, onRecordingChange: { shortcuts.isRecording = $0 })
+        .padding(6)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
     }
 
     // MARK: Merge

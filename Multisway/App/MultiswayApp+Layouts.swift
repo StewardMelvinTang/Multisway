@@ -199,7 +199,7 @@ extension MultiswayApp {
 
 // Split a window out of its stack, and merge back (right-click on a tab). The split is a real layout
 // change, as a divider drag is: the window's zone keeps its key for the left or upper half, the new
-// half gets a new key, the layout is saved at once, and zone shortcuts move with their zones.
+// half gets a new key, and the layout is saved at once.
 extension MultiswayApp {
     /// The right-click menu of a tab: Split Right, Split Below, Merge with … Zone.
     func showTabMenu(for id: WindowID, in zone: ZoneID, view: NSView, at point: NSPoint) {
@@ -301,7 +301,7 @@ extension MultiswayApp {
             lastWindowMessage = problem.reason
             NSSound.beep()
         case .success(let split):
-            commitLayoutChange(from: current, to: split, display: zone.display)
+            commitLayoutChange(to: split, display: zone.display)
             windows.splitOut(id, from: zone, into: ZoneID(display: zone.display, key: newKey), layout: displayLayouts,
                              displays: WindowDisplay.connected)
         }
@@ -319,8 +319,8 @@ extension MultiswayApp {
     }
 
     /// Combines every zone on both sides of a divider into one (right-click on its grip, or Merge on a
-    /// tab). The layout changes like a divider drag (a built-in layout becomes customized), zone shortcuts
-    /// move with their zones, and the windows of all those zones become one stack in the remaining zone.
+    /// tab). The layout changes like a divider drag (a built-in layout becomes customized), and the windows of
+    /// all those zones become one stack in the remaining zone.
     func combineZones(display: String, divider: String) {
         let current = displayLayouts.layout(for: display)
         let busy = [dividers.isDragging ? "a divider is being dragged" : nil,
@@ -330,7 +330,7 @@ extension MultiswayApp {
             Self.layoutLog.notice("Merge: divider \(divider.prefix(8), privacy: .public) not combined: \(busy.isEmpty ? "no such divider in this display's layout" : busy.joined(separator: ", "), privacy: .public)")
             return
         }
-        commitLayoutChange(from: current, to: combined.layout, display: display)
+        commitLayoutChange(to: combined.layout, display: display)
         guard AccessibilityPermission.isGranted else { return }
         windows.combineZones([combined.kept] + combined.removed, on: display, layout: displayLayouts,
                              displays: WindowDisplay.connected)
@@ -375,24 +375,12 @@ extension MultiswayApp {
         combineZones(display: parts[0], divider: parts[1])
     }
 
-    /// Writes a layout changed from the tabs into the library (a built-in layout becomes customized),
-    /// moves the zone shortcuts along with their zones, and saves.
-    private func commitLayoutChange(from old: WindowLayout, to new: WindowLayout, display: String) {
+    /// Writes a layout changed from the tabs into the library (a built-in layout becomes customized) and saves.
+    private func commitLayoutChange(to new: WindowLayout, display: String) {
         dividers.hide()
         preview.clear()
         layouts.update(new, select: false)
         adjustedPresets[display] = nil
-        let shortcuts = WindowLayout.renumberedShortcuts(settings.zones, from: old, to: new)
-        #if DEBUG
-        if DebugSnapshots.persistenceDisabled {
-            // A scripted test reports the shortcut move instead of saving it.
-            print("SHORTCUTS \(shortcuts.keys.sorted()) from \(settings.zones.keys.sorted())"); fflush(stdout)
-            persistLayouts()
-            rebuildLayoutMenus()
-            return
-        }
-        #endif
-        settings.replaceZones(shortcuts)
         persistLayouts()
         rebuildLayoutMenus()
     }

@@ -888,38 +888,6 @@ extension WindowLayout {
         merged.root = root
         return merged.isValid ? (merged, kept, removed) : nil
     }
-
-    /// Zone shortcuts are stored by zone number (1, 2, …, in layout order), shared by all layouts. When
-    /// zones are added or removed, moves each shortcut to its zone's new number so it keeps snapping to
-    /// the same zone. A number beyond the old layout's zones belongs to larger layouts and stays as it is
-    /// when free. The number of a zone that is gone stays only when it lies beyond the new layout's zones;
-    /// otherwise it would now snap to another zone, so it is dropped.
-    static func renumberedShortcuts<Value>(_ shortcuts: [Int: Value], from old: WindowLayout,
-                                           to new: WindowLayout) -> [Int: Value] {
-        let oldKeys = old.root.leaves
-        let newNumbers = Dictionary(uniqueKeysWithValues: new.root.leaves.enumerated().map { ($1, $0 + 1) })
-        var result: [Int: Value] = [:]
-        for (number, value) in shortcuts where oldKeys.indices.contains(number - 1) {
-            if let moved = newNumbers[oldKeys[number - 1]] { result[moved] = value }
-        }
-        let count = new.root.leaves.count
-        for (number, value) in shortcuts where result[number] == nil {
-            if !oldKeys.indices.contains(number - 1) {
-                result[number] = value           // beyond the old layout: belongs to larger layouts
-            } else if newNumbers[oldKeys[number - 1]] == nil, number > count {
-                result[number] = value           // its zone merged away, and the number points nowhere now
-            }
-        }
-        return result
-    }
-
-    /// The zone shortcut numbers that snap nowhere now: each lies beyond the zones of every connected
-    /// display's layout (`zoneCounts`, one per display). They are kept, since a layout with more zones
-    /// brings them back. With no display known, none is missing.
-    static func missingZoneNumbers(_ numbers: some Sequence<Int>, zoneCounts: [Int]) -> Set<Int> {
-        guard let largest = zoneCounts.max() else { return [] }
-        return Set(numbers.filter { $0 > largest })
-    }
 }
 
 // MARK: - Combining the zones on both sides of a divider

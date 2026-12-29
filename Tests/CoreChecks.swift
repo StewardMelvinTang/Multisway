@@ -847,26 +847,6 @@ struct CoreChecks {
         precondition(frames.count == 2 && frames[0].minX == 0 && frames[0].maxX == frames[1].minX && frames[1].maxX == 1800)
         // Reconnecting changes nothing stored: the same UUID resolves to the same layout.
         precondition(WorkspaceLibrary(assignments: workspaces.assignments).layouts(in: library).layout(for: external).id == "wide-right")
-        checkMissingZoneShortcuts()
-    }
-
-    /// Settings marks a zone shortcut whose number is beyond the zones of every connected display's layout.
-    /// The user's case: shortcuts for zones 1, 2 and 4, and only the laptop (Wide Left / Narrow Right, 2 zones).
-    static func checkMissingZoneShortcuts() {
-        let numbers = [1, 2, 4]
-        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: [2]) == [4])
-        // A display with a 4-zone layout connected: zone 4 snaps there, so nothing is marked.
-        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: [2, 4]).isEmpty)
-        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: [4]).isEmpty)
-        // A 3-zone layout: zone 3 would exist, zone 4 still doesn't. The boundary number itself is never missing.
-        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: [3, 2]) == [4])
-        precondition(WindowLayout.missingZoneNumbers([2, 3], zoneCounts: [2]) == [3])
-        // One full-screen zone: only zone 1 works.
-        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: [1]) == [2, 4])
-        // No display known (between a disconnect and recovery): mark nothing rather than everything.
-        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: []).isEmpty)
-        // With the real presets: Wide Left / Narrow Right has two zones.
-        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: [LayoutLibrary(selectedID: "wide-left").selected.zones.count]) == [4])
     }
 
     /// The user's Mac on November 23: one 1800 × 1169 display, usable area y 39…1112, Narrow Left / Wide
@@ -2480,12 +2460,6 @@ struct CoreChecks {
         guard case .success(let split) = halves.splitting("right", side: .below, newKey: "n", splitID: "s", in: bounds)
         else { preconditionFailure() }
         precondition(split.combining(divider: "s")!.layout == halves)
-        // Shortcuts: ⌃⌥1–3 on Wide Left / Two Right. Combining the right pair keeps 1 and 2 on their zones;
-        // 3's zone is gone and the number now lies beyond this layout's zones, so it stays for larger layouts.
-        let shortcuts = [1: "a", 2: "b", 3: "c"]
-        precondition(WindowLayout.renumberedShortcuts(shortcuts, from: three, to: right.layout) == [1: "a", 2: "b", 3: "c"])
-        precondition(WindowLayout.renumberedShortcuts([1: "a", 2: "b"], from: halves, to: pair.layout) == [1: "a", 2: "b"])
-
         // Stacks: the left zone's windows first, then the others; the window that was in front stays selected.
         var stacks = WindowStacks()
         let left = ZoneID(display: "d", key: "left"), upper = ZoneID(display: "d", key: "right"),
@@ -2549,31 +2523,6 @@ struct CoreChecks {
             let merged = split.mergingPartner(of: key)!
             precondition(merged.kept == "left" && merged.removed == "new" && merged.layout == layout)
         }
-
-        // Shortcuts are stored by zone number and move with their zones.
-        let shortcuts = [1: "a", 2: "b", 3: "c", 5: "e"]
-        let afterSplit = WindowLayout.renumberedShortcuts(shortcuts, from: layout, to: split)
-        precondition(afterSplit == [1: "a", 3: "b", 4: "c", 5: "e"])
-        precondition(WindowLayout.renumberedShortcuts(afterSplit, from: split, to: layout) == shortcuts)
-        // A shortcut on a zone that merges away is dropped when its number would now snap to another zone;
-        // one beyond the layout keeps its number unless a moved shortcut needs it.
-        precondition(WindowLayout.renumberedShortcuts([2: "n", 4: "c"], from: split, to: layout) == [3: "c"])
-        precondition(WindowLayout.renumberedShortcuts([3: "c", 4: "x"], from: layout, to: split) == [4: "c"])
-        // Round trip on a two-zone layout with ⌃⌥1–3 set: 3 belongs to larger layouts, lands on the new
-        // zone after the split, and comes back unchanged after the merge.
-        let halves = WindowLayout.halves
-        guard case .success(let three) = halves.splitting("right", side: .right, newKey: "n", splitID: "s",
-                                                          in: CGRect(x: 0, y: 0, width: 3008, height: 1604))
-        else { preconditionFailure() }
-        let set = [1: "a", 2: "b", 3: "c"]
-        let moved = WindowLayout.renumberedShortcuts(set, from: halves, to: three)
-        precondition(moved == set)
-        precondition(WindowLayout.renumberedShortcuts(moved, from: three, to: three.mergingPartner(of: "n")!.layout) == set)
-        // Splitting the left zone of the halves moves ⌃⌥2 to the right zone's new number.
-        guard case .success(let leftSplit) = halves.splitting("left", side: .right, newKey: "n", splitID: "s",
-                                                              in: CGRect(x: 0, y: 0, width: 3008, height: 1604))
-        else { preconditionFailure() }
-        precondition(WindowLayout.renumberedShortcuts([1: "a", 2: "b"], from: halves, to: leftSplit) == [1: "a", 3: "b"])
     }
 
     static func checkTabStrip() {

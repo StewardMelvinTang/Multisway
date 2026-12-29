@@ -386,6 +386,13 @@ final class StackBar {
         updateBadgeMonitoring()
     }
 
+    /// Picks this tab while the picker is open. False when it isn't.
+    func pick(tab number: Int) -> Bool {
+        guard let pickingZone, let pill = pills[pickingZone] else { return false }
+        pill.pick(tab: number)
+        return true
+    }
+
     func resetPanel() {
         if let pickingZone { pills[pickingZone]?.endPicking() }
         pickingZone = nil
@@ -1837,14 +1844,16 @@ private final class StackPill: NSObject {
         default:
             guard let text = event.charactersIgnoringModifiers, !text.isEmpty,
                   event.modifierFlags.intersection([.command, .control]).isEmpty else { return }
-            if model.filter.isEmpty, let digit = Int(text), (1...9).contains(digit) {
-                if choices.indices.contains(digit - 1) { choose(choices[digit - 1].id) } else { NSSound.beep() }
-                return
-            }
+            if model.filter.isEmpty, let digit = Int(text), (1...9).contains(digit) { pick(tab: digit); return }
             guard text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { return }
             model.filter += text
             if let first = pickerMatches.first { model.pickerIndex = first; announceHighlight() } else { NSSound.beep() }
         }
+    }
+
+    func pick(tab number: Int) {
+        guard let choices = model.snapshot?.choices, choices.indices.contains(number - 1) else { NSSound.beep(); return }
+        choose(choices[number - 1].id)
     }
 
     private func choose(_ id: WindowID) {

@@ -440,6 +440,8 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
 
     /// One entry point for hotkeys and menu items. The stack picker is UI; everything else is a window command.
     func handle(_ action: HotKeyAction, fromMenu: Bool) {
+        // The keys that opened the picker may still be held, and then the number of a tab arrives as a zone's shortcut.
+        if case .snapZone(let number) = action, stackBar.pick(tab: number) { return }
         if action == .stackPicker {
             showStackPicker(fromMenu: fromMenu)
         } else {
