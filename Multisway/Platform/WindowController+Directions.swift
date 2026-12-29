@@ -82,7 +82,7 @@ extension WindowController {
             let behind = self.memberBehind(id, in: source)
             self.send(window, to: zone, layout: layout, displays: displays, motionRevision: nil, known: self.stacks.member(id)?.frame)
             guard self.displaysAreCurrent, self.stacks.zone(of: id) == zone else { return }
-            if let behind { self.stacks.select(behind, in: source) }
+            if let behind { self.stacks.mark(behind, in: source) }
             self.log.notice("Tab drag: window moved to \(zone.keys.joined(separator: "+"), privacy: .public) from \(source.keys.joined(separator: "+"), privacy: .public)")
             self.notifyStackChanged()
             self.focus(window, id: id, in: zone, generation: self.focusGeneration, started: started)
@@ -115,7 +115,7 @@ extension WindowController {
             let free = TabLiftGesture.floatingFrame(size: self.restoreFrames[id]?.size ?? member.restoreSize, at: point,
                                                     leaving: self.zonePlace(source)?.frame, in: display.usableBounds)
             self.leaveStack(window, id: id, from: current, to: free, on: display, reason: "dragged out by its tab: a floating window")
-            if let behind { self.stacks.select(behind, in: source) }
+            if let behind { self.stacks.mark(behind, in: source) }
             self.log.notice("Tab drag: window floats, taken from \(source.keys.joined(separator: "+"), privacy: .public) at \(Self.text(free), privacy: .public)")
             self.notifyStackChanged()
             self.focusFreed(window, id: id)

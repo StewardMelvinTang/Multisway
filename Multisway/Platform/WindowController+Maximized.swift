@@ -22,14 +22,12 @@ extension WindowController {
         let id = id(for: focused)
         let zone = id.flatMap { stacks.zone(of: $0) }
         let member = id.flatMap { stacks.member($0) }
-        let returnZone = id.flatMap { zoneReturns[$0] }.flatMap { zone -> ZoneID? in
-            region(of: zone, layout: layout) != nil ? zone : nil
+        func fillsScreen(_ zone: ZoneID) -> Bool? {
+            region(of: zone, layout: layout).map { MaximizedStacks.fillsScreen($0.region.frame, usable: $0.display.usableBounds) }
         }
-        let zoneFillsScreen = zone.map { zone in
-            !zone.isScreen && (region(of: zone, layout: layout).map {
-                MaximizedStacks.fillsScreen($0.region.frame, usable: $0.display.usableBounds)
-            } ?? false)
-        } ?? false
+        // Back in a zone that is the whole screen, nothing would change to the eye.
+        let returnZone = id.flatMap { zoneReturns[$0] }.flatMap { fillsScreen($0) == false ? $0 : nil }
+        let zoneFillsScreen = zone.map { !$0.isScreen && fillsScreen($0) == true } ?? false
         let hasReturnFrame = maximizeReturns.contains { $0.window.matches(focused) }
         switch MaximizedStacks.toggle(inScreenStack: zone?.isScreen == true, returnZone: returnZone,
                                       hasReturnFrame: hasReturnFrame, zoneFillsScreen: zoneFillsScreen) {
@@ -48,7 +46,7 @@ extension WindowController {
                 zoneReturns[joined] = zone
                 if stacks.selectedWindow(in: zone) == nil,
                    let next = stacks.candidate(in: zone, from: nil, direction: .next, skipping: []) {
-                    stacks.select(next, in: zone)
+                    stacks.mark(next, in: zone)
                 }
             }
             log.notice("Maximized: pid \(focused.pid, privacy: .public)'s window joined the whole-screen stack of its display\(zone.map { " from \($0.keys.joined(separator: "+"))" } ?? "", privacy: .public)")
@@ -219,7 +217,7 @@ extension WindowController {
         stacks.place(id, in: .screen(target), frame: observed)
         if stacks.selectedWindow(in: zone) == nil,
            let next = stacks.candidate(in: zone, from: nil, direction: .next, skipping: []) {
-            stacks.select(next, in: zone)
+            stacks.mark(next, in: zone)
         }
         log.notice("Maximized: pid \(window.pid, privacy: .public)'s window in \(zone.keys.joined(separator: "+"), privacy: .public) fills \(target == zone.display ? "the screen" : "another display", privacy: .public) now; it moved to that display's whole-screen stack")
         return true
@@ -359,11 +357,7 @@ extension WindowController {
         queue.async {
             if self.stacksMaximized {
                 guard let layout = self.settledLayouts else { return }
-                for zone in self.stacks.occupiedZones where zone.keys.count > 1 {
-                    let keys = layout.layout(for: zone.display).zones.map(\.id)
-                    let target = MaximizedStacks.stackZone(for: zone, layoutKeys: keys, enabled: true)
-                    if target != zone { self.stacks.moveStack(from: zone, to: target) }
-                }
+                self.joinScreenStacks(layout)
             } else {
                 for zone in self.stacks.occupiedZones where zone.isScreen {
                     for member in self.stacks.members(in: zone) {
@@ -376,6 +370,14 @@ extension WindowController {
             self.notifyStackChanged()
         }
         watchFrontmostApp(frontmost)
+    }
+
+    /// With the setting on, a stack over every zone of its display becomes the display's whole-screen stack.
+    func joinScreenStacks(_ layout: DisplayLayouts) {
+        for zone in stacks.occupiedZones where zone.keys.count > 1 {
+            let keys = layout.layout(for: zone.display).zones.map(\.id)
+            stacks.moveStack(from: zone, to: MaximizedStacks.stackZone(for: zone, layoutKeys: keys, enabled: stacksMaximized))
+        }
     }
 
     // MARK: Clicks on the title bar (Green button maximizes, Double-click title bar to maximize)

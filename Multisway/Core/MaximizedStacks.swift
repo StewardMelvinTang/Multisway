@@ -113,7 +113,7 @@ enum MaximizedStacks {
     }
 
     /// - `inScreenStack`: the window is a member of a whole-screen stack.
-    /// - `returnZone`: the zone it was maximized from, when that zone still exists on its display.
+    /// - `returnZone`: the zone it was maximized from, or the one a layout has given it since, unless that is the whole screen.
     /// - `hasReturnFrame`: the frame it had before Multisway maximized it, when it wasn't in a zone.
     /// - `zoneFillsScreen`: it is in a zone that already is the whole screen (the Full Screen layout).
     static func toggle(inScreenStack: Bool, returnZone: ZoneID?, hasReturnFrame: Bool, zoneFillsScreen: Bool) -> Toggle {

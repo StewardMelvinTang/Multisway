@@ -10,6 +10,7 @@ struct CoreChecks {
         checkSharedWindowEdges()
         checkWorkspaceProfiles()
         checkDisplayAssignments()
+        checkLayoutChange()
         checkZoneNavigation()
         checkStacks()
         checkStackPill()
@@ -437,6 +438,12 @@ struct CoreChecks {
         }
     }
 
+    /// Where a window in the zones `keys` of `old` goes when `new` takes over.
+    static func goal(of keys: [String], from old: WindowLayout, to new: WindowLayout) -> [String] {
+        let place = old.place(of: ZoneID(display: "display", keys: keys))!
+        return new.zones(for: [place])[place]!
+    }
+
     static func checkCustomLayout() {
         let bounds = CGRect(x: -137, y: 44, width: 1001, height: 743)
         let preset = WindowLayout.threeZones
@@ -447,8 +454,7 @@ struct CoreChecks {
         precondition(left.frame.width == 600 && left.frame.height == 743)
         precondition(upper.frame.maxY == lower.frame.minY)
         precondition(preset.zone(at: CGPoint(x: lower.frame.midX, y: lower.frame.minY), in: bounds)?.id == lower.id)
-        precondition(WindowLayout.halves.destination(for: ZoneID(display: "display", key: lower.id),
-                                                  on: "display", from: preset).keys == [upper.id])
+        precondition(goal(of: [lower.id], from: preset, to: .halves) == [upper.id])
         // Merging: siblings merge directly; zones in different subtrees merge their smallest common subtree.
         precondition(preset.root.mergeGroup("right", "lower-right") == ["right", "lower-right"])
         let mergedRight = WindowLayout(id: "m", name: "M", root: preset.root.merging("lower-right", "right")!)
@@ -459,7 +465,7 @@ struct CoreChecks {
         let single = WindowLayout(id: "x", name: "X", root: preset.root.merging("left", "right")!)
         precondition(single.isValid && single.zones.count == 1 && single.zones[0].title == "Whole Screen")
         precondition(single.frame(for: "left", in: bounds) == bounds && single.geometry(in: bounds).dividers.isEmpty)
-        precondition(single.destination(for: ZoneID(display: "d", key: "lower-right"), on: "d", from: preset).keys == ["left"])
+        precondition(goal(of: ["lower-right"], from: preset, to: single) == ["left"])
         // Every built-in preset is valid, has unique IDs and tiles the screen exactly.
         precondition(Set(WindowLayout.presets.map(\.id)).count == WindowLayout.presets.count)
         precondition(Set(WindowLayout.presets.map(\.name)).count == WindowLayout.presets.count)
@@ -572,9 +578,7 @@ struct CoreChecks {
         precondition(layouts.layout(for: "new-display") == .halves)
         library.assignments = [laptop.id: WindowLayout.halves.id, externalID: "unknown-layout"]
         let simpler = library.layouts(in: catalog)
-        let source = ZoneID(display: laptop.id, key: "lower-right")
-        let target = simpler.layout(for: laptop.id).destination(for: source, on: laptop.id, from: named)
-        precondition(target.keys == ["right"])
+        precondition(goal(of: ["lower-right"], from: named, to: simpler.layout(for: laptop.id)) == ["right"])
         precondition(simpler.layout(for: externalID) == .halves)
         precondition(library.profiles[0].assignments[externalID] == WindowLayout.wideRight.id)
 
@@ -587,9 +591,11 @@ struct CoreChecks {
         stacks.place(safari, in: upper, frame: named.region(upper, in: laptop.usableBounds)!.frame)
         stacks.place(notes, in: upper, frame: named.region(upper, in: laptop.usableBounds)!.frame)
         stacks.place(other, in: lower, frame: named.region(lower, in: laptop.usableBounds)!.frame)
-        stacks.moveStack(from: lower, to: upper, preferIncomingSelection: false)
+        // Two stacks become one: each keeps its order, and the window used last is in front.
+        var none: [WindowID: ZoneID] = [:]
+        stacks.change(on: laptop.id, from: named, to: simpler.layout(for: laptop.id), of: laptop.id, returns: &none)
         precondition(stacks.members(in: upper).map(\.id) == [safari, notes, other])
-        precondition(stacks.selectedWindow(in: upper) == notes)
+        precondition(stacks.selectedWindow(in: upper) == other)
         precondition(stacks.cycleZone(focused: nil, display: laptop.id) == upper)
     }
 
@@ -610,6 +616,72 @@ struct CoreChecks {
         precondition(restored.assignments == workspace.assignments)
         let adjustments = try! JSONDecoder().decode([String: WindowLayout].self, from: JSONEncoder().encode(["external": tweaked]))
         precondition(adjustments["external"] == tweaked)
+    }
+
+    /// Another layout: where the windows of the zones before go.
+    static func checkLayoutChange() {
+        func places(_ layout: WindowLayout) -> [ZonePlace] { layout.zones.map { layout.place(of: ZoneID(display: "d", key: $0.id))! } }
+        func goals(_ old: WindowLayout, _ new: WindowLayout) -> [String] {
+            let goals = new.zones(for: places(old))
+            return places(old).map { place in new.zones.first { [$0.id] == goals[place]! }!.title }
+        }
+        precondition(goals(.halves, .rows) == ["Top", "Bottom"] && goals(.rows, .halves) == ["Left", "Right"])
+        precondition(goals(.halves, .thirds) == ["Left", "Right"] && goals(.thirds, .halves) == ["Left", "Right", "Right"])
+        precondition(goals(.rows, .thirds) == ["Left", "Right"] && goals(.thirds, .rows) == ["Top", "Bottom", "Bottom"])
+        precondition(goals(.rows, .threeZones) == ["Left", "Bottom Right"] && goals(.threeZones, .thirds) == ["Left", "Right", "Center"])
+        precondition(goals(.quarters, .rows) == ["Top", "Bottom", "Top", "Bottom"])
+        precondition(goals(.sixGrid, .fullScreen) == Array(repeating: "Whole Screen", count: 6))
+        for old in WindowLayout.presets {
+            for new in WindowLayout.presets where old.id != new.id {
+                let goals = new.zones(for: places(old)), pair = "\(old.name) to \(new.name)"
+                func zone(_ place: ZonePlace) -> WindowLayout.Zone { new.zones.first { [$0.id] == goals[place]! }! }
+                func isStranger(_ place: ZonePlace) -> Bool { !new.zones.contains { [$0.id] == place.keys } }
+                for place in places(old) {
+                    precondition(isStranger(place) ? !place.frame.intersection(zone(place).frame).isEmpty : [zone(place).id] == place.keys, pair)
+                }
+                // An empty zone was out of reach, or the only one who reached it has a zone to itself.
+                for empty in new.zones where !goals.values.contains([empty.id]) {
+                    for place in places(old) where isStranger(place) && place.share(of: empty.frame) > 0 {
+                        let beside = places(old).filter { goals[$0]! == goals[place]! && $0.share(of: place.frame) == 0 }
+                        precondition(beside.isEmpty, "\(pair): \(empty.title) stays empty")
+                    }
+                }
+            }
+        }
+
+        // Stacks come together: the windows stand in the order they came, and the one used last is in front.
+        let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800), ids = (0..<5).map { _ in WindowID() }
+        func zone(_ key: String, on display: String = "d") -> ZoneID { ZoneID(display: display, key: key) }
+        var stacks = WindowStacks(), away: [WindowID: ZoneID] = [:]
+        for (id, key) in zip(ids, ["right", "left", "right", "left"]) { stacks.place(id, in: zone(key), frame: bounds) }
+        stacks.select(ids[1], in: zone("left"))
+        stacks.change(on: "d", from: .halves, to: .fullScreen, of: "d", returns: &away)
+        precondition(stacks.members(in: zone("main")).map(\.id) == Array(ids[0..<4]))
+        precondition(stacks.selectedWindow(in: zone("main")) == ids[1] && stacks.cycleZone(focused: nil, display: "d") == zone("main"))
+        // The same layout with a zone split off: whoever was in it joins the zone that takes its place.
+        let split = try! WindowLayout.halves.splitting("left", side: .below, newKey: "new", splitID: "s", in: bounds).get()
+        stacks = WindowStacks()
+        stacks.place(ids[0], in: zone("left"), frame: bounds)
+        stacks.place(ids[1], in: zone("new"), frame: bounds)
+        stacks.place(ids[2], in: zone("right"), frame: bounds)
+        stacks.change(on: "d", from: split, to: .halves, of: "d", returns: &away)
+        precondition(stacks.members(in: zone("left")).map(\.id) == [ids[0], ids[1]] && stacks.selectedWindow(in: zone("left")) == ids[1])
+        precondition(stacks.members(in: zone("right")).map(\.id) == [ids[2]])
+        // The display is gone: its windows go to the other one. One of them is maximized, and comes back to the zone that took
+        // the place of its own.
+        stacks.place(ids[3], in: zone("left", on: "gone"), frame: bounds)
+        stacks.place(ids[4], in: .screen("gone"), frame: bounds)
+        away = [ids[4]: zone("right", on: "gone")]
+        stacks.change(on: "gone", from: .halves, to: .rows, of: "d", returns: &away)
+        precondition(stacks.members(in: zone("upper")).map(\.id) == [ids[3]] && away == [ids[4]: zone("lower")])
+        precondition(stacks.zone(of: ids[4]) == .screen("gone") && stacks.members(in: zone("left")).count == 2)
+        // The windows that are there already stay, and their zones aren't empty for the ones that come.
+        stacks = WindowStacks()
+        stacks.place(ids[0], in: zone("left"), frame: bounds)
+        stacks.place(ids[1], in: zone("right", on: "gone"), frame: bounds)
+        stacks.place(ids[2], in: zone("center", on: "gone"), frame: bounds)
+        stacks.change(on: "gone", from: .sixGrid, to: .halves, of: "d", returns: &away)
+        precondition(stacks.members(in: zone("left")).map(\.id) == [ids[0]] && stacks.members(in: zone("right")).map(\.id) == [ids[1], ids[2]])
     }
 
     static func checkZoneNavigation() {
@@ -2877,8 +2949,7 @@ struct CoreChecks {
         stacks.place(neighbor, in: single, frame: layout.region(single, in: bounds)!.frame)
         precondition(stacks.members(in: right.id).map(\.id) == [first, second])
         precondition(stacks.members(in: single).map(\.id) == [neighbor])
-        precondition(WindowLayout.halves.destination(for: right.id, on: other.id, from: layout)
-                     == ZoneID(display: other.id, key: "right"))
+        precondition(goal(of: right.id.keys, from: layout, to: .halves) == ["right"])
     }
 
     static func checkDrag() {
@@ -2955,10 +3026,13 @@ struct CoreChecks {
         for layout in [WindowLayout.halves, .wideRight] {
             let region = layout.region(screen, in: usable)!
             precondition(region.frame == usable && region.id == screen)
-            // A layout change keeps it (reflow's destination), and display recovery moves it to the same key.
-            precondition(layout.destination(for: screen, on: display, from: .halves) == screen)
-            precondition(layout.destination(for: screen, on: "D2", from: layout) == .screen("D2"))
         }
+        // A layout change leaves it alone.
+        var kept = WindowStacks(), away: [WindowID: ZoneID] = [:]
+        let maximized = WindowID()
+        kept.place(maximized, in: screen, frame: usable)
+        kept.change(on: display, from: .halves, to: .fullScreen, of: display, returns: &away)
+        precondition(kept.zone(of: maximized) == screen)
 
         // Frame matching: the usable area, give or take a few points, or the space below the tab bar strip.
         precondition(MaximizedStacks.fillsScreen(usable, usable: usable))

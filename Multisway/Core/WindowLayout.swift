@@ -39,6 +39,29 @@ struct ZoneID: Hashable, Sendable {
     }
 }
 
+/// A zone, or an area over several, and where it was on the screen (out of 1000 × 1000), in the layout of that time.
+struct ZonePlace: Hashable, Comparable, Sendable {
+    let keys: [String]
+    let frame: CGRect
+
+    /// How far it is on the way from the top left to the bottom right.
+    var position: CGFloat { frame.minX + frame.minY }
+
+    /// How much of the screen it shares with `other`, in percent. Rounded, because halves and thirds never come out even.
+    func share(of other: CGRect) -> CGFloat {
+        let shared = frame.intersection(other)
+        return shared.isNull ? 0 : (shared.width * shared.height / 10_000).rounded()
+    }
+
+    func hash(into hasher: inout Hasher) { hasher.combine(keys) }
+
+    /// By position. Places at the same one always have the same order too.
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        (lhs.position, lhs.frame.minX, lhs.frame.width, lhs.frame.height, lhs.keys.joined())
+            < (rhs.position, rhs.frame.minX, rhs.frame.width, rhs.frame.height, rhs.keys.joined())
+    }
+}
+
 struct SnapRegion: Equatable, Sendable {
     let id: ZoneID
     let frame: CGRect
@@ -456,14 +479,36 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
         }
     }
 
-    func destination(for source: ZoneID, on display: String, from oldLayout: Self?) -> ZoneID {
-        let matching = ZoneID(display: display, keys: source.keys)
-        if region(matching, in: Self.labelBounds) != nil { return matching }
-        if let old = oldLayout?.region(source, in: Self.labelBounds)?.frame,
-           let replacement = zone(at: CGPoint(x: old.midX, y: old.midY), in: Self.labelBounds) {
-            return ZoneID(display: display, key: replacement.id)
+    /// A zone of this layout, or an area over several, as a place on the screen.
+    func place(of zone: ZoneID) -> ZonePlace? {
+        region(zone, in: Self.labelBounds).map { ZonePlace(keys: zone.keys, frame: $0.frame) }
+    }
+
+    /// Where windows go when this layout takes over, for each of the places they come from.
+    /// - A zone that this layout has too stays that zone. (Built-in layouts share their zones: "left" is left in all of them.)
+    /// - Other windows go to the zone that takes up most of their old place. Of zones that take up the same, it is the one as far
+    ///   on the way from the top left to the bottom right: left becomes top, and right becomes bottom.
+    /// - Two that lay side by side don't share a zone while another one is empty that one of them reaches into.
+    func zones(for places: some Sequence<ZonePlace>) -> [ZonePlace: [String]] {
+        let zones = zones, own = Set(zones.map(\.id))
+        let places = Set(places).sorted()
+        func distance(_ place: ZonePlace, _ zone: Zone) -> CGFloat { abs(place.position - ZonePlace(keys: [zone.id], frame: zone.frame).position) }
+        var result: [ZonePlace: [String]] = [:]
+        for place in places {
+            let best = zones.min { (-place.share(of: $0.frame), distance(place, $0)) < (-place.share(of: $1.frame), distance(place, $1)) }
+            result[place] = own.isSuperset(of: place.keys) ? place.keys : [best!.id]
         }
-        return ZoneID(display: display, key: zones[0].id)
+        // One at a time, the shortest way first. The one further on moves, and the other keeps the zone.
+        while true {
+            let taken = Set(result.values.joined())
+            let moves = places.reversed().filter { place in
+                place.keys != result[place] && places.contains { result[$0] == result[place] && $0.share(of: place.frame) == 0 }
+            }.flatMap { place in
+                zones.filter { !taken.contains($0.id) && place.share(of: $0.frame) > 0 }.map { (place: place, zone: $0) }
+            }
+            guard let move = moves.min(by: { distance($0.place, $0.zone) < distance($1.place, $1.zone) }) else { return result }
+            result[move.place] = [move.zone.id]
+        }
     }
 
     var isValid: Bool {

@@ -445,8 +445,8 @@ final class WindowController: @unchecked Sendable {
     /// (`considerSiblingFocus`). `settled`: that has been waited for, or doesn't apply.
     @discardableResult
     func selectFocusedWindow(_ window: Window, source: String, settled: Bool = false) -> Bool {
-        guard let id = id(for: window), let zone = stacks.zone(of: id), stacks.member(id)?.isResized == false,
-              stacks.selectedWindow(in: zone) != id else { return false }
+        guard let id = id(for: window), let zone = stacks.zone(of: id), stacks.member(id)?.isResized == false else { return false }
+        guard stacks.selectedWindow(in: zone) != id else { stacks.use(id); return false }
         let now = ProcessInfo.processInfo.systemUptime
         if !settled, let intent = focusIntent(for: window.pid, at: now) {
             switch intent.verdict(pid: window.pid, window: id, frame: stacks.member(id)?.frame, at: now) {
@@ -703,7 +703,7 @@ final class WindowController: @unchecked Sendable {
                     exposureAdoptions[zone] = StackCover.Adoption(previous: previous, adopted: matching[0].id, pid: front.pid,
                                                                   at: ProcessInfo.processInfo.systemUptime)
                 }
-                stacks.select(matching[0].id, in: zone)
+                stacks.mark(matching[0].id, in: zone)
                 selectionMoved = true
             }
         }

@@ -277,20 +277,21 @@ extension WindowController {
             }
         }
         var changed = false
+        let settled = settledLayouts ?? layout
         if !pendingOnly {
-            for source in stacks.occupiedZones {
-                let display = displays.first { $0.id == source.display } ?? primary
-                let destination = layout.layout(for: display.id).destination(
-                    for: source, on: display.id, from: settledLayouts?.layout(for: source.display)
-                )
-                let fallback = MaximizedStacks.stackZone(for: destination, layoutKeys: layout.layout(for: display.id).zones.map(\.id),
-                                                         enabled: stacksMaximized)
-                if source != fallback {
-                    pendingRecovery.formUnion(stacks.members(in: source).map(\.id))
-                    stacks.moveStack(from: source, to: fallback, preferIncomingSelection: source.display != display.id)
-                    changed = true
-                }
+            let before = stacks
+            for id in Set(stacks.occupiedZones.map(\.display)).sorted() {
+                // The windows of a display that is gone go to the first one.
+                let target = displays.first { $0.id == id } ?? primary
+                if target.id != id { stacks.moveStack(from: .screen(id), to: .screen(target.id)) }
+                stacks.change(on: id, from: settled.layout(for: id), to: layout.layout(for: target.id), of: target.id, returns: &zoneReturns)
             }
+            joinScreenStacks(layout)
+            let moved = windows.keys.filter { stacks.zone(of: $0) != before.zone(of: $0) }
+            pendingRecovery.formUnion(moved)
+            changed = !moved.isEmpty
+            // From here on the stacks are those of the new layouts, also if a display change cuts this short.
+            settledLayouts = layout
         }
 
         // Each stack's selection first: the windows that can be seen settle first.
@@ -309,7 +310,7 @@ extension WindowController {
 
             let previous = settledDisplays.first { $0.id == source.display }
             let selected = layout.layout(for: source.display)
-            let layoutChanged = settledLayouts?.layout(for: source.display) != selected
+            let layoutChanged = settled.layout(for: source.display) != selected
             let geometryChanged = previous != destination
             let reading = frame(of: window, checkingParked: true)
             guard displaysAreCurrent else { return }
@@ -397,7 +398,6 @@ extension WindowController {
         guard displaysAreCurrent else { return }
         if !pendingOnly {
             settledDisplays = displays
-            settledLayouts = layout
             reflowInterrupted = false
         }
         if changed { notifyStackChanged() }

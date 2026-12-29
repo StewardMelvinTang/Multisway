@@ -1302,7 +1302,7 @@ extension WindowController {
             if let previous = StackCover.selectionToRestore(adoption, current: stacks.selectedWindow(in: zone), activated: pid,
                                                             focused: focused, now: now),
                stacks.zone(of: previous) == zone {
-                stacks.select(previous, in: zone)
+                stacks.mark(previous, in: zone)
                 restored.append(zone.keys.joined(separator: "+"))
                 exposureAdoptions[zone] = nil
             } else if now - adoption.at > 2 {
