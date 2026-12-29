@@ -22,18 +22,22 @@ extension MultiswayApp {
         // Grey without a window, so the menu keeps its shape and still shows the shortcuts.
         menu.addItem(.sectionHeader(title: "Snap This Window"))
         var commands = display.map { zoneItems(on: $0.id, withShortcuts: true) } ?? []
-        commands.append(commandItem(.maximize, symbol: "arrow.up.left.and.arrow.down.right"))
+        commands.append(commandItem(.maximize, image: LayoutThumbnail.image(of: WindowLayout.fullScreen.zones[0])))
         let others = displays.filter { $0.id != display?.id }
         if !others.isEmpty {
             let zones = NSMenu()
             zones.appearance = menu.appearance
             for other in others {
                 zones.addItem(.sectionHeader(title: WindowDisplay.name(of: other.id)))
-                zoneItems(on: other.id, withShortcuts: false).forEach(zones.addItem)
+                for item in zoneItems(on: other.id, withShortcuts: false) {
+                    item.keepImage()
+                    zones.addItem(item)
+                }
             }
-            commands.append(menuItem("Other Display", symbol: "display", submenu: zones))
+            commands.append(menuItem("Other Display", image: LayoutThumbnail.image(ofSymbol: "display"), submenu: zones))
         }
         for item in commands {
+            item.keepImage()
             item.isEnabled = menuWindow != nil
             menu.addItem(item)
         }
@@ -41,14 +45,14 @@ extension MultiswayApp {
         if menuWindow?.isStacked == true {
             menu.addItem(.separator())
             menu.addItem(.sectionHeader(title: "Stack"))
-            menu.addItem(commandItem(.next, symbol: "ms.stack.switch"))
-            menu.addItem(commandItem(.previous, symbol: "ms.stack.switch"))
-            menu.addItem(commandItem(.restore, symbol: "rectangle.portrait.and.arrow.right"))
+            menu.addItem(commandItem(.next, image: Self.menuSymbol("ms.stack.switch")))
+            menu.addItem(commandItem(.previous, image: Self.menuSymbol("ms.stack.switch")))
+            menu.addItem(commandItem(.restore, image: Self.menuSymbol("rectangle.portrait.and.arrow.right")))
         }
 
         menu.addItem(.separator())
-        menu.addItem(menuItem("Layout", symbol: "rectangle.split.3x1", submenu: layoutMenu))
-        menu.addItem(menuItem("Workspaces", symbol: "rectangle.stack.badge.person.crop", submenu: workspaceMenu))
+        menu.addItem(menuItem("Layout", image: Self.menuSymbol("rectangle.split.3x1"), submenu: layoutMenu))
+        menu.addItem(menuItem("Workspaces", image: Self.menuSymbol("rectangle.stack.badge.person.crop"), submenu: workspaceMenu))
         menu.addItem(.separator())
         // While macOS doesn't allow Multisway to arrange windows, a line says so and leads to the Permissions page.
         // Otherwise it says why the last command did nothing.
@@ -71,16 +75,16 @@ extension MultiswayApp {
         menu.addItem(quit)
     }
 
-    private func menuItem(_ title: String, _ action: Selector? = nil, symbol: String? = nil, submenu: NSMenu? = nil) -> NSMenuItem {
+    private func menuItem(_ title: String, _ action: Selector? = nil, image: NSImage? = nil, submenu: NSMenu? = nil) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
         item.target = self
-        item.image = symbol.flatMap(Self.menuSymbol)
+        item.image = image
         item.submenu = submenu
         return item
     }
 
-    private func commandItem(_ action: HotKeyAction, symbol: String) -> NSMenuItem {
-        let item = menuItem(action.title, #selector(windowAction(_:)), symbol: symbol)
+    private func commandItem(_ action: HotKeyAction, image: NSImage?) -> NSMenuItem {
+        let item = menuItem(action.title, #selector(windowAction(_:)), image: image)
         item.tag = Int(action.id)
         show(settings.working(action), beside: item)
         return item
@@ -91,8 +95,7 @@ extension MultiswayApp {
     private func zoneItems(on display: String, withShortcuts: Bool) -> [NSMenuItem] {
         let layout = displayLayouts.layout(for: display)
         return layout.zones.enumerated().map { index, zone in
-            let item = menuItem(zone.title, #selector(snapToZone(_:)))
-            item.image = LayoutThumbnail.image(of: zone)
+            let item = menuItem(zone.title, #selector(snapToZone(_:)), image: LayoutThumbnail.image(of: zone))
             item.representedObject = ZoneID(display: display, key: zone.id)
             if withShortcuts { show(settings.working(.snapZone(index + 1)), beside: item) }
             return item
@@ -166,6 +169,7 @@ extension MultiswayApp {
             item.representedObject = layout.id
             item.state = layout.id == selected.id ? .on : .off
             item.image = LayoutThumbnail.image(for: layout.id == selected.id ? selected : layout)
+            item.keepImage()
             layoutMenu.addItem(item)
         }
         for layout in all where LayoutLibrary.isPreset(layout.id) { add(layout) }
@@ -185,5 +189,12 @@ extension MultiswayApp {
         edit.target = self
         edit.image = Self.menuSymbol("rectangle.3.group")
         layoutMenu.addItem(edit)
+    }
+}
+
+private extension NSMenuItem {
+    /// Since macOS 27 a menu hides most pictures. This one stays, because it says more than the name beside it.
+    func keepImage() {
+        if #available(macOS 27, *) { preferredImageVisibility = .visible }
     }
 }
