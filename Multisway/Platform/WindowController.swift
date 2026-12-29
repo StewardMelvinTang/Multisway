@@ -689,8 +689,13 @@ final class WindowController: @unchecked Sendable {
                 now < guardian.until && windows[matching.first?.id ?? WindowID()]?.pid == guardian.pid
                     && matching.first?.id != guardian.focused
             } ?? false
-            // The selection isn't at its place yet, so it isn't recognized here. It is in front all the same.
-            let isMoving = stacks.selectedWindow(in: zone).flatMap { windows[$0] }.map { following[key($0)] != nil } ?? false
+            // The selection isn't at its place yet, so it isn't recognized here. It is in front all the same. When it isn't seen at all
+            // and the one in front is of the same app, that may be the selection itself.
+            let selected = stacks.selectedWindow(in: zone)
+            let isMoving = selected.flatMap { windows[$0] }.map { window in
+                following[key(window)] != nil || window.pid == front.pid && members.contains { $0.id == selected }
+                    && !onScreen.contains { isMember($0).contains { $0.id == selected } }
+            } ?? false
             if matching.count == 1, stacks.selectedWindow(in: zone) != matching[0].id, !comingForward, !isMoving,
                settling[zone] == nil, dragTarget == nil, nativeDrag == nil {
                 log.notice("Exposure: the front window of \(zone.keys.joined(separator: "+"), privacy: .public) is pid \(front.pid, privacy: .public)'s; marking it selected")

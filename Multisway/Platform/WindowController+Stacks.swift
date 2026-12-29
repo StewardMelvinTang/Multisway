@@ -993,7 +993,7 @@ extension WindowController {
                 self.focusGeneration += 1
                 self.focus(window, id: id, in: newZone, generation: self.focusGeneration)
             }
-            self.verifyPlacement(in: [zone, newZone], layout: layout, revision: revision, report: "Split")
+            self.verifyPlacement(in: [zone, newZone], revision: revision, report: "Split")
         }
     }
 
@@ -1039,11 +1039,11 @@ extension WindowController {
     /// that: slow apps finish resizing late, and some apps size their windows in steps. A window that
     /// isn't where it should be is placed once more; one that settled at its zone's corner at a size of
     /// its own is recorded there, so it stays in its stack instead of counting as moved away.
-    func verifyPlacement(in zones: [ZoneID], layout: DisplayLayouts, revision: Int, delays: [Int] = [300, 1000],
-                         report: String? = nil) {
+    func verifyPlacement(in zones: [ZoneID], revision: Int, delays: [Int] = [300, 1000], report: String? = nil) {
         guard let delay = delays.first else { return }
         queue.asyncAfter(deadline: .now() + .milliseconds(delay)) {
-            guard self.displaysAreReady, self.displayState.withLock({ $0.revision == revision }),
+            // In the layout of now: another one may have been chosen since.
+            guard self.displaysAreReady, self.displayState.withLock({ $0.revision == revision }), let layout = self.settledLayouts,
                   self.permissionAvailable(), self.dragTarget == nil, self.nativeDrag == nil else { return }
             self.commandDisplayRevision = revision
             var changed = false
@@ -1078,7 +1078,7 @@ extension WindowController {
                 }
             }
             if changed { self.notifyStackChanged() }
-            self.verifyPlacement(in: zones, layout: layout, revision: revision, delays: Array(delays.dropFirst()), report: report)
+            self.verifyPlacement(in: zones, revision: revision, delays: Array(delays.dropFirst()), report: report)
         }
     }
 }
@@ -1143,17 +1143,19 @@ extension WindowController {
         // The window in front on screen stays the selected one.
         let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []).compactMap(Self.serverWindow).filter { $0.layer == 0 }
-        let members = sources.flatMap { stacks.members(in: $0) }
-        let front = onScreen.lazy.compactMap { server in
-            members.first { self.windows[$0.id]?.pid == server.pid && $0.frame.matchesWindowFrame(server.frame, tolerance: 4) }
-        }.first?.id
+        let members = sources.flatMap { stacks.members(in: $0) }, marked = sources.compactMap(stacks.selectedWindow)
+        let front = onScreen.lazy.compactMap { server -> WindowID? in
+            // Two windows of one app at the same place look alike here. Then it is the marked one.
+            let alike = members.filter { self.windows[$0.id]?.pid == server.pid && $0.frame.matchesWindowFrame(server.frame, tolerance: 4) }.map(\.id)
+            return alike.first(where: marked.contains) ?? alike.first
+        }.first
         stacks.combine(sources, into: target, selecting: front)
         let rejoined = rejoinDraggedOut(into: target, keys: keys, layout: layout, displays: displays)
         log.notice("Combine: \(sources.count, privacy: .public) stack(s), \(members.count, privacy: .public) window(s) into \(kept, privacy: .public)\(rejoined > 0 ? "; \(rejoined) window(s) dragged out of these zones rejoined" : "", privacy: .public)")
         reflow(layout, displays: displays)
         notifyStackChanged()
         retryRecovery(layout, displays: displays, revision: revision)
-        verifyPlacement(in: [target], layout: layout, revision: revision, report: "Combine")
+        verifyPlacement(in: [target], revision: revision, report: "Combine")
     }
 
     /// Remembers a window the user dragged out of `zone`, for a merge of that zone (`rejoinDraggedOut`).

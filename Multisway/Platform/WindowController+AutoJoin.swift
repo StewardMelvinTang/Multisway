@@ -23,7 +23,8 @@ extension WindowController {
         let revision = displayState.withLock { $0.revision }
         queue.asyncAfter(deadline: .now() + .milliseconds(delay)) {
             guard self.displayState.withLock({ $0.revision == revision }) else { return }
-            self.adoptMatchingWindows(pids: targets, layout: layout, displays: displays, scanAll: pids == nil)
+            // In the layout of now: another one may have been chosen since.
+            self.adoptMatchingWindows(pids: targets, layout: self.settledLayouts ?? layout, displays: displays, scanAll: pids == nil)
         }
     }
 
