@@ -3186,6 +3186,19 @@ struct CoreChecks {
         precondition(!drag.hasMoved(window: unzoomed, pointer: CGPoint(x: 440, y: 195)))
         let corner = TitleBarDrag(start: CGPoint(x: frame.minX + 3, y: frame.minY + 2), frame: frame)
         precondition(!corner.hasMoved(window: unzoomed, pointer: CGPoint(x: 202, y: 172)))
+        // A slow app gives it another size on the way: it still counts as dragged, but not where it was, and not by its top edge.
+        let wider = CGSize(width: 700, height: 700)
+        precondition(drag.hasMoved(window: CGRect(origin: CGPoint(x: 0, y: 125), size: wider), pointer: CGPoint(x: 150, y: 150)))
+        precondition(!drag.hasMoved(window: CGRect(origin: frame.origin, size: wider), pointer: CGPoint(x: 150, y: 150)))
+        // A press that slips a little on a window that stands still, and a pull at its corner or its upper edge, are no drag.
+        precondition(!drag.hasMoved(window: CGRect(origin: frame.origin, size: wider), pointer: CGPoint(x: drag.start.x + 7, y: drag.start.y + 2)))
+        let nearCorner = TitleBarDrag(start: CGPoint(x: frame.minX + 14, y: frame.minY + 10), frame: frame)
+        precondition(!nearCorner.hasMoved(window: CGRect(x: frame.minX + 15, y: frame.minY + 18, width: frame.width - 15, height: frame.height - 18),
+                                          pointer: CGPoint(x: frame.minX + 29, y: frame.minY + 28)))
+        precondition(!TitleBarDrag(start: CGPoint(x: -150, y: 46), frame: frame)
+            .hasMoved(window: CGRect(x: -300, y: 9, width: 400, height: 730), pointer: CGPoint(x: -150, y: 16)))
+        let topEdge = TitleBarDrag(start: CGPoint(x: -150, y: 41), frame: frame)
+        precondition(!topEdge.hasMoved(window: CGRect(x: -300, y: 9, width: 400, height: 730), pointer: CGPoint(x: -150, y: 11)))
         let restored = drag.restoredFrame(size: CGSize(width: 600, height: 500),
                                           at: CGPoint(x: 150, y: 150), in: usable)
         precondition(restored == CGRect(x: -75, y: 125, width: 600, height: 500))

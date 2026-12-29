@@ -8,21 +8,24 @@ struct TitleBarDrag {
         let dx = pointer.x - start.x
         let dy = pointer.y - start.y
         guard dx * dx + dy * dy >= 36 else { return false }
+        let windowDX = window.minX - frame.minX
+        let windowDY = window.minY - frame.minY
+        let goesAlong = windowDX * windowDX + windowDY * windowDY >= 16 && windowDX * dx + windowDY * dy > 0
         if abs(window.width - frame.width) > 2 || abs(window.height - frame.height) > 2 {
-            // Some apps restore a zoomed window as soon as its title bar moves.
-            // Require a title-bar grab and a matching cursor anchor to exclude edge resizing.
+            // It has got another size meanwhile. Require a title-bar grab to exclude edge resizing.
             let grabY = start.y - frame.minY
             let grabX = start.x - frame.minX
-            guard (6...48).contains(grabY), grabX > 12, grabX < frame.width - 12,
-                  abs(window.width - frame.width) >= 24, abs(window.height - frame.height) >= 24
-            else { return false }
+            guard (6...48).contains(grabY), grabX > 12, grabX < frame.width - 12 else { return false }
+            // Pulled at its upper edge or a corner there, its lower edge and a side stay where they are.
+            let isResized = abs(window.maxY - frame.maxY) <= 2 && (abs(windowDX) <= 2 || abs(window.maxX - frame.maxX) <= 2)
+            // A slow app gave it the size of a new layout only now. It goes along with the pointer all the same.
+            if goesAlong, !isResized, abs(windowDX - dx) <= 12, abs(windowDY - dy) <= 12 { return true }
+            // Some apps restore a zoomed window as soon as its title bar moves. The cursor anchor has to match then.
+            guard abs(window.width - frame.width) >= 24, abs(window.height - frame.height) >= 24 else { return false }
             let anchorX = window.minX + (grabX / frame.width) * window.width
             return abs(pointer.x - anchorX) <= 40 && abs(pointer.y - window.minY - grabY) <= 12
         }
-        let windowDX = window.minX - frame.minX
-        let windowDY = window.minY - frame.minY
-        return windowDX * windowDX + windowDY * windowDY >= 16
-            && windowDX * dx + windowDY * dy > 0
+        return goesAlong
     }
 
     func movedOrigin(at pointer: CGPoint) -> CGPoint {
