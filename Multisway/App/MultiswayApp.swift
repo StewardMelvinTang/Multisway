@@ -12,13 +12,13 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
                                                      legacyName: UserDefaults.standard.string(forKey: "windowLayout"))
     let workspaceKey = "workspaceLibrary"
     lazy var workspaces = WorkspaceLibrary.restore(from: UserDefaults.standard.data(forKey: workspaceKey))
-    /// Built-in layouts whose proportions were changed by dragging a divider, per display ID.
-    /// Saved with the layouts, so each monitor keeps its own adjustment across relaunches and reconnects.
+    /// The layout of a display, by its ID, as it is since a line was dragged or a zone split or merged there. The saved layout
+    /// stays as it was. Kept across relaunches and reconnects, until a layout is chosen for the display (`chooseLayout`).
     let adjustedKey = "displayLayoutAdjustments"
-    lazy var adjustedPresets: [String: WindowLayout] = {
+    lazy var adjustedLayouts: [String: WindowLayout] = {
         guard let data = UserDefaults.standard.data(forKey: adjustedKey),
               let stored = try? JSONDecoder().decode([String: WindowLayout].self, from: data) else { return [:] }
-        return stored.filter { LayoutLibrary.isPreset($0.value.id) && $0.value.isValid }
+        return stored.filter { $0.value.isValid }
     }()
     /// The latest app activation's follow-up exposure checks; a newer activation replaces them.
     var exposureFollowUp: UUID?
@@ -34,8 +34,6 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     var startsOver = false
     /// Screen lock and screen saver, from system notifications.
     var screenLock = ScreenLockState()
-    /// A live divider drag changed a layout that another display also uses.
-    var layoutReflowPending = false
     var layoutEditor: NSWindow?
     let settings = ShortcutSettings()
     let menu = NSMenu()
@@ -393,7 +391,7 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     }
 
     var displayLayouts: DisplayLayouts {
-        workspaces.layouts(in: layouts, adjusted: adjustedPresets)
+        workspaces.layouts(in: layouts, adjusted: adjustedLayouts)
     }
 
     var selectedLayout: WindowLayout {

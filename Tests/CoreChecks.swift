@@ -213,10 +213,10 @@ struct CoreChecks {
         let fraction = columns.fraction(afterResizeFrom: left, to: grown)!
         let resized = DisplayLayouts(fallback: layout).resizing(display: "one", divider: columns.divider.id, fraction: fraction)!
         precondition(resized.0.layout(for: "one").frame(for: "left", in: bounds) == grown)
-        // Another display with the same layout has it changed too. One with another layout keeps it.
-        precondition(resized.0.layout(for: "two") == resized.1)
-        let mixed = DisplayLayouts(fallback: layout, assigned: ["two": .rows]).resizing(display: "one", divider: columns.divider.id, fraction: fraction)!.0
-        precondition(mixed.layout(for: "two") == .rows && mixed.layout(for: "one") == resized.1)
+        // Another display keeps its layout, also when it is the same one.
+        precondition(resized.0.layout(for: "two") == layout)
+        let mixed = DisplayLayouts(fallback: .rows, assigned: ["one": layout, "two": layout]).resizing(display: "one", divider: columns.divider.id, fraction: fraction)!.0
+        precondition(mixed.layout(for: "two") == layout && mixed.layout(for: "one") == resized.1)
         precondition(columns.fraction(afterResizeFrom: left, to: left.offsetBy(dx: 25, dy: 0)) == nil)
         let rows = layout.sharedEdge(at: CGPoint(x: lower.midX, y: lower.minY + 1), of: lower, zone: ["lower-right"], in: bounds)!
         precondition(rows.divider.axis == .rows && rows.leading)
@@ -879,7 +879,7 @@ struct CoreChecks {
                 var library = LayoutLibrary()
                 library.update(own, select: false)
                 let workspaces = WorkspaceLibrary(assignments: assignments)
-                var settled = workspaces.layouts(in: library)
+                var settled = workspaces.layouts(in: library), adjusted: [String: WindowLayout] = [:]
                 precondition(settled.layout(for: "one").id == layout.id)
                 var taken = 0
                 for step in 1...24 {
@@ -887,13 +887,14 @@ struct CoreChecks {
                     let fraction = 0.3 + 0.012 * Double(step % 17)
                     guard let (next, changed) = settled.resizing(display: "one", divider: all[step / 6 % all.count].id, fraction: fraction) else { continue }
                     // As the app takes it (`acceptLinkedLayout`).
-                    precondition(workspaces.layouts(in: library) == settled)
-                    library.update(changed, select: false)
+                    precondition(workspaces.layouts(in: library, adjusted: adjusted) == settled)
+                    adjusted["one"] = changed
                     settled = next
                     taken += 1
-                    precondition(workspaces.layouts(in: library) == settled, "\(layout.name), \(assignments), step \(step)")
+                    precondition(workspaces.layouts(in: library, adjusted: adjusted) == settled, "\(layout.name), \(assignments), step \(step)")
                 }
                 precondition(taken > 15)
+                precondition(settled.layout(for: "two") == workspaces.layouts(in: library).layout(for: "two"))
             }
         }
     }

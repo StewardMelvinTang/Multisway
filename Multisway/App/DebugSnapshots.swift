@@ -1825,7 +1825,7 @@ enum DebugSnapshots {
             let id = app.selectedLayout.id
             let stored = app.layouts.layouts.first { $0.id == id }?.geometry(in: bounds).dividers.first?.fraction ?? -1
             print(String(format: "LAYOUT %@ customized=%@ library-fraction=%.4f per-display-adjustments=%d", id,
-                         app.layouts.isCustomized(id) ? "yes" : "no", stored, app.adjustedPresets.count))
+                         app.layouts.isCustomized(id) ? "yes" : "no", stored, app.adjustedLayouts.count))
             fflush(stdout)
         }
     }

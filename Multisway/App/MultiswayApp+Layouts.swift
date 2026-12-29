@@ -35,19 +35,13 @@ extension MultiswayApp {
         if AccessibilityPermission.isGranted { perform(.layout) }
     }
 
-    /// After a divider drag (a desktop grip or a window's own edge): save the layouts, and re-place the
-    /// windows of other displays that use the dragged layout.
+    /// After a divider drag (a desktop grip or a window's own edge): save the layouts.
     func finishLayoutDrag() {
         // Windows the drag couldn't resize (slow, out of rotation, waiting) are fitted to the new zones.
         windows.fitDragCatchUp()
         if layoutSavePending {
             persistLayouts()
-            // Settings and the Layout menu show each layout with its split where it is now.
             rebuildLayoutMenus()
-        }
-        if layoutReflowPending {
-            layoutReflowPending = false
-            if AccessibilityPermission.isGranted { perform(.layout) }
         }
     }
 
@@ -59,7 +53,7 @@ extension MultiswayApp {
             UserDefaults.standard.set(data, forKey: layoutKey)
             layoutSavePending = false
         }
-        if let data = try? JSONEncoder().encode(adjustedPresets) {
+        if let data = try? JSONEncoder().encode(adjustedLayouts) {
             UserDefaults.standard.set(data, forKey: adjustedKey)
         }
     }
@@ -67,12 +61,17 @@ extension MultiswayApp {
     /// Applies everything the layout editor changed: edited or new layouts, deletions, the layout
     /// chosen for `display`, and the per-zone shortcuts.
     func applyEditor(_ result: LayoutEditorResult, display: String) {
-        let touched = Set(result.changed.map(\.id)).union(result.deleted)
+        var changed = result.changed
+        // A change made on the desktop before is in what the editor showed, so Save keeps it too.
+        if result.selected == selectedLayout.id, adjustedLayouts[display] != nil, !changed.contains(where: { $0.id == result.selected }) {
+            changed.append(selectedLayout)
+        }
+        let touched = Set(changed.map(\.id)).union(result.deleted)
         for id in result.deleted { layouts.remove(id) }
-        for layout in result.changed where layout.isValid { layouts.update(layout, select: false) }
-        // Live per-display adjustments of a preset are superseded by its new definition.
-        for (id, adjusted) in adjustedPresets where touched.contains(adjusted.id) { adjustedPresets[id] = nil }
-        if result.selected != selectedLayout.id { adjustedPresets[display] = nil }
+        for layout in changed where layout.isValid { layouts.update(layout, select: false) }
+        // What the editor saved counts on every display.
+        for (id, adjusted) in adjustedLayouts where touched.contains(adjusted.id) { adjustedLayouts[id] = nil }
+        if result.selected != selectedLayout.id { adjustedLayouts[display] = nil }
         for (id, layout) in workspaces.assignments where result.deleted.contains(layout) {
             workspaces.assignments[id] = nil
         }
@@ -83,13 +82,27 @@ extension MultiswayApp {
         applyLayout()
     }
 
-    /// Assigns an existing layout to the display being edited (used by Settings and onboarding).
+    /// Gives the display being edited a layout as it was saved, also its own one again after a change on the desktop.
     func chooseLayout(_ id: String) {
         guard let display = layoutDisplay, layouts.layouts.contains(where: { $0.id == id }) else { return }
-        guard id != selectedLayout.id || adjustedPresets[display] != nil else { return }
-        adjustedPresets[display] = nil
+        guard id != selectedLayout.id || adjustedLayouts[display] != nil else { return }
+        adjustedLayouts[display] = nil
         workspaces.assignments[display] = id
         applyLayout()
+    }
+
+    /// Keeps the layout as it was changed on the desktop, under a name of its own.
+    @objc func saveAsNewLayout() {
+        guard let display = layoutDisplay else { return }
+        askForName("Save as New Layout", explanation: "Keeps the zones as they are on this display now.", placeholder: "Layout Name",
+                   isFree: { [weak self] in self?.layouts.nameAvailable($0) == true }) { [weak self] name in
+            guard let self else { return }
+            let layout = WindowLayout(id: UUID().uuidString, name: name, root: self.displayLayouts.layout(for: display).root)
+            self.layouts.update(layout, select: false)
+            self.adjustedLayouts[display] = nil
+            self.workspaces.assignments[display] = layout.id
+            self.applyLayout()
+        }
     }
 
     @objc func showLayoutEditor() {
@@ -112,7 +125,7 @@ extension MultiswayApp {
         drag.cancel()
         pointerMove.cancel()
         pointerResize.cancel()
-        let templates = layouts.layouts.map { $0.id == adjustedPresets[id]?.id ? selectedLayout : $0 }
+        let templates = layouts.layouts.map { $0.id == adjustedLayouts[id]?.id ? selectedLayout : $0 }
         let usable = WindowDisplay.appKitFrame(display.usableBounds)
         let canvas = CGRect(x: usable.minX - screen.frame.minX, y: screen.frame.maxY - usable.maxY,
                             width: usable.width, height: usable.height)
@@ -174,17 +187,9 @@ extension MultiswayApp {
             Self.layoutLog.notice("A step of a divider drag wasn't taken: the display has another layout by now")
             return
         }
-        // A divider dragged on the desktop changes the layout itself, as the zone editor would: a
-        // built-in layout becomes customized (Reset to Default in the editor brings the original back).
-        // It is saved when the drag ends (`finishLayoutDrag`) and survives a relaunch.
-        layouts.update(changed, select: false)
-        adjustedPresets[display] = nil
+        adjustedLayouts[display] = changed
+        // Saved when the drag ends (`finishLayoutDrag`).
         layoutSavePending = true
-        // Another display using the same layout has new zones too; its windows follow when the drag ends.
-        let current = displayLayouts
-        if WindowDisplay.connected.contains(where: { $0.id != display && current.layout(for: $0.id).id == changed.id }) {
-            layoutReflowPending = true
-        }
         // The tab bars and pills follow the zones during the drag; the refresh when it ends (blocked while a
         // divider is dragged) reads the stacks again.
         stackBar.follow(displayLayouts, displays: WindowDisplay.connected)
@@ -193,9 +198,9 @@ extension MultiswayApp {
     }
 }
 
-// Split a window out of its stack, and merge back (right-click on a tab). The split is a real layout
-// change, as a divider drag is: the window's zone keeps its key for the left or upper half, the new
-// half gets a new key, and the layout is saved at once.
+// Split a window out of its stack, and merge back (right-click on a tab). Like a divider drag, this changes the
+// layout of that display (`adjustedLayouts`): the window's zone keeps its key for the left or upper half, and the
+// new half gets a new key.
 extension MultiswayApp {
     /// The right-click menu of a tab: Split Right, Split Below, Merge Zones.
     func showTabMenu(for id: WindowID, in zone: ZoneID, view: NSView, at point: NSPoint) {
@@ -314,8 +319,7 @@ extension MultiswayApp {
     }
 
     /// Combines every zone on both sides of a divider into one (Merge Zones on its grip or on a
-    /// tab). The layout changes like a divider drag (a built-in layout becomes customized), and the windows of
-    /// all those zones become one stack in the remaining zone.
+    /// tab). The windows of all those zones become one stack in the remaining zone.
     func combineZones(display: String, divider: String) {
         let current = displayLayouts.layout(for: display)
         let busy = [dividers.isDragging ? "a divider is being dragged" : nil,
@@ -368,12 +372,10 @@ extension MultiswayApp {
         combineZones(display: parts[0], divider: parts[1])
     }
 
-    /// Writes a layout changed from the tabs into the library (a built-in layout becomes customized) and saves.
     private func commitLayoutChange(to new: WindowLayout, display: String) {
         dividers.hide()
         preview.clear()
-        layouts.update(new, select: false)
-        adjustedPresets[display] = nil
+        adjustedLayouts[display] = new
         persistLayouts()
         rebuildLayoutMenus()
     }

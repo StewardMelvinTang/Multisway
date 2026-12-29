@@ -185,6 +185,13 @@ extension MultiswayApp {
         settingsModel.displayID = layoutDisplay ?? ""
         settingsModel.zoneNames = displays.map { displayLayouts.layout(for: $0.id).zones.map(\.title) }
         layoutMenu.addItem(.separator())
+        // What was changed on the desktop goes when a layout is chosen, unless it is kept as one.
+        if !all.contains(selected) {
+            let save = NSMenuItem(title: "Save as New Layout…", action: #selector(saveAsNewLayout), keyEquivalent: "")
+            save.target = self
+            save.image = Self.menuSymbol("square.and.arrow.down")
+            layoutMenu.addItem(save)
+        }
         let edit = NSMenuItem(title: "Edit Layout…", action: #selector(showLayoutEditor), keyEquivalent: "")
         edit.target = self
         edit.image = Self.menuSymbol("rectangle.3.group")

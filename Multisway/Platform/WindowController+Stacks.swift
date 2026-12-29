@@ -966,7 +966,7 @@ extension WindowController {
 
     /// After the app has split `zone` (the window's zone keeps its key, `newZone` is the new half):
     /// moves the window into the new half, then re-places everything for the new layout (the windows
-    /// that stay shrink into their half; other displays using the same layout follow). One pass.
+    /// that stay shrink into their half). One pass.
     func splitOut(_ id: WindowID, from zone: ZoneID, into newZone: ZoneID, layout: DisplayLayouts,
                   displays: [WindowDisplay]) {
         let revision = displayState.withLock {

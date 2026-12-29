@@ -51,14 +51,14 @@ extension MultiswayApp {
 
     @objc func applyWorkspace(_ item: NSMenuItem) {
         guard let id = profileID(item), let profile = workspaces.profiles.first(where: { $0.id == id }) else { return }
-        adjustedPresets.removeAll()
+        adjustedLayouts.removeAll()
         workspaces.assignments = profile.assignments
         applyLayout()
     }
 
     @objc func saveWorkspace() {
         let assignments = workspaces.capturedAssignments(for: WindowDisplay.connected, fallback: WorkspaceLibrary.unassignedID)
-        promptForWorkspaceName(existing: nil) { [weak self] name in
+        askForWorkspaceName("Save Current Workspace") { [weak self] name in
             guard let self else { return }
             self.workspaces.profiles.append(WorkspaceProfile(name: name, assignments: assignments))
             self.persistWorkspaces()
@@ -68,7 +68,7 @@ extension MultiswayApp {
 
     @objc func renameWorkspace(_ item: NSMenuItem) {
         guard let id = profileID(item), let profile = workspaces.profiles.first(where: { $0.id == id }) else { return }
-        promptForWorkspaceName(existing: profile) { [weak self] name in
+        askForWorkspaceName("Rename Workspace", of: profile) { [weak self] name in
             guard let self, let index = self.workspaces.profiles.firstIndex(where: { $0.id == id }) else { return }
             self.workspaces.profiles[index].name = name
             self.persistWorkspaces()
@@ -92,30 +92,32 @@ extension MultiswayApp {
         }
     }
 
-    func promptForWorkspaceName(existing: WorkspaceProfile?, save: @escaping @MainActor @Sendable (String) -> Void) {
-        MainLoop.openAlert { [weak self] in self?.askForWorkspaceName(existing: existing, save: save) }
+    private func askForWorkspaceName(_ title: String, of profile: WorkspaceProfile? = nil, save: @escaping @MainActor @Sendable (String) -> Void) {
+        askForName(title, explanation: "A workspace saves layout assignments for your displays.", placeholder: "Workspace Name",
+                   name: profile?.name ?? "", isFree: { [weak self] in self?.workspaces.nameAvailable($0, excluding: profile?.id) == true }, save: save)
     }
 
-    private func askForWorkspaceName(existing: WorkspaceProfile?, save: (String) -> Void) {
-        let alert = NSAlert()
-        alert.messageText = existing == nil ? "Save Current Workspace" : "Rename Workspace"
-        alert.informativeText = "A workspace saves layout assignments for your displays."
-        let field = NSTextField(frame: CGRect(x: 0, y: 0, width: 250, height: 24))
-        field.placeholderString = "Workspace Name"
-        field.setAccessibilityLabel("Workspace Name")
-        field.stringValue = existing?.name ?? ""
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
-        NSApplication.shared.activate()
-        alert.window.initialFirstResponder = field
-        while alert.runModal() == .alertFirstButtonReturn {
-            let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if workspaces.nameAvailable(name, excluding: existing?.id) {
-                save(name)
-                return
+    /// Asks for a name until it gets one that is free, or the user cancels.
+    func askForName(_ title: String, explanation: String, placeholder: String, name: String = "",
+                    isFree: @escaping @MainActor @Sendable (String) -> Bool, save: @escaping @MainActor @Sendable (String) -> Void) {
+        MainLoop.openAlert {
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.informativeText = explanation
+            let field = NSTextField(frame: CGRect(x: 0, y: 0, width: 250, height: 24))
+            field.placeholderString = placeholder
+            field.setAccessibilityLabel(placeholder)
+            field.stringValue = name
+            alert.accessoryView = field
+            alert.addButton(withTitle: "Save")
+            alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+            NSApplication.shared.activate()
+            alert.window.initialFirstResponder = field
+            while alert.runModal() == .alertFirstButtonReturn {
+                let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                if isFree(name) { return save(name) }
+                alert.informativeText = "Enter a name that isn’t used yet."
             }
-            alert.informativeText = "Enter a unique workspace name."
         }
     }
 
