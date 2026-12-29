@@ -10,8 +10,9 @@ extension WindowController {
 
     func observe(_ window: Window) {
         // A size asked for before it was in a stack says nothing about it any more.
-        if let write = ownWrites[key(window)], ProcessInfo.processInfo.systemUptime - write.time > AskedSizes.memory {
-            ownWrites[key(window)] = nil
+        if let write = ownWrite(window), ProcessInfo.processInfo.systemUptime - write.time > AskedSizes.memory {
+            let key = key(window)
+            ownWrites.withLock { $0[key] = nil }
         }
         let context = Unmanaged.passUnretained(self).toOpaque()
         guard let observer = appObserver(for: window.pid) else { return }
@@ -126,6 +127,12 @@ extension WindowController {
 
     func reconcile(_ id: WindowID) -> CGRect? {
         guard displaysAreReady, let window = windows[id] else { return nil }
+        // Its app is still at work on it, or a divider drag is resizing it: it may trail its zone, or stay at its minimum while the line moves
+        // on past it. It is fitted and checked when the drag ends (`refitStacks`), which also moves the line
+        // back to where it fits. Until then it keeps its place in its stack, never out of rotation for it.
+        let isLeftToDrag = dragCatchUp.contains(id) && !movedByUser.contains(id) && !pendingRecovery.contains(id)
+            && ProcessInfo.processInfo.systemUptime - lastLinkedResize < Self.dragCatchUpLimit
+        if isLeftToDrag || appWork.has(key(window)) { return stacks.member(id).flatMap { $0.isResized ? nil : $0.frame } }
         switch frame(of: window, checkingParked: true) {
         case .frame(let observed):
             guard displaysAreReady else { return nil }
@@ -177,11 +184,6 @@ extension WindowController {
             }
             let byUser = movedByUser.contains(id)
             let wasAway = stacks.member(id)?.isAway == true
-            // A window a divider drag is resizing may trail its zone, or stay at its minimum while the line moves
-            // on past it: it is fitted and checked when the drag ends (`refitStacks`), which also moves the line
-            // back to where it fits. Until then it keeps its place in its stack, never out of rotation for it.
-            if dragCatchUp.contains(id), !byUser,
-               ProcessInfo.processInfo.systemUptime - lastLinkedResize < Self.dragCatchUpLimit { return wasResized ? nil : observed }
             let stored = stacks.member(id)?.frame
             let zone = stacks.zone(of: id)
             let place = zone.flatMap(zonePlace)
@@ -195,7 +197,7 @@ extension WindowController {
             // It stands where it was put, at a size it was asked for before the last one.
             if !wasResized, let zone, let place, !zone.isScreen, let stored, !stored.matchesWindowFrame(observed),
                stored.matchesWindowFrame(CGRect(origin: observed.origin, size: stored.size)),
-               ownWrites[key(window)]?.isBehind(at: observed.size, now: ProcessInfo.processInfo.systemUptime) == true {
+               ownWrite(window)?.isBehind(at: observed.size, now: ProcessInfo.processInfo.systemUptime) == true {
                 let target = fittedFrame(for: id, zone: stackFrame(zone, zoneFrame: place.frame, for: id), within: place.frame, on: place.display)
                 follow(id, to: target, from: observed.size, in: zone, zoneFrame: place.frame, on: place.display, minimumOnly: true)
                 return observed
@@ -230,7 +232,7 @@ extension WindowController {
             // is still answering Multisway's own move (an app that animates a zoom back into the zone passes through
             // larger frames, for up to `ownWriteGrace`): those frames used up the refits meant for a window that
             // really stays too large.
-            let justMoved = ownWrites[key(window)].map { ProcessInfo.processInfo.systemUptime - $0.time < Self.ownWriteGrace } ?? false
+            let justMoved = ownWrite(window).map { ProcessInfo.processInfo.systemUptime - $0.time < Self.ownWriteGrace } ?? false
             if outcome == .keptInZone, !(answered && justMoved), let zone, let place,
                StackFrames.overflows(observed, usable: place.display.usableBounds) {
                 let now = ProcessInfo.processInfo.systemUptime
@@ -317,16 +319,15 @@ extension WindowController {
         refusals[id] = nil
         restoreFrames[id] = nil
         zoneReturns[id] = nil
-        verifiedFrames[id] = nil
         unshown.remove(id)
         shrunk[id] = nil
-        dragCatchUp.remove(id)
+        endDragChecks(of: id)
         dragWatches[id] = nil
-        releaseWatches[id] = nil
-        dragFitRetries[id] = nil
+        dragMinimums[id] = nil
         limitHoldLogged[id] = nil
         guard let window = windows.removeValue(forKey: id) else { return }
         following[key(window)] = nil
+        takeOver(window, waits: false)
         notifyStackChanged()
         guard let observer = observers[window.pid] else { return }
         if windows.values.contains(where: { $0.pid == window.pid }) || window.pid == watchedApp {

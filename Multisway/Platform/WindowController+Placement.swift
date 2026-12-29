@@ -54,6 +54,7 @@ extension WindowController {
         }
         stacks.place(id, in: region.id, frame: placed ?? readFrame(of: focused, timeout: 0.1) ?? target, restoreSize: restoreSize)
         pendingRecovery.remove(id)
+        endDragChecks(of: id)
         adoptLooseWindows(in: region, keeping: id)
         if placed == nil {
             // Its app is slow, or keeps a size of its own (usually a smallest size larger than the zone). Either way it is in
@@ -121,15 +122,15 @@ extension WindowController {
         }
     }
 
-    /// One step of a divider drag (the grip, or a window's own edge with `nativeSource`). It never waits for a
-    /// window: the window in front of each zone is asked for its new frame and the step goes on, so the line
-    /// and the windows keep up with the pointer however slow an app is (an Electron or Chromium window may
-    /// take half a second). Hidden members that would stick out of a shrinking zone are asked too. Every member
-    /// is fitted, and checked, once when the drag ends (`dragCatchUp`, `refitStacks`). A window that stays at
+    /// One step of a divider drag (the grip, or a window's own edge with `nativeSource`). It waits for no window: each one gets its new
+    /// frame as soon as its app is free (`resize`), so the line follows the pointer however slow an app is, and every window
+    /// follows as closely as its own app can. The hidden members of a shrinking zone would stick out, so they are resized too, now and then
+    /// (`StackFrames.tucked`). Every member is fitted, and checked, once when the drag ends (`dragCatchUp`, `refitStacks`). A window that stays at
     /// one size while asked for less, for longer than that window takes to answer (`DragSizeWatch`), is at its
     /// minimum: that is learned, and the divider goes back to where the window fits.
-    func applyLinkedResize(from previous: DisplayLayouts, to layout: DisplayLayouts,
-                           displays: [WindowDisplay], revision: Int, nativeSource: WindowID? = nil) -> LinkedResize {
+    /// - Parameter isOver: no more steps follow, so the hidden members go to their exact place at once.
+    func applyLinkedResize(from previous: DisplayLayouts, to layout: DisplayLayouts, displays: [WindowDisplay], revision: Int,
+                           nativeSource: WindowID? = nil, isOver: Bool = false) -> LinkedResize {
         commandDisplayRevision = revision
         func failed(_ why: String) -> LinkedResize {
             log.notice("Divider: step not applied: \(why, privacy: .public)")
@@ -141,15 +142,16 @@ extension WindowController {
         }
         guard displaysAreCurrent else { return failed("displays changed while the windows were put back to the previous layout") }
         focusGeneration += 1
-        defer { lastLinkedResize = ProcessInfo.processInfo.systemUptime }
-        typealias Change = (zone: ZoneID, id: WindowID, window: Window, original: CGRect, target: CGRect, room: CGRect)
-        var shrinking: [Change] = []
+        let now = ProcessInfo.processInfo.systemUptime
+        defer { lastLinkedResize = now }
+        dragPace.step(at: now)
+        typealias Change = (zone: ZoneID, id: WindowID, window: Window, target: CGRect, room: CGRect)
         var growing: [Change] = []
-        var hiddenShrinks: [Change] = []
-        var asked: [(zone: ZoneID, id: WindowID, frame: CGRect)] = []
+        var shrinking: [Change] = []
+        var hidden: [Change] = []
+        var maximized: [Change] = []
         var deferred: Set<WindowID> = []
         var nativeFrame: (zone: ZoneID, id: WindowID, frame: CGRect)?
-        let now = ProcessInfo.processInfo.systemUptime
         for display in displays {
             let old = previous.layout(for: display.id)
             let new = layout.layout(for: display.id)
@@ -162,7 +164,6 @@ extension WindowController {
                 let shownID = stacks.selectedWindow(in: zone).flatMap { id in shown.contains { $0.id == id } ? id : nil }
                     ?? shown.first?.id
                 for member in stacks.members(in: zone) {
-                    guard displaysAreCurrent else { return failed("displays changed while reading the windows") }
                     guard let window = windows[member.id] else { continue }
                     if member.id == nativeSource {
                         nativeFrame = (zone, member.id, stackFrame(zone, zoneFrame: region.frame))
@@ -175,87 +176,160 @@ extension WindowController {
                     // A window that keeps its own size is asked for that size, not for the zone's.
                     let target = fittedFrame(for: member.id, zone: stackFrame(zone, zoneFrame: region.frame),
                                              within: region.frame, on: display)
+                    // Maximized since: it stays so, and comes back to where its zone is then.
+                    if let asked = maximizedAt(window, zone: region.frame, on: display) {
+                        if MaximizedStacks.fillsScreen(member.frame, usable: display.usableBounds) { continue }
+                        if now - asked < Self.ownWriteGrace {
+                            maximized.append((zone, member.id, window, target, display.usableBounds))
+                            continue
+                        }
+                    }
                     dragCatchUp.insert(member.id)
                     dragFitRetries[member.id] = nil
                     following[key(window)] = nil
                     if member.id != shownID {
-                        if target.width < member.frame.width - 0.5 || target.height < member.frame.height - 0.5, !isBusy(window) {
-                            hiddenShrinks.append((zone, member.id, window, member.frame, target, display.usableBounds))
+                        // Nobody sees it, unless it sticks out.
+                        if let tucked = StackFrames.tucked(askedFrames[key(window)] ?? member.frame, into: target, least: limit(for: member.id)?.minimum ?? .zero) {
+                            hidden.append((zone, member.id, window, isOver ? target : tucked, display.usableBounds))
                         }
                         continue
                     }
-                    // Where it is now, read briefly; a slow app is taken to be where it was last asked to be.
-                    let read = readFrame(of: window, timeout: 0.03)
-                    let current = read ?? member.frame
-                    // Seen below a minimum learned earlier (a stall taken for one, or the app relaxed it): lowered.
-                    if let read { lowerMinimum(member.id, toAtMost: read.size) }
-                    var watch = dragWatches[member.id] ?? DragSizeWatch(size: current.size, at: now)
-                    let wait = watch.wait(at: now)
-                    if let minimum = watch.observe(current.size, asked: target.size, at: now) {
-                        watch.restart(size: current.size, at: now)
+                    if let minimum = dragMinimums.removeValue(forKey: member.id), var watch = dragWatches[member.id] {
+                        let wait = watch.wait(at: now)
+                        log.notice("Divider: pid \(window.pid, privacy: .public)'s window stayed at \(Int(watch.size.width), privacy: .public)x\(Int(watch.size.height), privacy: .public) while asked for less for \(String(format: "%.1f", wait), privacy: .public) s\(wait < DragSizeWatch.confirm ? " (it answers within \(Int(wait / DragSizeWatch.margin * 1000)) ms)" : "", privacy: .public): taken as its minimum, the divider goes back to where it fits")
+                        watch.restart(size: watch.size, at: now)
                         dragWatches[member.id] = watch
                         learnMinimum(member.id, minimum)
-                        log.notice("Divider: pid \(window.pid, privacy: .public)'s window stayed at \(Int(current.width), privacy: .public)x\(Int(current.height), privacy: .public) while asked for less for \(String(format: "%.1f", wait), privacy: .public) s\(wait < DragSizeWatch.confirm ? " (it answers within \(Int(wait / DragSizeWatch.margin * 1000)) ms)" : "", privacy: .public): taken as its minimum, the divider goes back to where it fits")
                         return .refused
                     }
-                    dragWatches[member.id] = watch
                     dragFront.insert(member.id)
-                    asked.append((zone, member.id, target))
-                    // Still busy with the last step: this one is left out.
-                    if read == nil, isUnanswered(window) { continue }
-                    if current.matchesWindowFrame(target, tolerance: 0.5) { continue }
-                    let change: Change = (zone, member.id, window, current, target, display.usableBounds)
-                    if target.width < current.width - 0.5 || target.height < current.height - 0.5 {
-                        shrinking.append(change)
-                    } else {
-                        growing.append(change)
-                    }
+                    dragPace.note(member.id, pid: window.pid, isNew: false, at: now)
+                    let change: Change = (zone, member.id, window, target, display.usableBounds)
+                    let shrinks = target.width < member.frame.width - 0.5 || target.height < member.frame.height - 0.5
+                    if shrinks { shrinking.append(change) } else { growing.append(change) }
                 }
-            }
-        }
-
-        // Order matters for what the eye sees. Windows that grow go first, and each window is written so
-        // that it overlaps a neighbour for a moment instead of pulling away from it: a shrinking window is
-        // moved before it is resized, and a growing one is resized before it is moved. Shrinking first, or
-        // resizing a shrinking window before moving it, opens a strip of desktop on every step.
-        // One exception: macOS will not let a window grow past the edge of the screen, so a growing
-        // window that has no room to grow in place is moved first. Hidden members come last.
-        let writes = growing + shrinking + hiddenShrinks
-        for (index, change) in writes.enumerated() {
-            guard displaysAreCurrent, permissionAvailable() else { return failed("displays changed or permission lost while writing") }
-            let grows = index < growing.count
-            // Nobody sees a hidden one: the others don't wait for it.
-            if index >= growing.count + shrinking.count { _ = AXUIElementSetMessagingTimeout(change.window.element, 0.02) }
-            let moves = abs(change.original.minX - change.target.minX) > 0.5 || abs(change.original.minY - change.target.minY) > 0.5
-            let resizes = abs(change.original.width - change.target.width) > 0.5 || abs(change.original.height - change.target.height) > 0.5
-            let grownInPlace = CGRect(origin: change.original.origin, size: change.target.size)
-            // Moved first at its old size, a shrinking window whose top or left edge goes towards the
-            // screen's edge would reach past it, which macOS doesn't allow. Such a window is resized in place first.
-            let movedFirst = CGRect(origin: change.target.origin, size: change.original.size)
-            let room = change.room.insetBy(dx: -1, dy: -1)
-            if grows ? room.contains(grownInPlace) : !room.contains(movedFirst) {
-                if resizes { _ = setSize(change.target.size, of: change.window) }
-                if moves { _ = setPosition(change.target.origin, of: change.window) }
-            } else {
-                if moves { _ = setPosition(change.target.origin, of: change.window) }
-                if resizes { _ = setSize(change.target.size, of: change.window) }
             }
         }
 
         // A display notification may arrive on another thread. Publish the accepted layout
         // and its member frames together before display recovery can observe this sample.
-        guard displayState.withLock({ [asked, deferred, nativeFrame] state in
+        guard displayState.withLock({ [placed = growing + shrinking + maximized, deferred, nativeFrame] state in
             guard state.revision == revision && state.ready else { return false }
             // The frames asked for, not yet seen: the frame each was placed at (Part 38's measure) stays.
-            for result in asked { stacks.updateFrame(of: result.id, in: result.zone, to: result.frame, keepingPlaced: true) }
+            for change in placed { stacks.updateFrame(of: change.id, in: change.zone, to: change.target, keepingPlaced: true) }
             if let nativeFrame { stacks.updateFrame(of: nativeFrame.id, in: nativeFrame.zone, to: nativeFrame.frame) }
             pendingRecovery.formUnion(deferred)
             settledLayouts = layout
             return true
         }) else { return failed("displays changed before the step was published") }
+        // Windows that grow go first, so that windows of one app overlap for a moment instead of leaving a strip of desktop between them.
+        for change in growing + shrinking {
+            resize(change.window, to: change.target, in: change.room) { size, _, time in
+                self.noteDragSize(change.id, size, asked: change.target.size, at: time)
+            }
+        }
+        for change in hidden { resize(change.window, to: change.target, in: isOver ? change.room : nil, behind: true) }
         report(nil)
         notifyStackChanged()
         return .applied
+    }
+
+    /// Gives a window the frame it should have by now, while the user drags a line, an edge or the window itself. Nobody waits for it: it
+    /// gets there as soon as its app is free, and what was wanted of it before that is left out (`AppWork`).
+    /// - Parameters:
+    ///   - room: the usable area of its display. Nil for a window nobody sees now: it may reach past the edge for a while.
+    ///   - behind: another window of its stack lies in front of it.
+    ///   - mayGoUp: see `sendFrame`.
+    ///   - seen: called on the window queue, with the size it had until it got this one, whether its app was too busy to say so for a
+    ///     while, and when that was.
+    func resize(_ window: Window, to target: CGRect, in room: CGRect?, behind: Bool = false, mayGoUp: Bool = false,
+                seen: (@Sendable (_ size: CGSize, _ wasSilent: Bool, _ time: TimeInterval) -> Void)? = nil) {
+        let revision = commandDisplayRevision
+        // Whoever places a window takes over from what it was asked before.
+        following[key(window)] = nil
+        askedFrames[key(window)] = target
+        appWork.want(of: key(window), behind: behind) { frame, wasSilent, isWanted in
+            if seen != nil || wasSilent {
+                let now = ProcessInfo.processInfo.systemUptime
+                self.queue.async {
+                    // How long it kept its size while its app was busy with something else says nothing.
+                    if wasSilent, let id = self.id(for: window) {
+                        self.dragWatches[id]?.restart(size: frame.size, at: now)
+                        self.releaseWatches[id]?.restart(size: frame.size, at: now)
+                    }
+                    seen?(frame.size, wasSilent, now)
+                }
+            }
+            return self.sendFrame(target, to: window, from: frame, in: room, mayGoUp: mayGoUp) {
+                isWanted() && self.displayState.withLock { $0.revision == revision } && self.permissionAvailable()
+            }
+        }
+    }
+
+    /// Asks a window that is at `frame` for `target`, as long as `mayGoOn`. False when it can't go all the way before it has its new size.
+    ///
+    /// The order matters for what the eye sees: a window overlaps its neighbour for a moment instead of pulling away from it. One that
+    /// shrinks is moved before it is resized, one that grows is resized before it is moved. Unless it would reach past the edge of the usable
+    /// area (`room`) meanwhile: macOS lets no window grow there, and one that shrinks gets its new size first.
+    /// - Parameters:
+    ///   - mayGoUp: one that reaches past the lower edge already goes up to get its new height. Otherwise it stays: it may just be higher than
+    ///     its zone, and nobody knows yet.
+    ///   - patience: how long its app has to say what it made of the new size.
+    func sendFrame(_ target: CGRect, to window: Window, from frame: CGRect, in room: CGRect?, mayGoUp: Bool = false, patience: Float = 0.25,
+                   while mayGoOn: () -> Bool) -> Bool {
+        var origin = frame.origin
+        func isAt(_ place: CGPoint) -> Bool { abs(origin.x - place.x) <= 0.5 && abs(origin.y - place.y) <= 0.5 }
+        func move(to place: CGPoint) {
+            guard !isAt(place), mayGoOn() else { return }
+            _ = sendPosition(place, to: window)
+            origin = place
+        }
+        func size() {
+            // Also when it has the size: another one asked for just before may still be on its way, and would come after this.
+            guard abs(frame.width - target.width) > 0.5 || abs(frame.height - target.height) > 0.5 || mayStillLeave(target.size, window),
+                  mayGoOn() else { return }
+            _ = sendSize(target.size, to: window)
+        }
+        /// Browser windows take no smaller height while they reach past the lower edge. So one that would, with the height it has, goes down
+        /// as far as it fits, and the rest of the way with its new size.
+        func place(whileAt frame: CGRect) -> CGPoint {
+            guard let room else { return target.origin }
+            let below = CGRect(x: -100_000, y: room.minY, width: 200_000, height: room.height)
+            guard let inside = StackFrames.stagingOrigin(observed: frame, target: target, usable: below) else { return target.origin }
+            return CGPoint(x: inside.x, y: mayGoUp ? inside.y : max(inside.y, min(frame.minY, target.minY)))
+        }
+        let first = place(whileAt: frame)
+        if first != target.origin {
+            move(to: first)
+            size()
+            if mayGoOn(), case .frame(let now) = Self.frame(of: window.element, timeout: patience) { move(to: place(whileAt: now)) }
+            return isAt(target.origin)
+        }
+        let grows = target.width >= frame.width - 0.5 && target.height >= frame.height - 0.5
+        let isSizedFirst = room.map { room in
+            let room = room.insetBy(dx: -1, dy: -1)
+            return grows ? room.contains(CGRect(origin: frame.origin, size: target.size))
+                         : !room.contains(CGRect(origin: target.origin, size: frame.size))
+        } ?? true
+        if isSizedFirst { size() }
+        move(to: target.origin)
+        if !isSizedFirst { size() }
+        return true
+    }
+
+    /// A window in front of its zone had `size` when it got `asked`, during a drag. Whether that means it is at its minimum is up to the next
+    /// step, or to the check when the drag ends.
+    private func noteDragSize(_ id: WindowID, _ size: CGSize, asked: CGSize, at time: TimeInterval) {
+        guard let window = windows[id] else { return }
+        let isNew = asked != dragWatches[id]?.lastAsked && (abs(size.width - asked.width) > 0.5 || abs(size.height - asked.height) > 0.5)
+        dragPace.note(id, pid: window.pid, isNew: isNew, at: time)
+        // Seen below a minimum learned earlier (a stall taken for one, or the app relaxed it): lowered.
+        lowerMinimum(id, toAtMost: size)
+        var watch = dragWatches[id] ?? DragSizeWatch(size: size, at: time)
+        let minimum = watch.observe(size, asked: asked, at: time)
+        dragWatches[id] = watch
+        // Once the line is let go, that is up to the check.
+        dragMinimums[id] = dragStepRequests.withLock { $0 } == releasedSteps ? nil : minimum
     }
 
     /// - Parameters:
@@ -263,10 +337,10 @@ extension WindowController {
     ///     so everything comes out as if it had been worked off. The windows only go where the newest one wants them.
     ///   - summary: log one line for this pass (a display recovery): the usable area used and what each window did.
     func reflow(_ layout: DisplayLayouts, displays: [WindowDisplay], all: Bool = false,
-                        pendingOnly: Bool = false, pid: pid_t? = nil, request: Int? = nil, summary: Bool = false) {
+                        pendingOnly: Bool = false, pid: pid_t? = nil, request: LayoutRequest? = nil, summary: Bool = false) {
         guard let primary = displays.first, displaysAreCurrent else { return }
         /// Another layout has been chosen since. It places every window.
-        var isOvertaken: Bool { request.map { number in layoutRequests.withLock { $0 != number } } ?? false }
+        var isOvertaken: Bool { request.map { request in layoutRequests.withLock { $0 != request.number } } ?? false }
         // After an interrupted recovery, member frames and `settledDisplays` no longer agree: place them all.
         let everyWindow = all || (!pendingOnly && reflowInterrupted)
         var placedCount = 0, inPlace = 0, followed = 0, waiting = 0
@@ -305,9 +379,14 @@ extension WindowController {
         }.sorted { first, second in
             (stacks.selectedWindow(in: first.0) == first.1.id) && (stacks.selectedWindow(in: second.0) != second.1.id)
         }
+        if request != nil { layoutPace = nil }
+        let fronts = Set(stacks.occupiedZones.compactMap(stacks.selectedWindow))
         // Apps that didn't answer when a layout was chosen. The other windows don't wait for them twice.
         var busy: Set<pid_t> = []
         for (source, member) in placements {
+            if let request, layoutPace == nil, !fronts.contains(member.id) {
+                layoutPace = LayoutPace(began: request.time, fronts: fronts, frontsAsked: ProcessInfo.processInfo.systemUptime)
+            }
             guard displaysAreCurrent, !isOvertaken else { return }
             guard let window = windows[member.id], pid == nil || window.pid == pid,
                   dragTarget?.window.matches(window) != true,
@@ -384,8 +463,7 @@ extension WindowController {
                 waiting += 1
                 continue
             }
-            // Placed anew: what a drag left to check about it is over.
-            dragCatchUp.remove(member.id)
+            endDragChecks(of: member.id)
             // Asked once, and nobody waits for it: a window that isn't there yet is followed.
             let current = observed.flatMap { ask(window, from: $0, for: target, on: destination) }
             guard displaysAreCurrent else { return }
@@ -411,6 +489,12 @@ extension WindowController {
         if !pendingOnly {
             settledDisplays = displays
             reflowInterrupted = false
+        }
+        if let request {
+            let now = ProcessInfo.processInfo.systemUptime
+            layoutPace = layoutPace ?? LayoutPace(began: request.time, fronts: fronts, frontsAsked: now)
+            layoutPace?.all = (Set(placements.map(\.1.id)), now)
+            noteLayoutPace()
         }
         if changed { notifyStackChanged() }
     }

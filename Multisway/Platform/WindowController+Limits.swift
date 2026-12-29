@@ -122,10 +122,10 @@ extension WindowController {
     /// window in front found to be at its minimum).
     func feasibleFraction(_ requested: Double, display: String, divider: String, from previous: DisplayLayouts,
                           displays: [WindowDisplay], including: Set<WindowID> = []) -> Double {
-        guard let screen = displays.first(where: { $0.id == display }),
-              let current = dividerFraction(display: display, divider: divider, in: previous, displays: displays)
-        else { return requested }
         let layout = previous.layout(for: display)
+        guard let screen = displays.first(where: { $0.id == display }),
+              let line = layout.geometry(in: screen.usableBounds).dividers.first(where: { $0.id == divider }) else { return requested }
+        let current = line.fraction
         var constrained: [(zone: ZoneID, id: WindowID, limit: SizeLimit)] = []
         for zone in stacks.occupiedZones where zone.display == display {
             guard let zoneFrame = layout.region(zone, in: screen.usableBounds)?.frame else { continue }
@@ -141,8 +141,10 @@ extension WindowController {
         func fits(_ item: (zone: ZoneID, id: WindowID, limit: SizeLimit), _ candidate: WindowLayout) -> Bool {
             guard let zoneFrame = candidate.region(item.zone, in: screen.usableBounds)?.frame else { return true }
             let size = stackFrame(item.zone, zoneFrame: zoneFrame).size
-            return size.width >= item.limit.minimum.width - 1 && size.height >= item.limit.minimum.height - 1
-                && size.width <= item.limit.maximum.width + 1 && size.height <= item.limit.maximum.height + 1
+            // The line changes one of the two only. In the other one a window can be too large for its zone wherever the line is.
+            return line.axis == .columns
+                ? size.width >= item.limit.minimum.width - 1 && size.width <= item.limit.maximum.width + 1
+                : size.height >= item.limit.minimum.height - 1 && size.height <= item.limit.maximum.height + 1
         }
         /// The layout with the divider at `fraction` (the current layout at the current fraction, where
         /// `resizing` has nothing to change).

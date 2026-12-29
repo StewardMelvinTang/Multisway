@@ -20,6 +20,11 @@ extension WindowController {
         stackSaveScheduled = true
         queue.asyncAfter(deadline: .now() + 1.5) {
             self.stackSaveScheduled = false
+            // It asks every stacked window. While one is resized the apps are busy, and the drag would wait for each of them.
+            if ProcessInfo.processInfo.systemUptime - self.lastLinkedResize < 0.5 || self.pointerResize != nil {
+                self.scheduleStackSave()
+                return
+            }
             self.saveStacks()
         }
     }
@@ -63,7 +68,7 @@ extension WindowController {
             for member in members {
                 guard let window = self.windows[member.id] else { continue }
                 _ = AXUIElementSetMessagingTimeout(window.element, 0.05)
-                let frame = readFrame(of: window, timeout: 0.05) ?? member.frame
+                let frame = appWork.has(key(window)) ? member.frame : readFrame(of: window, timeout: 0.05) ?? member.frame
                 candidates.append(onScreen.filter { $0.pid == window.pid && $0.frame.matchesWindowFrame(frame) }.map(\.number))
                 slots.append((result.count, saved.count))
                 if member.id == selected { selectedIndex = saved.count }

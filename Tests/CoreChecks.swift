@@ -43,6 +43,7 @@ struct CoreChecks {
         checkMembersElsewhere()
         checkEventTapOrder()
         checkDragSizeWatch()
+        checkAppWork()
         checkTouchPill()
         checkDisplayLayouts()
         checkAudioOwners()
@@ -978,6 +979,22 @@ struct CoreChecks {
         // The pointer at the zone's own top edge (on the strip) is not the window's edge.
         precondition(rows.sharedEdge(at: CGPoint(x: lowerWindow.midX, y: lowerZone.minY - 1), of: lowerWindow,
                                      zone: ["lower"], in: bounds, inset: bar) == nil)
+
+        // A window behind the one in front, while a line is dragged. Inside its room it is left alone, whatever its size.
+        let room = CGRect(x: 800, y: 100, width: 600, height: 900)
+        precondition(StackFrames.tucked(room, into: room, least: .zero) == nil)
+        precondition(StackFrames.tucked(CGRect(x: 900, y: 100, width: 500, height: 900), into: room, least: .zero) == nil)
+        // Its left side has to come in: that side goes a sixth further, and there is time until it sticks out again.
+        let tucked = StackFrames.tucked(CGRect(x: 790, y: 100, width: 610, height: 900), into: room, least: .zero)!
+        precondition(tucked == CGRect(x: 900, y: 100, width: 500, height: 900))
+        precondition(StackFrames.tucked(tucked, into: CGRect(x: 895, y: 100, width: 505, height: 900), least: .zero) == nil)
+        precondition(StackFrames.tucked(tucked, into: CGRect(x: 920, y: 100, width: 480, height: 900), least: .zero) == CGRect(x: 1000, y: 100, width: 400, height: 900))
+        // The bottom, and a corner.
+        precondition(StackFrames.tucked(CGRect(x: 800, y: 100, width: 600, height: 940), into: room, least: .zero) == CGRect(x: 800, y: 100, width: 600, height: 750))
+        precondition(StackFrames.tucked(CGRect(x: 780, y: 60, width: 620, height: 940), into: room, least: .zero) == CGRect(x: 900, y: 250, width: 500, height: 750))
+        // Not below the smallest size it is known to have.
+        precondition(StackFrames.tucked(CGRect(x: 790, y: 100, width: 610, height: 900), into: room, least: CGSize(width: 560, height: 0)) == CGRect(x: 840, y: 100, width: 560, height: 900))
+        precondition(StackFrames.tucked(CGRect(x: 790, y: 100, width: 610, height: 900), into: room, least: CGSize(width: 700, height: 0)) == room)
     }
 
     static func checkScreenLock() {
@@ -1348,6 +1365,131 @@ struct CoreChecks {
         precondition(gate.request(at: 13.7))
         precondition(!gate.request(at: 14))
         precondition(gate.request(at: 14.4))
+    }
+
+    /// What waits for an app: the newest of each window, those in front first, and nothing any more once someone else has the window.
+    static func checkAppWork() {
+        struct Window: AppWindow {
+            let pid: pid_t, number: Int
+        }
+        final class Notes: @unchecked Sendable {
+            private let lock = NSLock()
+            private var all: [String] = []
+            func add(_ note: String) { lock.withLock { all.append(note) } }
+            /// What has been noted since the last time, once there is so much of it.
+            func next(_ count: Int) -> [String] {
+                let end = Date().addingTimeInterval(5)
+                while lock.withLock({ all.count }) < count, Date() < end { usleep(500) }
+                usleep(20_000)
+                return lock.withLock { defer { all.removeAll() }; return all }
+            }
+        }
+        let notes = Notes(), free = DispatchSemaphore(value: 0), awake = DispatchSemaphore(value: 0)
+        // The first app answers when it is free, the third is too busy, the fourth has no such window, and the fifth sleeps for a while.
+        let work = AppWork<Window> { window in
+            switch window.pid {
+            case 1: free.wait(); return .frame(.zero)
+            case 3: notes.add("asked"); return window.number < 2 ? .frame(.zero) : .none
+            case 4: return .gone
+            case 5: return awake.wait(timeout: .now() + 0.005) == .success ? .frame(.zero) : .none
+            default: return .frame(CGRect(x: 1, y: 2, width: 3, height: 4))
+            }
+        }
+        func want(_ window: Window, _ name: String, behind: Bool = false) {
+            work.want(of: window, behind: behind) { _, _, _ in notes.add(name); return true }
+        }
+        let front = Window(pid: 1, number: 1), neighbour = Window(pid: 1, number: 2), behind = Window(pid: 1, number: 3)
+        let elsewhere = Window(pid: 2, number: 1)
+
+        // While an app is busy only the newest of each window is kept, and other apps go on.
+        want(front, "front 1")
+        want(behind, "behind 1", behind: true)
+        for step in 2...9 { want(front, "front \(step)"); want(behind, "behind \(step)", behind: true) }
+        want(neighbour, "neighbour")
+        work.want(of: elsewhere) { frame, _, _ in notes.add("elsewhere at \(Int(frame.minX))"); return true }
+        precondition(notes.next(1) == ["elsewhere at 1"] && work.has(front) && !work.has(elsewhere))
+        for _ in 0..<3 { free.signal() }
+        precondition(notes.next(3) == ["front 9", "neighbour", "behind 9"] && !work.has(front) && !work.has(behind))
+
+        // A window in front that wants one size after the other leaves the others their turn: each in front, then one behind.
+        @Sendable func again(_ left: Int) {
+            work.want(of: front) { _, _, isWanted in
+                notes.add("front")
+                if left > 1 { again(left - 1) }
+                // The next one doesn't break off what is under way.
+                precondition(isWanted())
+                return true
+            }
+        }
+        again(4)
+        want(neighbour, "neighbour")
+        want(behind, "behind", behind: true)
+        want(Window(pid: 1, number: 4), "last", behind: true)
+        for _ in 0..<7 { free.signal() }
+        precondition(notes.next(7) == ["front", "neighbour", "behind", "front", "last", "front", "front"])
+
+        // Whoever takes a window over waits for what is under way, and nothing comes after that.
+        let begun = DispatchSemaphore(value: 0), goOn = DispatchSemaphore(value: 0)
+        work.want(of: elsewhere) { _, _, isWanted in
+            notes.add("moved")
+            begun.signal()
+            goOn.wait()
+            if isWanted() { notes.add("resized") }
+            notes.add("over")
+            return true
+        }
+        begun.wait()
+        work.drop(elsewhere)
+        precondition(!work.has(elsewhere) && notes.next(1) == ["moved"])
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { goOn.signal() }
+        work.stop(elsewhere)
+        precondition(notes.next(1) == ["over"])
+        // Not begun yet: it never does.
+        want(front, "front")
+        want(neighbour, "neighbour")
+        work.drop(neighbour)
+        work.drop(front)
+        for _ in 0..<2 { free.signal() }
+        precondition(notes.next(1).isEmpty)
+
+        // An app that doesn't answer is asked again, as long as something is wanted. For a window that is gone nothing is.
+        let slow = Window(pid: 3, number: 2), gone = Window(pid: 4, number: 1)
+        want(slow, "slow")
+        want(gone, "gone")
+        precondition(notes.next(3).allSatisfy { $0 == "asked" } && work.has(slow) && !work.has(gone))
+        work.stop(slow)
+        _ = notes.next(0)
+        precondition(notes.next(0).isEmpty)
+        want(slow, "slow")
+        work.forget(3)
+        _ = notes.next(0)
+        precondition(notes.next(0).isEmpty && !work.has(slow))
+
+        // A window that isn't there yet is looked at again until it is. Its app has nothing to do for it meanwhile.
+        let late = Window(pid: 2, number: 2)
+        final class Looks: @unchecked Sendable { var left = 3 }
+        let looks = Looks()
+        work.want(of: late) { _, _, _ in
+            notes.add("look")
+            looks.left -= 1
+            return looks.left == 0
+        }
+        precondition(notes.next(3) == ["look", "look", "look"] && !work.has(late))
+        // Not once something else is wanted of it, or someone else has it.
+        for isTaken in [false, true] {
+            work.want(of: late) { _, _, _ in notes.add("look"); return false }
+            precondition(notes.next(1) == ["look"] && work.has(late) && !work.isAtWork(on: late))
+            if isTaken { work.stop(late) } else { want(late, "something else") }
+            usleep(80_000)
+            precondition(notes.next(0) == (isTaken ? [] : ["something else"]) && !work.has(late))
+        }
+
+        // A size read when an app wakes up says nothing about the time before. The next one does.
+        for name in ["woke up", "awake"] {
+            work.want(of: Window(pid: 5, number: 1)) { _, wasSilent, _ in notes.add("\(name) \(wasSilent)"); return true }
+            if name == "awake" { awake.signal() } else { usleep(30_000); awake.signal() }
+            precondition(notes.next(1) == ["\(name) \(name == "woke up")"])
+        }
     }
 
     static func checkDragSizeWatch() {

@@ -52,7 +52,7 @@ extension WindowController {
     }
 
     /// Follows a stacked window the user has just resized.
-    func follow(_ window: Window, to target: CGRect, from before: CGSize, resized: FollowedWindow.Resized, place: FollowedWindow.Place) {
+    func follow(_ window: Window, to target: CGRect, from before: CGSize?, resized: FollowedWindow.Resized, place: FollowedWindow.Place) {
         follow(window, to: target, from: before, zone: nil, on: nil, resized: resized, place: place)
     }
 
@@ -63,21 +63,23 @@ extension WindowController {
     }
 
     /// Follows a window that isn't in a stack.
-    func follow(_ window: Window, to target: CGRect, from before: CGSize) {
+    func follow(_ window: Window, to target: CGRect, from before: CGSize?) {
         follow(window, to: target, from: before, zone: nil, on: nil, place: nil)
     }
 
     private func follow(_ window: Window, to target: CGRect, from before: CGSize?, wasInside: Bool = false, zone: CGRect?, on display: WindowDisplay?,
                         resized: FollowedWindow.Resized? = nil, place: FollowedWindow.Place?) {
+        // What it was to get before is over, also when its app hasn't come to it yet.
+        takeOver(window, waits: false)
         var settable = DarwinBoolean(true)
         // An app that was too busy to say where the window is isn't asked this either. The others would wait for it.
         let answer = before == nil ? .cannotComplete : AXUIElementIsAttributeSettable(window.element, kAXSizeAttribute as CFString, &settable)
         let now = ProcessInfo.processInfo.systemUptime
         let landing = Landing(target: target, zone: zone, display: display, before: before,
                               isResizable: answer != .success || settable.boolValue,
-                              isUnsure: before == nil || gliding[window.pid]?.mayGlide == true || isUnanswered(window),
+                              isUnsure: before == nil || mayGlide(window.pid) || isUnanswered(window),
                               wasInside: wasInside, isKnownToKeep: before.map { isKnownToKeep($0, askedFor: target.size, place?.id) } ?? false,
-                              mayLag: ownWrites[key(window)]?.hasOthers(than: target.size, at: now) == true, at: now)
+                              mayLag: ownWrite(window)?.hasOthers(than: target.size, at: now) == true, at: now)
         let followed = FollowedWindow(window: window, place: place, revision: commandDisplayRevision, landing: landing, resized: resized)
         following[key(window)] = followed
         look(at: followed, after: 0.04)
@@ -135,6 +137,7 @@ extension WindowController {
             return
         }
         let isEarlier = observed.map { isEarlierAnswer($0.size, of: window, than: followed.landing.target.size) } ?? false
+        if let observed, observed != followed.landing.last, let place = followed.place { layoutPace?.changed[place.id] = now }
         var verdict = followed.landing.look(observed, isEarlier: isEarlier, at: now)
         if let observed, case .onItsWay = verdict, let watch = followed.resized?.watch, watch.wait(at: now) < DragSizeWatch.confirm,
            followed.resized?.watch.observe(observed.size, asked: followed.landing.target.size, at: now, rest: .infinity) != nil {
@@ -160,7 +163,7 @@ extension WindowController {
             look(at: followed, after: 0.08)
         case .landed:
             following[key] = nil
-            if followed.landing.hasAnswered { ownWrites[key]?.arrived() }
+            if followed.landing.hasAnswered { noteArrival(window) }
             guard let place = followed.place else { return }
             if let resized = followed.resized { return finish(resized, place, at: followed.landing.target) }
             refitIfWantedElsewhere(place)
@@ -218,7 +221,7 @@ extension WindowController {
         }
         if !isEarlierAnswer(current.size, of: window, than: landing.target.size) {
             learnLimit(id, requested: landing.target.size, actual: current.size, minimumOnly: followed.minimumOnly)
-            ownWrites[key(window)]?.arrived()
+            noteArrival(window)
         }
         lastRefit[id] = (ProcessInfo.processInfo.systemUptime, followed.room)
         refusals[id] = (followed.room, current)

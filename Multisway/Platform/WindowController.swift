@@ -85,7 +85,7 @@ extension WindowDisplay {
 
 /// A window's identity for `LastNormalFrames`: its process and Accessibility element (compared with `CFEqual`),
 /// never its title.
-struct WindowKey: Hashable, @unchecked Sendable {
+struct WindowKey: AppWindow, @unchecked Sendable {
     let pid: pid_t
     let element: AXUIElement
 
@@ -324,9 +324,8 @@ final class WindowController: @unchecked Sendable {
     var stackStyle = StackStylePreference.current
     /// Member count per zone at the last `notifyStackChanged`, to notice a zone going 1 ↔ 2 windows.
     var stackCounts: [ZoneID: Int] = [:]
-    /// Zones whose windows should be re-placed for the current style and member count.
-    var refitZones: Set<ZoneID> = []
-    var refitScheduled = false
+    /// The zones whose windows are to be fitted to them, when that is, and for which state of the displays (`scheduleRefit`).
+    var refits: [ZoneID: (due: DispatchTime, revision: Int)] = [:]
     /// Saved stacks whose windows weren't open yet at launch, looked for until `pendingSavedUntil`.
     var pendingSaved: [SavedStack] = []
     var pendingSavedUntil = 0.0
@@ -341,19 +340,28 @@ final class WindowController: @unchecked Sendable {
     var screenLocked = false
     /// A resize from anywhere in progress (hold keys + right-button drag).
     var pointerResize: PointerResizeTarget?
-    /// Frames written and read back by the last step of a drag, so the next step need not read them again.
-    var verifiedFrames: [WindowID: (frame: CGRect, time: TimeInterval)] = [:]
+    /// What has to wait for an app, each app's on a queue of its own.
+    let appWork = AppWork<WindowKey> { window in
+        let began = ProcessInfo.processInfo.systemUptime, patience = 0.25
+        return switch WindowController.frame(of: window.element, timeout: Float(patience)) {
+        case .frame(let frame): .frame(frame)
+        // Waited for in vain: its app is busy.
+        case .unavailable where ProcessInfo.processInfo.systemUptime - began >= patience * 0.9: .none
+        case .unavailable, .closed, .parked: .gone
+        }
+    }
+    /// The frame each window was to get last through that (`resize`), as long as nobody else has moved it or looked where it is since.
+    var askedFrames: [WindowKey: CGRect] = [:]
     /// When Multisway last moved or resized each window, and the sizes it asked for lately: a smaller frame soon
-    /// after, or at one of those sizes, is the window's answer, not something else making it smaller.
-    var ownWrites: [WindowKey: AskedSizes] = [:]
+    /// after, or at one of those sizes, is the window's answer, not something else making it smaller. Noted by the queue that moves
+    /// or resizes the window, right before its app gets to know (`sendSize`).
+    let ownWrites = OSAllocatedUnfairLock(initialState: [WindowKey: AskedSizes]())
     /// Members seen clearly smaller than their zone, at which size and since when (`staysSmall`).
     var shrunk: [WindowID: (size: CGSize, since: TimeInterval)] = [:]
     /// Windows that weren't at their new frame right after they were asked for it (`follow`).
-    var following: [WindowKey: FollowedWindow] = [:]
+    var following: [WindowKey: FollowedWindow] = [:] { didSet { noteLayoutPace() } }
     /// The apps whose windows were moved lately: whether they would glide, and don't for now (`stopGliding`).
-    var gliding: [pid_t: Gliding] = [:]
-    /// Multisway is about to quit (`resumeGlidingNow`).
-    var isQuitting = false
+    let gliding = OSAllocatedUnfairLock(initialState: GlidingApps())
     /// Stacked windows that are minimized, whose app is hidden, or that closed: while they also wait to be
     /// placed again (`pendingRecovery`), they show no tab and leave no room for the strip (`shownMembers`).
     /// A window that is only slow, or reads as closed while the screen is locked, is not in here.
@@ -361,8 +369,12 @@ final class WindowController: @unchecked Sendable {
     /// Members a divider drag left for later: hidden ones, and shown ones that hadn't grown yet. The next
     /// refit (when the drag ends) fits them wherever they are, not only when they are still in their zone.
     var dragCatchUp: Set<WindowID> = []
-    /// The window in front of each zone during a divider drag, watched for a size it won't go below.
+    /// The window in front of each zone during a divider drag, watched for a size it won't go below, and the smallest sizes that has shown.
     var dragWatches: [WindowID: DragSizeWatch] = [:]
+    var dragMinimums: [WindowID: CGSize] = [:]
+    /// For the log: how the drag of a line goes, and how the layout chosen last does.
+    var dragPace = DragPace()
+    var layoutPace: LayoutPace?
     /// The windows in front during the last divider drag, checked once when it ends; and that divider.
     var dragFront: Set<WindowID> = []
     /// Each one's watch as the drag left it: the check when the drag ends goes on from what the drag saw (a
@@ -377,6 +389,11 @@ final class WindowController: @unchecked Sendable {
     let dragStepRequests = OSAllocatedUnfairLock(initialState: 0)
     /// Counts layouts as they are chosen, before they reach `queue`: only the newest one places windows (`reflow`).
     let layoutRequests = OSAllocatedUnfairLock(initialState: 0)
+    struct LayoutRequest {
+        let number: Int
+        /// When the user chose it, for the log.
+        let time: TimeInterval
+    }
     /// Called when the divider is moved back after a drag so a window fits: the app takes the layout and saves it.
     var dividerSettled: (@MainActor @Sendable (DisplayLayouts, DisplayLayouts, String, WindowLayout) -> Void)?
     /// How many times the fit after a drag has waited for a slow window.
@@ -772,7 +789,9 @@ final class WindowController: @unchecked Sendable {
             return ($0.revision, $0.inputRevision)
         }
         let started = DispatchTime.now()
-        let request: Int? = if case .layout = command { layoutRequests.withLock { $0 += 1; return $0 } } else { nil }
+        let request: LayoutRequest? = if case .layout = command {
+            LayoutRequest(number: layoutRequests.withLock { $0 += 1; return $0 }, time: ProcessInfo.processInfo.systemUptime)
+        } else { nil }
         queue.async {
             self.focusGeneration += 1
             self.commandDisplayRevision = revision

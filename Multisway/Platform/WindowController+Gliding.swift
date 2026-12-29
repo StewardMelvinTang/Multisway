@@ -16,6 +16,13 @@ struct Gliding {
     var mayGlide = false
 }
 
+/// All of them, for every queue that moves windows.
+struct GlidingApps {
+    var apps: [pid_t: Gliding] = [:]
+    /// Multisway is about to quit: no app loses its mode any more.
+    var isQuitting = false
+}
+
 // Assistants, dictation and similar tools switch an accessibility mode on in the apps they work with
 // ("AXEnhancedUserInterface", not in Apple's headers). While it is on, macOS lets every window of that app glide to
 // each new place and size, a quarter of a second each time. A window that is moved or resized step by step then trails
@@ -38,39 +45,54 @@ extension WindowController {
     /// Called before every move and resize of a window of app `pid`: switches the mode off if it is on. While VoiceOver
     /// or Switch Control runs, it is theirs and stays on: the windows glide then.
     func stopGliding(_ pid: pid_t) {
-        guard !isQuitting else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        var app = gliding[pid] ?? Gliding(lastWrite: 0, nextCheck: 0)
-        let inDrag = now - app.lastWrite < Self.glideStep
-        app.lastWrite = now
-        defer { gliding[pid] = app }
-        guard !inDrag || now >= app.nextCheck else { return }
+        let asks = gliding.withLock { state in
+            guard !state.isQuitting else { return false }
+            var app = state.apps[pid] ?? Gliding(lastWrite: 0, nextCheck: 0)
+            let inDrag = now - app.lastWrite < Self.glideStep
+            app.lastWrite = now
+            let asks = !inDrag || now >= app.nextCheck
+            // Another queue that moves a window of the app meanwhile doesn't ask as well.
+            if asks { app.nextCheck = now + Self.glideRetry }
+            state.apps[pid] = app
+            return asks
+        }
+        guard asks else { return }
         let element = AXUIElementCreateApplication(pid)
         _ = AXUIElementSetMessagingTimeout(element, 0.05)
         var value: CFTypeRef?
         let answer = AXUIElementCopyAttributeValue(element, Self.glidingMode as CFString, &value)
-        app.nextCheck = now + (answer == .cannotComplete ? Self.glideRetry : Self.glideCheck)
-        app.mayGlide = answer == .cannotComplete || answer == .success && value as? Bool == true
-        guard answer == .success, app.mayGlide,
-              !NSWorkspace.shared.isVoiceOverEnabled, !NSWorkspace.shared.isSwitchControlEnabled else { return }
+        let isOn = answer == .success && value as? Bool == true
+        let switchesOff = isOn && !NSWorkspace.shared.isVoiceOverEnabled && !NSWorkspace.shared.isSwitchControlEnabled
         // The answer is an error even when it works, so it says nothing.
-        _ = AXUIElementSetAttributeValue(element, Self.glidingMode as CFString, kCFBooleanFalse)
-        app.mayGlide = false
-        guard !app.isPaused else { return }
-        app.isPaused = true
-        gliding[pid] = app
+        if switchesOff { _ = AXUIElementSetAttributeValue(element, Self.glidingMode as CFString, kCFBooleanFalse) }
+        let isNew = gliding.withLock { state in
+            var app = state.apps[pid] ?? Gliding(lastWrite: now, nextCheck: 0)
+            app.nextCheck = now + (answer == .cannotComplete ? Self.glideRetry : Self.glideCheck)
+            app.mayGlide = answer == .cannotComplete || isOn && !switchesOff
+            let isNew = switchesOff && !app.isPaused
+            if isNew { app.isPaused = true }
+            state.apps[pid] = app
+            return isNew
+        }
+        guard isNew else { return }
         rememberPausedModes()
         log.notice("Gliding: pid \(pid, privacy: .public) is in the accessibility mode that lets its windows glide; switched off while they are moved")
         resumeGliding(pid, after: Self.glideRest)
     }
 
+    /// Whether windows of app `pid` may glide to where they are moved.
+    func mayGlide(_ pid: pid_t) -> Bool {
+        gliding.withLock { $0.apps[pid]?.mayGlide == true }
+    }
+
     private func resumeGliding(_ pid: pid_t, after delay: TimeInterval, tries: Int = 0) {
         queue.asyncAfter(deadline: .now() + delay) {
-            guard let app = self.gliding[pid], app.isPaused else { return }
+            guard let app = self.gliding.withLock({ $0.apps[pid] }), app.isPaused else { return }
             let left = app.lastWrite + Self.glideRest - ProcessInfo.processInfo.systemUptime
             if left > 0.005 { return self.resumeGliding(pid, after: left, tries: tries) }
             guard !self.resumeGliding(pid) else { return }
-            guard tries < Self.glideTries else { self.gliding[pid] = nil; return }
+            guard tries < Self.glideTries else { self.gliding.withLock { $0.apps[pid] = nil }; return }
             self.resumeGliding(pid, after: min(10, Self.glideRest * pow(2, Double(tries))), tries: tries + 1)
         }
     }
@@ -79,7 +101,10 @@ extension WindowController {
     /// requests for one that hangs, so it may never get this one.
     @discardableResult
     private func resumeGliding(_ pid: pid_t) -> Bool {
-        guard let app = gliding[pid], app.isPaused else { gliding[pid] = nil; return true }
+        guard let app = gliding.withLock({ $0.apps[pid] }), app.isPaused else {
+            gliding.withLock { $0.apps[pid] = nil }
+            return true
+        }
         let element = AXUIElementCreateApplication(pid)
         _ = AXUIElementSetMessagingTimeout(element, app.isAsked ? 0.1 : 0.25)
         var value: CFTypeRef?
@@ -87,10 +112,10 @@ extension WindowController {
         if app.isAsked, AXUIElementCopyAttributeValue(element, Self.glidingMode as CFString, &value) == .cannotComplete { return false }
         if value as? Bool != true,
            AXUIElementSetAttributeValue(element, Self.glidingMode as CFString, kCFBooleanTrue) == .cannotComplete {
-            gliding[pid]?.isAsked = true
+            gliding.withLock { $0.apps[pid]?.isAsked = true }
             return false
         }
-        gliding[pid] = nil
+        gliding.withLock { $0.apps[pid] = nil }
         rememberPausedModes()
         return true
     }
@@ -99,7 +124,7 @@ extension WindowController {
     private static let pausedModes = "pausedAccessibilityModes"
 
     func rememberPausedModes() {
-        let paused = gliding.filter(\.value.isPaused).keys.map { "\($0) \(NSRunningApplication(processIdentifier: $0)?.bundleIdentifier ?? "")" }
+        let paused = gliding.withLock { $0.apps.filter(\.value.isPaused).keys.sorted() }.map { "\($0) \(NSRunningApplication(processIdentifier: $0)?.bundleIdentifier ?? "")" }
         UserDefaults.standard.set(paused.isEmpty ? nil : paused.sorted(), forKey: Self.pausedModes)
     }
 
@@ -113,8 +138,10 @@ extension WindowController {
                 let parts = entry.split(separator: " ", maxSplits: 1)
                 guard let pid = parts.first.flatMap({ pid_t($0) }), let app = NSRunningApplication(processIdentifier: pid),
                       app.bundleIdentifier ?? "" == (parts.count > 1 ? String(parts[1]) : "") else { continue }
-                self.gliding[pid, default: Gliding(lastWrite: 0, nextCheck: 0)].isPaused = true
-                self.gliding[pid]?.isAsked = true
+                self.gliding.withLock {
+                    $0.apps[pid, default: Gliding(lastWrite: 0, nextCheck: 0)].isPaused = true
+                    $0.apps[pid]?.isAsked = true
+                }
                 self.resumeGliding(pid, after: 0)
                 self.log.notice("Gliding: pid \(pid, privacy: .public) gets its accessibility mode back; Multisway didn't quit properly the last time")
             }
@@ -125,8 +152,11 @@ extension WindowController {
     /// Multisway quits: every app gets its mode back now, and none loses it again.
     func resumeGlidingNow() {
         queue.sync {
-            self.isQuitting = true
-            for pid in Array(self.gliding.keys) { self.resumeGliding(pid) }
+            let apps = self.gliding.withLock { state in
+                state.isQuitting = true
+                return Array(state.apps.keys)
+            }
+            for pid in apps { self.resumeGliding(pid) }
         }
     }
 }

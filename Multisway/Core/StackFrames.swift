@@ -51,6 +51,22 @@ enum StackFrames {
         return frame
     }
 
+    /// How much further in than it has to a window behind the one in front goes (`tucked`), as a share of its room.
+    static let tuck: CGFloat = 1 / 6
+
+    /// Where a window behind the one in front goes while a line is dragged, so that it doesn't stick out of its room (`target`). Each side
+    /// that has to come in from where it was asked to be last (`last`) goes a little further in than that. So its app isn't asked at every
+    /// step: several stacked windows that all draw at once take the processor away from the ones one can see. Nil while it lies inside.
+    /// Never smaller than `least`, unless its room is.
+    static func tucked(_ last: CGRect, into target: CGRect, least: CGSize) -> CGRect? {
+        guard !target.insetBy(dx: -0.5, dy: -0.5).contains(last) else { return nil }
+        func reserve(_ room: CGFloat, _ least: CGFloat) -> CGFloat { min((room * tuck).rounded(), max(0, room - least)) }
+        let x = reserve(target.width, least.width), y = reserve(target.height, least.height)
+        let left = last.minX < target.minX - 0.5 ? x : 0, right = last.maxX > target.maxX + 0.5 ? x : 0
+        let top = last.minY < target.minY - 0.5 ? y : 0, bottom = last.maxY > target.maxY + 0.5 ? y : 0
+        return CGRect(x: target.minX + left, y: target.minY + top, width: target.width - left - right, height: target.height - top - bottom)
+    }
+
     /// True when `frame` is where Multisway puts a window in this zone, with or without the strip: filling
     /// it, or at its top-left corner (or the corner below the strip) at a size the app chose itself, as an
     /// app that sizes its windows in steps (a terminal's rows) or has a minimum size does. Such a window

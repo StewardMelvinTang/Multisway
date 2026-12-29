@@ -26,6 +26,8 @@ extension WindowController {
                   self.permissionAvailable(),
                   let (number, pid, frame) = hit
             else { return }
+            // The user may have the window in hand now. What the last drag of a line still wants of it can wait (`refitStacks`).
+            for window in self.windows.values where window.pid == pid { self.takeOver(window, waits: false) }
             if let edge = self.grabbedEdge(at: point, pid: pid, number: number, frame: frame, token: token, revision: revision,
                                            motionRevision: motionRevision) {
                 self.edgeResize = edge
@@ -127,7 +129,7 @@ extension WindowController {
                 if let (proposed, changed) = layout.resizing(display: drag.zone.display,
                                                              divider: drag.edge.divider.id, fraction: fraction),
                    applyLinkedResize(from: layout, to: proposed, displays: settledDisplays,
-                                     revision: drag.revision, nativeSource: drag.id) == .applied {
+                                     revision: drag.revision, nativeSource: drag.id, isOver: finished) == .applied {
                     let display = drag.zone.display
                     DispatchQueue.main.async { self.linkedLayoutChanged(layout, proposed, display, changed) }
                 }
@@ -539,7 +541,7 @@ extension WindowController {
             for _ in 0..<2 {
                 let fits = feasibleFraction(fraction, display: display.id, divider: divider, from: current, displays: settledDisplays)
                 guard let (next, _) = current.resizing(display: display.id, divider: divider, fraction: fits) else { break }
-                let result = applyLinkedResize(from: current, to: next, displays: settledDisplays, revision: revision, nativeSource: id)
+                let result = applyLinkedResize(from: current, to: next, displays: settledDisplays, revision: revision, nativeSource: id, isOver: true)
                 if result == .refused { continue }
                 guard result == .applied else { break }
                 lastDividerDrag = (display.id, divider)
@@ -547,7 +549,11 @@ extension WindowController {
                 break
             }
         }
-        guard current != start else { return false }
+        guard current != start else {
+            // What the last drag left is still to be fitted.
+            fitDragCatchUp()
+            return false
+        }
         // One change of the layout, also for a corner that moved two dividers.
         let settled = dividerSettled, end = current
         DispatchQueue.main.async { settled?(start, end, display.id, end.layout(for: display.id)) }

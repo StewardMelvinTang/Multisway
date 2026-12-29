@@ -103,7 +103,7 @@ extension WindowController {
         var owner: pid_t = pid ?? 0
         let target = element ?? pid.flatMap { attribute(application($0), kAXFocusedWindowAttribute, as: AXUIElement.self) }
         guard let target, owner != 0 || AXUIElementGetPid(target, &owner) == .success,
-              let window = standardWindow(target, pid: owner), let frame = readFrame(of: window) else { return }
+              let window = standardWindow(target, pid: owner), !appWork.has(key(window)), let frame = readFrame(of: window) else { return }
         recordNormal(window, frame: frame)
     }
 
@@ -165,7 +165,7 @@ extension WindowController {
             // title-bar double-click, Vorssaint, Supercharge): its click meant "restore" (`restoresOnFullFrame`).
             // The whole screen is only as much larger as the strip is high, which could as well be an app's size step: it
             // counts as Multisway's own doing when it asked for exactly that.
-            let asked = ownWrites[key(window)]?.includes(observed.size, at: ProcessInfo.processInfo.systemUptime) == true
+            let asked = ownWrite(window)?.includes(observed.size, at: ProcessInfo.processInfo.systemUptime) == true
             if let placed = stacks.member(id)?.frame,
                MaximizedStacks.restoresOnFullFrame(observed, placed: placed, usable: usable, answered: answered && asked),
                let layout = settledLayouts {
@@ -292,7 +292,7 @@ extension WindowController {
                 var pid: pid_t = 0
                 // Its last normal frame, for un-maximizing it later; then, maximized, it may join a stack.
                 if AXUIElementGetPid(element, &pid) == .success, let window = self.standardWindow(element, pid: pid),
-                   let frame = self.readFrame(of: window) {
+                   !self.appWork.has(self.key(window)), let frame = self.readFrame(of: window) {
                     self.recordNormal(window, frame: frame)
                 }
                 switch self.adoptMaximized(element) {
@@ -484,6 +484,7 @@ extension WindowController {
             _ = AXUIElementSetMessagingTimeout(target.element, 0.25)
             switch verdict {
             case .fullScreen:
+                self.takeOver(target)
                 _ = AXUIElementSetAttributeValue(target.element, "AXFullScreen" as CFString, kCFBooleanTrue)
                 self.log.notice("Title bar: ⌥-click on the green button of pid \(pid, privacy: .public)'s window: native full screen")
             case .maximize:
