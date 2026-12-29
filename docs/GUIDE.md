@@ -263,7 +263,7 @@ Under each zone's number the editor shows the size a window gets in that zone, i
 
 Each display uses its own usable bounds. With multiple displays connected, choose **Layout → Display** before assigning or editing a layout. A shortcut means the zone on the display with the focused window.
 
-When you choose another layout, the windows move along. A zone that the new layout has too keeps its windows. The others go to the zone that takes up most of their old place: left becomes top, right becomes bottom, and two zones on the right become one. Windows that stood side by side share a zone only if no empty one is left within their reach. Where stacks come together, the window you used last is in front.
+When you choose another layout, the windows move along. Choose several layouts quickly, and the windows go straight to the last one. A zone that the new layout has too keeps its windows. The others go to the zone that takes up most of their old place: left becomes top, right becomes bottom, and two zones on the right become one. Windows that stood side by side share a zone only if no empty one is left within their reach. Where stacks come together, the window you used last is in front.
 
 **Layouts remember your windows.** A window is at home where you put it, and another layout only borrows it. Come back to a layout, also over several others, and the windows you arranged there are at home again: in the same zone, in the same order in their stack, with the same window in front. Put a window somewhere else yourself, and it is at home there from then on, while the others still go back to their zones. One that you put on a stack goes along with the window in front there. After a relaunch every window is at home where it is.
 

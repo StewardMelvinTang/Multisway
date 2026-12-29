@@ -258,15 +258,20 @@ extension WindowController {
         return .applied
     }
 
-    /// `summary`: log one line for this pass (a display recovery): the usable area used and what each window did.
+    /// - Parameters:
+    ///   - request: which layout this is, by number, when the user has just chosen it (`layoutRequests`). The stacks go through each one,
+    ///     so everything comes out as if it had been worked off. The windows only go where the newest one wants them.
+    ///   - summary: log one line for this pass (a display recovery): the usable area used and what each window did.
     func reflow(_ layout: DisplayLayouts, displays: [WindowDisplay], all: Bool = false,
-                        pendingOnly: Bool = false, pid: pid_t? = nil, summary: Bool = false) {
+                        pendingOnly: Bool = false, pid: pid_t? = nil, request: Int? = nil, summary: Bool = false) {
         guard let primary = displays.first, displaysAreCurrent else { return }
+        /// Another layout has been chosen since. It places every window.
+        var isOvertaken: Bool { request.map { number in layoutRequests.withLock { $0 != number } } ?? false }
         // After an interrupted recovery, member frames and `settledDisplays` no longer agree: place them all.
         let everyWindow = all || (!pendingOnly && reflowInterrupted)
         var placedCount = 0, inPlace = 0, followed = 0, waiting = 0
         defer {
-            if !displaysAreCurrent {
+            if !displaysAreCurrent || isOvertaken {
                 if !pendingOnly { reflowInterrupted = true }
                 if summary {
                     log.notice("Recovery: interrupted by a newer display change after placing \(placedCount, privacy: .public) window(s); the next recovery places every window")
@@ -301,7 +306,7 @@ extension WindowController {
             (stacks.selectedWindow(in: first.0) == first.1.id) && (stacks.selectedWindow(in: second.0) != second.1.id)
         }
         for (source, member) in placements {
-            guard displaysAreCurrent else { return }
+            guard displaysAreCurrent, !isOvertaken else { return }
             guard let window = windows[member.id], pid == nil || window.pid == pid,
                   dragTarget?.window.matches(window) != true,
                   nativeDrag.map({ nativeDragMatches($0, id: member.id) }) != true,
@@ -365,7 +370,14 @@ extension WindowController {
             // A window that keeps its own size is asked for that size, so it is not nudged on every reflow.
             let target = fittedFrame(for: member.id, zone: stackFrame(source, zoneFrame: zoneFrame, for: member.id),
                                      within: zoneFrame, on: destination)
-            if isOnItsWay(member.id, to: target) { waiting += 1; continue }
+            // One the user has just resized gets its place in the new layout all the same.
+            if isOnItsWay(member.id, to: target), !(all && following[key(window)]?.resized != nil) {
+                // The same place can have another name in this layout.
+                following[key(window)]?.place?.zone = source
+                pendingRecovery.remove(member.id)
+                waiting += 1
+                continue
+            }
             // Placed anew: what a drag left to check about it is over.
             dragCatchUp.remove(member.id)
             // A slow app gets a moment to take it (`placeConfirmed`).

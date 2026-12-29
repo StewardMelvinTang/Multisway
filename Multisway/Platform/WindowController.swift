@@ -259,9 +259,9 @@ final class WindowController: @unchecked Sendable {
     /// When a window was last fitted again because it reached past the usable area (an app that reverts
     /// its size does that again and again): at most `overflowRetries` times in `refitCooldown`.
     var overflowRefits: [WindowID: [TimeInterval]] = [:]
-    /// A display recovery's reflow stopped part way for a newer display change: some members took frames
-    /// for displays that are gone while `settledDisplays` still holds the ones before. The next recovery
-    /// places every window instead of only those whose display changed.
+    /// A reflow stopped part way, for a newer display change or a newer layout: some members took their new frames
+    /// and others didn't, and `settledDisplays` may still hold the displays before. The next one places every window
+    /// instead of only those whose display changed.
     var reflowInterrupted = false
     /// Where a window was before Multisway first moved it, for Restore.
     var restoreFrames: [WindowID: CGRect] = [:]
@@ -375,6 +375,8 @@ final class WindowController: @unchecked Sendable {
     /// Counts divider drag steps as they are asked for, before they reach `queue`: the fitting after a drag
     /// (`refitStacks`) stops waiting for a slow window as soon as this changes, so a new drag never waits behind it.
     let dragStepRequests = OSAllocatedUnfairLock(initialState: 0)
+    /// Counts layouts as they are chosen, before they reach `queue`: only the newest one places windows (`reflow`).
+    let layoutRequests = OSAllocatedUnfairLock(initialState: 0)
     /// Called when the divider is moved back after a drag so a window fits: the app takes the layout and saves it.
     var dividerSettled: (@MainActor @Sendable (DisplayLayouts, DisplayLayouts, String, WindowLayout) -> Void)?
     /// How many times the fit after a drag has waited for a slow window.
@@ -770,6 +772,7 @@ final class WindowController: @unchecked Sendable {
             return ($0.revision, $0.inputRevision)
         }
         let started = DispatchTime.now()
+        let request: Int? = if case .layout = command { layoutRequests.withLock { $0 += 1; return $0 } } else { nil }
         queue.async {
             self.focusGeneration += 1
             self.commandDisplayRevision = revision
@@ -786,7 +789,7 @@ final class WindowController: @unchecked Sendable {
 
             if case .layout = command {
                 self.recoveryGeneration += 1
-                self.reflow(layout, displays: displays, all: true)
+                self.reflow(layout, displays: displays, all: true, request: request)
                 self.retryRecovery(layout, displays: displays, revision: revision)
                 return
             }

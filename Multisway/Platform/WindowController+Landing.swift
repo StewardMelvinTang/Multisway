@@ -7,7 +7,7 @@ struct FollowedWindow {
     /// The stack it belongs to, and what is made of a size it keeps.
     struct Place {
         let id: WindowID
-        let zone: ZoneID
+        var zone: ZoneID
         /// What its zone had for it when it was asked (`stackFrame`). The zone can want something else by the time it is there.
         let room: CGRect
         /// A size it keeps teaches its smallest size only.
@@ -26,7 +26,7 @@ struct FollowedWindow {
     let token = UUID()
     let window: WindowController.Window
     /// Nil for a window in no stack: it is only brought where it belongs.
-    let place: Place?
+    var place: Place?
     let revision: Int
     var landing: Landing
     var resized: Resized?
