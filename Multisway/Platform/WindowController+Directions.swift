@@ -209,8 +209,10 @@ extension WindowController {
         // One that a layout is moving isn't maximized, even if it filled the screen in the layout before.
         if current.matchesWindowFrame(full) || isNearlyFull, following[key(focused)]?.isUnderWay != true {
             if let member, !member.frame.matchesWindowFrame(current) {
-                _ = place(focused, from: current, at: member.frame)
-                if let id = id(for: focused) { _ = reconcile(id) }
+                if !bringBackToZone(member.id, from: current) {
+                    _ = place(focused, from: current, at: member.frame)
+                    if let id = id(for: focused) { _ = reconcile(id) }
+                }
                 notifyStackChanged()
             } else if let member, let zone = stacks.zone(of: member.id), let home = zonePlace(zone),
                       !current.approximates(stackFrame(zone, zoneFrame: home.frame, for: member.id)) {

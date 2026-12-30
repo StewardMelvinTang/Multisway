@@ -123,8 +123,10 @@ extension WindowController {
                 toggleMaximizeStacked(window, current: current, display: display, layout: layout)
             } else if let id, let member = stacks.member(id), !member.frame.matchesWindowFrame(current) {
                 // A zone's window maximized out of rotation (Stack maximized windows off): back into its zone.
-                _ = place(window, from: current, at: member.frame)
-                _ = reconcile(id)
+                if !bringBackToZone(id, from: current) {
+                    _ = place(window, from: current, at: member.frame)
+                    _ = reconcile(id)
+                }
                 notifyStackChanged()
             } else {
                 bring(window, from: current, to: takeReturnFrame(for: window, id: id, usable: display.usableBounds))
