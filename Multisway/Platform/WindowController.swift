@@ -866,7 +866,12 @@ final class WindowController: @unchecked Sendable {
                 return
             }
             _ = self.reconcile(id)
-            // A member out of rotation (somewhere else for now) can be chosen: it comes back to its zone.
+            // A member out of rotation (somewhere else for now) can be chosen: it comes back to its zone, also when that has changed
+            // meanwhile. Not one that is minimized or whose app is hidden (`unshown`).
+            if self.pendingRecovery.contains(id), !self.unshown.contains(id), self.stacks.member(id)?.isResized == true,
+               self.stacks.zone(of: id) == zone, let observed = self.windows[id].flatMap({ self.readFrame(of: $0, timeout: 0.25) }) {
+                self.bringBackToZone(id, from: observed)
+            }
             guard self.stacks.zone(of: id) == zone, !self.pendingRecovery.contains(id),
                   let window = self.windows[id],
                   self.attribute(window.element, kAXMinimizedAttribute, as: Bool.self) != true else {
