@@ -132,6 +132,19 @@ extension WindowController {
         }
     }
 
+    /// A window that was maximized (or somewhere else) while its zone changed goes to where the zone is now. It was waiting for that
+    /// (`pendingRecovery`). Returns false, and does nothing, for one that wasn't, or whose zone has no place now.
+    @discardableResult
+    func bringBackToZone(_ id: WindowID, from observed: CGRect) -> Bool {
+        guard pendingRecovery.contains(id), let zone = stacks.zone(of: id), let place = zonePlace(zone) else { return false }
+        pendingRecovery.remove(id)
+        // In rotation again from here on, also while it is on its way: the next line or layout takes it along.
+        stacks.updateFrame(of: id, in: zone, to: stackFrame(zone, zoneFrame: place.frame, for: id), keepingPlaced: true)
+        // Its app gets time to answer. One that is slow would still be busy with this when the next layout asks it.
+        fitExactly(id, from: observed, interactive: false)
+        return true
+    }
+
     /// A zone (or the whole-screen stack) as it is now on its display.
     func region(of zone: ZoneID, layout: DisplayLayouts) -> (region: SnapRegion, display: WindowDisplay)? {
         guard let display = settledDisplays.first(where: { $0.id == zone.display }),

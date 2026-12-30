@@ -141,10 +141,10 @@ extension WindowController {
     }
 
     /// Puts a stacked window the user has just resized, or brings back from maximized, exactly where its zone has it now.
-    func fitExactly(_ id: WindowID, from observed: CGRect) {
+    func fitExactly(_ id: WindowID, from observed: CGRect, interactive: Bool = true) {
         guard let window = windows[id], let zone = stacks.zone(of: id), let place = zonePlace(zone) else { return }
         let goal = fittedFrame(for: id, zone: stackFrame(zone, zoneFrame: place.frame, for: id), within: place.frame, on: place.display)
-        if let placed = self.place(window, from: observed, at: goal, interactive: true) {
+        if let placed = self.place(window, from: observed, at: goal, interactive: interactive) {
             stacks.updateFrame(of: id, in: zone, to: placed)
         } else if displaysAreCurrent {
             follow(id, to: goal, from: observed.size, in: zone, zoneFrame: place.frame, on: place.display, minimumOnly: true)
