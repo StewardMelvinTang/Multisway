@@ -374,16 +374,15 @@ extension WindowController {
         }
 
         // Each stack's selection first: the windows that can be seen settle first.
+        let fronts = Set(stacks.occupiedZones.compactMap(stacks.selectedWindow))
         let placements = stacks.occupiedZones.flatMap { zone in
             stacks.members(in: zone).map { (zone, $0) }
-        }.sorted { first, second in
-            (stacks.selectedWindow(in: first.0) == first.1.id) && (stacks.selectedWindow(in: second.0) != second.1.id)
-        }
+        }.sorted { fronts.contains($0.1.id) && !fronts.contains($1.1.id) }
+        /// A layout was chosen: a window is asked on its app's queue, so none waits for another one's app. Not one that is out of rotation or
+        /// can't be seen now: what becomes of that depends on where it is. Those come last.
+        func isSent(_ member: WindowStacks.Member) -> Bool { request != nil && !member.isResized && !unshown.contains(member.id) }
         if request != nil { layoutPace = nil }
-        let fronts = Set(stacks.occupiedZones.compactMap(stacks.selectedWindow))
-        // Apps that didn't answer when a layout was chosen. The other windows don't wait for them twice.
-        var busy: Set<pid_t> = []
-        for (source, member) in placements {
+        for (source, member) in placements.filter({ isSent($0.1) }) + placements.filter({ !isSent($0.1) }) {
             if let request, layoutPace == nil, !fronts.contains(member.id) {
                 layoutPace = LayoutPace(began: request.time, fronts: fronts, frontsAsked: ProcessInfo.processInfo.systemUptime)
             }
@@ -398,10 +397,12 @@ extension WindowController {
             let selected = layout.layout(for: source.display)
             let layoutChanged = settled.layout(for: source.display) != selected
             let geometryChanged = previous != destination
-            let reading = busy.contains(window.pid) ? .unavailable : frame(of: window, checkingParked: true)
+            let reading = isSent(member) ? nil : frame(of: window, checkingParked: true)
             guard displaysAreCurrent else { return }
-            let observed: CGRect?
+            var observed: CGRect?
             switch reading {
+            case nil:
+                break
             case .frame(let frame):
                 observed = frame
                 unshown.remove(member.id)
@@ -418,10 +419,6 @@ extension WindowController {
                     waiting += 1
                 }
                 continue
-            case .unavailable where all && !member.isResized && !unshown.contains(member.id):
-                // Its app is too busy to say where it is. It is asked as soon as it answers.
-                observed = nil
-                busy.insert(window.pid)
             case .parked, .unavailable:
                 pendingRecovery.insert(member.id)
                 // Minimized or its app hidden: no tab, no room for the strip. Only slow: still a tab.
@@ -464,26 +461,23 @@ extension WindowController {
                 continue
             }
             endDragChecks(of: member.id)
-            // Asked once, and nobody waits for it: a window that isn't there yet is followed.
-            let current = observed.flatMap { ask(window, from: $0, for: target, on: destination) }
-            guard displaysAreCurrent else { return }
-            if let current, !destination.hasReachableTitleBar(current) {
-                pendingRecovery.insert(member.id)
-                waiting += 1
-                continue
-            }
-            let isThere = current?.matchesWindowFrame(target) == true
-            // One that couldn't be asked yet is still where it was.
-            if observed != nil { stacks.updateFrame(of: member.id, in: source, to: current ?? target, keepingPlaced: !isThere) }
-            pendingRecovery.remove(member.id)
             changed = true
-            if isThere {
-                placedCount += 1
+            let place = FollowedWindow.Place(id: member.id, zone: source, room: stackFrame(source, zoneFrame: zoneFrame, for: member.id), minimumOnly: true,
+                                             note: "Some windows kept a larger size because they couldn’t fit their zones.")
+            guard let observed else {
+                // Followed from now on. For its stack it stays where it was until its app has answered.
+                pendingRecovery.remove(member.id)
+                bringAlong(window, place, to: target, zoneFrame: zoneFrame, on: destination)
                 continue
             }
-            follow(member.id, to: target, from: observed?.size, wasInside: true, in: source, zoneFrame: zoneFrame, on: destination, minimumOnly: true,
-                   note: "Some windows kept a larger size because they couldn’t fit their zones.")
-            followed += 1
+            // Asked once, and nobody waits for it: a window that isn't there yet is followed.
+            let current = ask(window, from: observed, for: target, on: destination)
+            guard displaysAreCurrent else { return }
+            switch conclude(place, from: observed, to: target, current: current, zoneFrame: zoneFrame, on: destination) {
+            case true?: placedCount += 1
+            case false?: followed += 1
+            case nil: waiting += 1
+            }
         }
         guard displaysAreCurrent else { return }
         if !pendingOnly {
@@ -496,6 +490,11 @@ extension WindowController {
             layoutPace?.all = (Set(placements.map(\.1.id)), now)
             noteLayoutPace()
         }
-        if changed { notifyStackChanged() }
+        // The tab bars go along as soon as the windows one can see are there (`answered`), or when that takes long.
+        if changed, frontsAreUnderWay {
+            queue.asyncAfter(deadline: .now() + Self.headStart) { if !isOvertaken { self.notifyStackChanged() } }
+        } else if changed {
+            notifyStackChanged()
+        }
     }
 }

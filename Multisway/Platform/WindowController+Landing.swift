@@ -32,6 +32,9 @@ struct FollowedWindow {
     var resized: Resized?
     /// Its app didn't answer the last time: it is given less time, and longer between two looks. The others wait meanwhile.
     var isSilent = false
+    /// A layout wants it elsewhere, and its app hasn't said yet what it made of that. For its stack it is still where it was, so nothing can be
+    /// concluded from where it is.
+    var isUnderWay: Bool { landing.before == nil && place != nil && landing.display != nil }
 }
 
 // Windows on their way to a new frame. One that isn't there right after it was asked is looked at a few times until it is,
@@ -67,22 +70,122 @@ extension WindowController {
         follow(window, to: target, from: before, zone: nil, on: nil, place: nil)
     }
 
-    private func follow(_ window: Window, to target: CGRect, from before: CGSize?, wasInside: Bool = false, zone: CGRect?, on display: WindowDisplay?,
-                        resized: FollowedWindow.Resized? = nil, place: FollowedWindow.Place?) {
+    private func follow(_ window: Window, to target: CGRect, from before: CGSize?, wasInside: Bool = false, isResizable: Bool? = nil, zone: CGRect?,
+                        on display: WindowDisplay?, resized: FollowedWindow.Resized? = nil, place: FollowedWindow.Place?) {
         // What it was to get before is over, also when its app hasn't come to it yet.
         takeOver(window, waits: false)
-        var settable = DarwinBoolean(true)
-        // An app that was too busy to say where the window is isn't asked this either. The others would wait for it.
-        let answer = before == nil ? .cannotComplete : AXUIElementIsAttributeSettable(window.element, kAXSizeAttribute as CFString, &settable)
+        // Whether its app lets its size be changed. One that was too busy to say where the window is isn't asked this either. The others would wait for it.
+        let isResizable = isResizable ?? (before == nil || Self.isResizable(window))
         let now = ProcessInfo.processInfo.systemUptime
-        let landing = Landing(target: target, zone: zone, display: display, before: before,
-                              isResizable: answer != .success || settable.boolValue,
+        let landing = Landing(target: target, zone: zone, display: display, before: before, isResizable: isResizable,
                               isUnsure: before == nil || mayGlide(window.pid) || isUnanswered(window),
                               wasInside: wasInside, isKnownToKeep: before.map { isKnownToKeep($0, askedFor: target.size, place?.id) } ?? false,
                               mayLag: ownWrite(window)?.hasOthers(than: target.size, at: now) == true, at: now)
         let followed = FollowedWindow(window: window, place: place, revision: commandDisplayRevision, landing: landing, resized: resized)
         following[key(window)] = followed
         look(at: followed, after: 0.04)
+    }
+
+    private static func isResizable(_ window: Window) -> Bool {
+        var settable = DarwinBoolean(true)
+        return AXUIElementIsAttributeSettable(window.element, kAXSizeAttribute as CFString, &settable) != .success || settable.boolValue
+    }
+
+    /// A layout was chosen. Its stacked windows are followed from then on, and each app is asked on its own queue (`send`): the windows in front at once,
+    /// the ones behind them when those are there (`look`).
+    func bringAlong(_ window: Window, _ place: FollowedWindow.Place, to target: CGRect, zoneFrame: CGRect, on display: WindowDisplay) {
+        follow(window, to: target, from: nil, zone: zoneFrame, on: display, place: place)
+        if stacks.selectedWindow(in: place.zone) == place.id { send(window) }
+    }
+
+    /// How long the windows behind and the tab bars wait for the ones in front.
+    static let headStart = 0.3
+
+    /// Whether a window in front of its stack hasn't said yet what it made of the layout that was just chosen.
+    var frontsAreUnderWay: Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        return stacks.occupiedZones.compactMap(stacks.selectedWindow).compactMap { windows[$0] }.contains { window in
+            following[key(window)].map { $0.isUnderWay && now - $0.landing.began < Self.headStart } == true
+        }
+    }
+
+    /// Has a stacked window that is followed asked for its frame on its app's queue. So nobody waits for an app but its own windows, and one that is
+    /// still at work on an earlier layout goes on with the newest. Until it has answered, the window is left alone here (`look`).
+    func send(_ window: Window, behind: Bool = false) {
+        guard let followed = following[key(window)], let display = followed.landing.display else { return }
+        let target = followed.landing.target
+        askedFrames[key(window)] = target
+        appWork.want(of: key(window), behind: behind) { _, _, isWanted in
+            let isHidden = NSRunningApplication(processIdentifier: window.pid)?.isHidden == true
+            let reading = isHidden ? .parked : Self.frame(of: window.element, timeout: 0.25, checkingParked: true)
+            var current: CGRect?, isResizable = true, isCutOff = false
+            if case .frame(let observed) = reading {
+                isResizable = Self.isResizable(window)
+                current = self.request(target, of: window, from: observed, on: display, patience: 0.25) {
+                    isCutOff = isCutOff || !isWanted() || self.displayState.withLock { $0.revision != followed.revision } || !self.permissionAvailable()
+                    return !isCutOff
+                }
+            }
+            // Someone took it out of here before its app was asked for everything. That is no answer, and it is sent again (`look`).
+            guard !isCutOff else { return true }
+            let now = ProcessInfo.processInfo.systemUptime
+            self.queue.async { [current, isResizable] in self.answered(followed, reading, current: current, isResizable: isResizable, at: now) }
+            return true
+        }
+    }
+
+    /// The app of a window that was sent has answered. Unless something else has placed the window since, or it is asked for something newer.
+    private func answered(_ sent: FollowedWindow, _ reading: FrameRead, current: CGRect?, isResizable: Bool, at time: TimeInterval) {
+        guard displaysAreReady, let followed = following[key(sent.window)], followed.token == sent.token, isCurrent(followed),
+              !isHeld(sent.window) else { return }
+        commandDisplayRevision = followed.revision
+        conclude(followed, reading, current: current, isResizable: isResizable, at: time)
+    }
+
+    /// The app of a stacked window that is followed has said where it was (`reading`), and what it had once it was asked for its frame (`current`).
+    private func conclude(_ followed: FollowedWindow, _ reading: FrameRead, current: CGRect?, isResizable: Bool? = nil, at time: TimeInterval) {
+        guard let place = followed.place, let zoneFrame = followed.landing.zone, let display = followed.landing.display else { return }
+        // It is asked again (`look`).
+        if case .unavailable = reading { return }
+        following[key(followed.window)] = nil
+        layoutPace?.changed[place.id] = time
+        if case .frame(let observed) = reading {
+            let isThere = conclude(place, from: observed, to: followed.landing.target, current: current, zoneFrame: zoneFrame, on: display, isResizable: isResizable)
+            if isThere == true { refitIfWantedElsewhere(place) }
+        } else {
+            pendingRecovery.insert(place.id)
+            // Minimized or its app hidden: no tab, no room for the strip.
+            if case .parked = reading { unshown.insert(place.id) }
+        }
+        let isWaiting = pendingRecovery.contains(place.id)
+        if isWaiting, let layout = settledLayouts { retryRecovery(layout, displays: settledDisplays, revision: followed.revision) }
+        // Where a window behind another one is changes nothing one can see.
+        if isWaiting || stacks.selectedWindow(in: place.zone) == place.id { notifyStackChanged() }
+    }
+
+    /// What becomes of a stacked window that was at `observed`, was asked for `target`, and had `current` after that (nil: its app hasn't said). True
+    /// when it is there. If not, it is followed. Nil when it can't stay like this: then it waits to be placed again.
+    @discardableResult
+    func conclude(_ place: FollowedWindow.Place, from observed: CGRect, to target: CGRect, current: CGRect?, zoneFrame: CGRect, on display: WindowDisplay,
+                  isResizable: Bool? = nil) -> Bool? {
+        guard let window = windows[place.id] else { return nil }
+        if let current, !display.hasReachableTitleBar(current) {
+            pendingRecovery.insert(place.id)
+            return nil
+        }
+        let isThere = current?.matchesWindowFrame(target) == true
+        stacks.updateFrame(of: place.id, in: place.zone, to: current ?? target, keepingPlaced: !isThere)
+        pendingRecovery.remove(place.id)
+        if !isThere {
+            follow(window, to: target, from: observed.size, wasInside: true, isResizable: isResizable, zone: zoneFrame, on: display, place: place)
+        }
+        return isThere
+    }
+
+    /// Whether nothing else has placed a window since it is followed.
+    private func isCurrent(_ followed: FollowedWindow) -> Bool {
+        displayState.withLock({ $0.revision == followed.revision }) && permissionAvailable()
+            && followed.place.map({ stacks.zone(of: $0.id) == $0.zone && !pendingRecovery.contains($0.id) }) ?? (id(for: followed.window) == nil)
     }
 
     /// Whether the stacked window is on its way to `target` already, or the user has just given it another size: then its zone
@@ -106,8 +209,7 @@ extension WindowController {
         // The displays are changing: it is asked again after that (`recoverDisplays`).
         guard displaysAreReady else { return }
         // Anything that changed this meanwhile places the window itself.
-        guard displayState.withLock({ $0.revision == revision }), permissionAvailable(),
-              followed.place.map({ stacks.zone(of: $0.id) == $0.zone && !pendingRecovery.contains($0.id) }) ?? (id(for: window) == nil) else {
+        guard isCurrent(followed) else {
             following[key] = nil
             return
         }
@@ -118,7 +220,24 @@ extension WindowController {
         }
         commandDisplayRevision = revision
         let now = ProcessInfo.processInfo.systemUptime
-        let observed = readFrame(of: window, timeout: followed.isSilent ? 0.03 : 0.1)
+        // Its app's queue has it, and says so when it is done (`answered`). An app that hangs is given up like any other.
+        if appWork.has(key), now - followed.landing.began < Landing.limit { return look(at: followed, after: 0.1) }
+        let patience: Float = followed.isSilent ? 0.03 : 0.1, isUnderWay = followed.isUnderWay
+        // It hasn't been sent yet, or someone took it out of there.
+        if isUnderWay, askedFrames[key] == nil {
+            let isBehind = followed.place.map { stacks.selectedWindow(in: $0.zone) != $0.id } == true
+            if !isBehind || !frontsAreUnderWay { send(window, behind: isBehind) }
+            return look(at: followed, after: 0.03)
+        }
+        if isUnderWay, let display = followed.landing.display {
+            // Its app was too busy, and may not have been asked at all. Now it answers.
+            let reading = frame(of: window, timeout: patience, checkingParked: true)
+            if case .frame(let observed) = reading {
+                return conclude(followed, reading, current: ask(window, from: observed, for: followed.landing.target, on: display), at: now)
+            }
+            if case .unavailable = reading {} else { return conclude(followed, reading, current: nil, at: now) }
+        }
+        let observed = isUnderWay ? nil : readFrame(of: window, timeout: patience)
         if let place = followed.place, followed.resized != nil, let observed, let last = followed.landing.last?.origin {
             // The user has moved it since.
             func isAt(_ point: CGPoint) -> Bool { hypot(observed.minX - point.x, observed.minY - point.y) <= 6 }
@@ -127,14 +246,6 @@ extension WindowController {
                 reconcileMovedByUser(place.id)
                 return
             }
-        }
-        if let observed, followed.landing.before == nil, let place = followed.place, let zone = followed.landing.zone, let display = followed.landing.display {
-            // Its app was too busy, and may not have been asked at all. Now it answers.
-            let target = followed.landing.target
-            _ = ask(window, from: observed, for: target, on: display)
-            follow(place.id, to: target, room: place.room, from: observed.size, wasInside: true, in: place.zone, zoneFrame: zone, on: display,
-                   minimumOnly: place.minimumOnly, note: place.note)
-            return
         }
         let isEarlier = observed.map { isEarlierAnswer($0.size, of: window, than: followed.landing.target.size) } ?? false
         if let observed, observed != followed.landing.last, let place = followed.place { layoutPace?.changed[place.id] = now }

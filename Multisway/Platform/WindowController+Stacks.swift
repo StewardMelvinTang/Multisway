@@ -33,8 +33,9 @@ extension WindowController {
         let hidden = pendingRecovery.intersection(unshown)
         let choices = stacks.members(in: zone).filter { !hidden.contains($0.id) && windows[$0.id] != nil }.enumerated().compactMap { index, member -> StackChoice? in
             guard let window = windows[member.id] else { return nil }
-            let title = attribute(window.element, kAXTitleAttribute, as: String.self)?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let known = appWork.has(key(window)) ? titles[member.id] : nil
+            let title = known ?? attribute(window.element, kAXTitleAttribute, as: String.self)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            titles[member.id] = title
             let app = NSRunningApplication(processIdentifier: window.pid)?.localizedName ?? "Application"
             return StackChoice(id: member.id, title: (title?.isEmpty == false ? title : nil) ?? "Window \(index + 1)",
                                appName: app, pid: window.pid)
@@ -320,6 +321,8 @@ extension WindowController {
         let goal = fittedFrame(for: id, zone: target, within: place.frame, on: place.display)
         // Its app may still be busy with what a divider drag wanted. This window is in front now, so it is the next one there.
         if dragCatchUp.contains(id) { return resize(window, to: goal, in: place.display.usableBounds, mayGoUp: true) }
+        // The same with what a layout wanted.
+        if isOnItsWay(id, to: goal), following[key(window)]?.isUnderWay == true { return send(window) }
         guard case .frame(let observed) = frame(of: window, timeout: 0.1),
               member.isResized || StackFrames.isInZone(observed, zone: place.frame),
               StackFrames.needsRefit(observed, goal: goal, usable: place.display.usableBounds),
@@ -886,7 +889,7 @@ extension WindowController {
               isLeft || following[key(window)] != nil || mayStillLeave(member.frame.size, window)
         else { return }
         var back = fittedFrame(for: id, zone: stackFrame(zone, zoneFrame: place.frame, for: id), within: place.frame, on: place.display)
-        if !isLeft {
+        if !isLeft, following[key(window)]?.isUnderWay != true {
             // There already, give or take its app's size steps.
             if following[key(window)] == nil, member.frame.approximates(back) { return }
             if member.frame.width > back.width + 2 || member.frame.height > back.height + 2 {

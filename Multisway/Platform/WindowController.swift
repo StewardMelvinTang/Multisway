@@ -350,8 +350,10 @@ final class WindowController: @unchecked Sendable {
         case .unavailable, .closed, .parked: .gone
         }
     }
-    /// The frame each window was to get last through that (`resize`), as long as nobody else has moved it or looked where it is since.
+    /// The frame each window was to get last through that (`resize`, `send`), as long as nobody else has moved it or looked where it is since.
     var askedFrames: [WindowKey: CGRect] = [:]
+    /// The titles the tabs showed last, for windows whose app is at work and would keep everyone waiting for an answer.
+    var titles: [WindowID: String] = [:]
     /// When Multisway last moved or resized each window, and the sizes it asked for lately: a smaller frame soon
     /// after, or at one of those sizes, is the window's answer, not something else making it smaller. Noted by the queue that moves
     /// or resizes the window, right before its app gets to know (`sendSize`).
@@ -625,9 +627,17 @@ final class WindowController: @unchecked Sendable {
         }
     }
 
+    /// Reads the stacks for the tab bars. Right after a layout was chosen the windows in front aren't where their stacks have them, and a stack that
+    /// isn't found on the screen would lose its tab bar for a moment.
+    private func readStacks(_ read: @escaping @Sendable () -> Void) {
+        queue.async {
+            if self.frontsAreUnderWay { self.queue.asyncAfter(deadline: .now() + 0.02) { self.readStacks(read) } } else { read() }
+        }
+    }
+
     func activeStack(pid: pid_t?, layout: DisplayLayouts, displays: [WindowDisplay],
                      completion: @escaping @MainActor @Sendable (StackSnapshot?) -> Void) {
-        queue.async {
+        readStacks {
             var snapshot: StackSnapshot?
             if self.displaysAreReady, let pid, self.windows.values.contains(where: { $0.pid == pid }),
                self.permissionAvailable(),
@@ -649,7 +659,7 @@ final class WindowController: @unchecked Sendable {
     /// - Parameter onScreenOnly: leave out stacks none of whose windows is on screen.
     func visibleStacks(layout: DisplayLayouts, displays: [WindowDisplay], onScreenOnly: Bool = false,
                        completion: @escaping @MainActor @Sendable ([StackSnapshot]) -> Void) {
-        queue.async {
+        readStacks {
             var snapshots: [StackSnapshot] = []
             if self.displaysAreReady, self.permissionAvailable() {
                 let shown = onScreenOnly ? self.onScreenStackZones(layout: layout, displays: displays) : nil
@@ -669,7 +679,7 @@ final class WindowController: @unchecked Sendable {
     /// The zones whose stack has a window on screen (on this Space, not minimized or hidden). Reads only
     /// the window list (no Accessibility calls).
     func stacksOnScreen(completion: @escaping @MainActor @Sendable (Set<ZoneID>) -> Void) {
-        queue.async {
+        readStacks {
             var zones: Set<ZoneID> = []
             if self.displaysAreReady, let layout = self.settledLayouts {
                 zones = self.onScreenStackZones(layout: layout, displays: self.settledDisplays)
@@ -732,7 +742,7 @@ final class WindowController: @unchecked Sendable {
     /// For each stack, the window its tabs are ordered just above (`StackCover.tabAnchor`). Reads only the
     /// window list.
     func tabAnchors(completion: @escaping @MainActor @Sendable ([ZoneID: StackCover.TabAnchor]) -> Void) {
-        queue.async {
+        readStacks {
             let anchors = self.tabAnchors()
             DispatchQueue.main.async { completion(anchors) }
         }

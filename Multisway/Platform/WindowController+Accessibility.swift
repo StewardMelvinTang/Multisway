@@ -323,21 +323,32 @@ extension WindowController {
     func ask(_ window: Window, from observed: CGRect, for target: CGRect, on display: WindowDisplay) -> CGRect? {
         // Whoever places a window takes over from what it was asked before.
         following[key(window)] = nil
+        takeOver(window)
+        return request(target, of: window, from: observed, on: display, patience: 0.1) { displaysAreCurrent }
+    }
+
+    /// The same from any queue, as long as `mayGoOn`.
+    /// - Parameter patience: how long its app has to say what it made of that.
+    func request(_ target: CGRect, of window: Window, from observed: CGRect, on display: WindowDisplay, patience: Float,
+                 while mayGoOn: () -> Bool) -> CGRect? {
+        func current() -> CGRect? {
+            if mayGoOn(), case .frame(let frame) = Self.frame(of: window.element, timeout: patience) { frame } else { nil }
+        }
         func differs(_ a: CGSize, _ b: CGSize) -> Bool { abs(a.width - b.width) > 2 || abs(a.height - b.height) > 2 }
         func isAt(_ place: CGPoint, _ frame: CGRect) -> Bool { abs(frame.minX - place.x) <= 2 && abs(frame.minY - place.y) <= 2 }
         // Also when it has the size: another one asked for just before may still be on its way, and would come after this.
         let needsSize = differs(observed.size, target.size)
             || mayStillLeave(target.size, window)
         let first = needsSize ? StackFrames.insideOrigin(from: observed.size, to: target, usable: display.usableBounds) : target.origin
-        if !isAt(first, observed) { _ = setPosition(first, of: window) }
-        if needsSize, displaysAreCurrent { _ = setSize(target.size, of: window, isStep: false) }
-        guard displaysAreCurrent, let current = readFrame(of: window, timeout: 0.1) else { return nil }
-        let hasTakenIt = !differs(current.size, target.size)
+        if !isAt(first, observed), mayGoOn() { _ = sendPosition(first, to: window) }
+        if needsSize, mayGoOn() { _ = sendSize(target.size, to: window, isStep: false) }
+        guard let shown = current() else { return nil }
+        let hasTakenIt = !differs(shown.size, target.size)
         if hasTakenIt, differs(observed.size, target.size) { noteArrival(window) }
-        let hasAnswered = hasTakenIt || differs(current.size, observed.size) && !isEarlierAnswer(current.size, of: window, than: target.size)
-        let place = StackFrames.keptSizeFrame(size: current.size, target: target, zone: target, on: display).origin
-        guard hasAnswered, !isAt(place, current), setPosition(place, of: window) else { return current }
-        return readFrame(of: window, timeout: 0.1)
+        let hasAnswered = hasTakenIt || differs(shown.size, observed.size) && !isEarlierAnswer(shown.size, of: window, than: target.size)
+        let place = StackFrames.keptSizeFrame(size: shown.size, target: target, zone: target, on: display).origin
+        guard hasAnswered, !isAt(place, shown), mayGoOn(), sendPosition(place, to: window) else { return shown }
+        return current()
     }
 
     /// After a `place` that didn't land exactly: reads the window again for up to `patience` seconds and

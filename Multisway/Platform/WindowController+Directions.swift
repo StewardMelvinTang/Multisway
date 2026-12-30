@@ -206,7 +206,8 @@ extension WindowController {
         let full = display.usableBounds
         let member = id(for: focused).flatMap { stacks.member($0) }
         let isNearlyFull = nearlyFull.removeValue(forKey: key(focused)).map { $0.usable == full && $0.frame.matchesWindowFrame(current) } == true
-        if current.matchesWindowFrame(full) || isNearlyFull {
+        // One that a layout is moving isn't maximized, even if it filled the screen in the layout before.
+        if current.matchesWindowFrame(full) || isNearlyFull, following[key(focused)]?.isUnderWay != true {
             if let member, !member.frame.matchesWindowFrame(current) {
                 _ = place(focused, from: current, at: member.frame)
                 if let id = id(for: focused) { _ = reconcile(id) }

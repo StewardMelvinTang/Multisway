@@ -143,10 +143,10 @@ extension WindowController {
                 || pointerResize?.window.matches(window) == true
                 || nativeDrag.map({ nativeDragMatches($0, id: id) }) == true { return wasResized ? nil : observed }
             // On its way to its zone: nothing is concluded from its frame until it is there (`follow`), unless the user
-            // has dragged it away meanwhile.
-            if following[key(window)] != nil {
+            // has dragged it away meanwhile. A press on one that a layout is moving isn't that (a drop is seen in `applyDrop`).
+            if let followed = following[key(window)] {
                 let start = stacks.member(id)?.frame.origin ?? observed.origin
-                guard movedByUser.contains(id), hypot(observed.minX - start.x, observed.minY - start.y) > 6 else { return observed }
+                guard movedByUser.contains(id), !followed.isUnderWay, hypot(observed.minX - start.x, observed.minY - start.y) > 6 else { return observed }
                 following[key(window)] = nil
             }
             if pendingRecovery.contains(id) {
@@ -325,6 +325,7 @@ extension WindowController {
         dragWatches[id] = nil
         dragMinimums[id] = nil
         limitHoldLogged[id] = nil
+        titles[id] = nil
         guard let window = windows.removeValue(forKey: id) else { return }
         following[key(window)] = nil
         takeOver(window, waits: false)
