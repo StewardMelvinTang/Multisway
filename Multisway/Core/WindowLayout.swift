@@ -780,6 +780,34 @@ struct DisplayLayouts: Equatable, Sendable {
     }
 }
 
+/// The display the Layout menu is about: the one in use, each time the menu opens. Picking another one there closes the menu, so that one
+/// stays as long as the menu opens again within a minute.
+struct MenuDisplay {
+    static let stays = 60.0
+
+    private(set) var id: String?
+    private var pickedAt: Double?
+
+    mutating func pick(_ id: String, at time: Double) {
+        self.id = id
+        pickedAt = time
+    }
+
+    mutating func open(window: String?, pointer: String?, among displays: [String], at time: Double) {
+        if let id, let pickedAt, displays.contains(id), time - pickedAt < Self.stays {
+            self.pickedAt = time
+        } else {
+            pickedAt = nil
+            id = Self.inUse(window: window, pointer: pointer, among: displays)
+        }
+    }
+
+    /// The one the window in front is on. Without a window, or while its app hasn't said, the one the pointer is on.
+    static func inUse(window: String?, pointer: String?, among displays: [String]) -> String? {
+        [window, pointer].compactMap { $0 }.first(where: displays.contains) ?? displays.first
+    }
+}
+
 struct WorkspaceProfile: Codable, Identifiable, Equatable, Sendable {
     var id = UUID()
     var name: String

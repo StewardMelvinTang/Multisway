@@ -6,11 +6,34 @@ import SwiftUI
 extension MultiswayApp {
     static let layoutLog = Logger(subsystem: "com.multisway.app", category: "Layouts")
 
-    @objc func chooseDisplay(_ item: NSMenuItem) {
-        selectLayoutDisplay(item.representedObject as? String)
+    /// The display in use, for Settings when it opens. An app that takes longer than a moment to say where its window is isn't waited for.
+    func displayInUse() -> String? {
+        let displays = WindowDisplay.connected
+        guard displays.count > 1 else { return displays.first?.id }
+        let window = windows.captureMenuTarget(UUID(), pid: externalPID, displays: displays) { _ in }
+        return MenuDisplay.inUse(window: window?.display, pointer: pointerDisplay, among: displays.map(\.id))
     }
 
-    /// Chooses which display the Layout menu, Settings and the layout editor act on.
+    private var pointerDisplay: String? {
+        WindowDisplay.connected.first { $0.bounds.contains(WindowDisplay.pointer) }?.id
+    }
+
+    /// The menu opens, or an app that took a while has said by now where its window is. Settings and the layout editor stay as they are.
+    func updateLayoutMenuDisplay() {
+        let before = layoutMenuDisplay
+        menuDisplay.open(window: menuWindow?.display, pointer: pointerDisplay, among: WindowDisplay.connected.map(\.id),
+                         at: ProcessInfo.processInfo.systemUptime)
+        if layoutMenuDisplay != before { rebuildLayoutMenus() }
+    }
+
+    /// A display picked in the Layout menu.
+    @objc func chooseDisplay(_ item: NSMenuItem) {
+        guard let id = item.representedObject as? String else { return }
+        menuDisplay.pick(id, at: ProcessInfo.processInfo.systemUptime)
+        rebuildLayoutMenus()
+    }
+
+    /// Chooses which display Settings and the layout editor act on.
     func selectLayoutDisplay(_ id: String?) {
         layoutDisplayID = id
         rebuildLayoutMenus()
@@ -23,7 +46,7 @@ extension MultiswayApp {
 
     @objc func changeLayout(_ item: NSMenuItem) {
         guard let id = item.representedObject as? String else { return }
-        chooseLayout(id)
+        chooseLayout(id, on: layoutMenuDisplay)
     }
 
     func applyLayout() {
@@ -63,15 +86,15 @@ extension MultiswayApp {
     func applyEditor(_ result: LayoutEditorResult, display: String) {
         var changed = result.changed
         // A change made on the desktop before is in what the editor showed, so Save keeps it too.
-        if result.selected == selectedLayout.id, adjustedLayouts[display] != nil, !changed.contains(where: { $0.id == result.selected }) {
-            changed.append(selectedLayout)
+        if result.selected == layout(on: display).id, adjustedLayouts[display] != nil, !changed.contains(where: { $0.id == result.selected }) {
+            changed.append(layout(on: display))
         }
         let touched = Set(changed.map(\.id)).union(result.deleted)
         for id in result.deleted { layouts.remove(id) }
         for layout in changed where layout.isValid { layouts.update(layout, select: false) }
         // What the editor saved counts on every display.
         for (id, adjusted) in adjustedLayouts where touched.contains(adjusted.id) { adjustedLayouts[id] = nil }
-        if result.selected != selectedLayout.id { adjustedLayouts[display] = nil }
+        if result.selected != layout(on: display).id { adjustedLayouts[display] = nil }
         for (id, layout) in workspaces.assignments where result.deleted.contains(layout) {
             workspaces.assignments[id] = nil
         }
@@ -82,18 +105,19 @@ extension MultiswayApp {
         applyLayout()
     }
 
-    /// Gives the display being edited a layout as it was saved, also its own one again after a change on the desktop.
-    func chooseLayout(_ id: String) {
-        guard let display = layoutDisplay, layouts.layouts.contains(where: { $0.id == id }) else { return }
-        guard id != selectedLayout.id || adjustedLayouts[display] != nil else { return }
+    /// Gives a display (the one Settings shows, unless another is named) a layout as it was saved, also its own one again after a
+    /// change on the desktop.
+    func chooseLayout(_ id: String, on display: String? = nil) {
+        guard let display = display ?? layoutDisplay, layouts.layouts.contains(where: { $0.id == id }) else { return }
+        guard id != layout(on: display).id || adjustedLayouts[display] != nil else { return }
         adjustedLayouts[display] = nil
         workspaces.assignments[display] = id
         applyLayout()
     }
 
-    /// Keeps the layout as it was changed on the desktop, under a name of its own.
+    /// Save as New Layout… in the menu: keeps the layout as it was changed on the desktop, under a name of its own.
     @objc func saveAsNewLayout() {
-        guard let display = layoutDisplay else { return }
+        guard let display = layoutMenuDisplay else { return }
         askForName("Save as New Layout", explanation: "Keeps the zones as they are on this display now.", placeholder: "Layout Name",
                    isFree: { [weak self] in self?.layouts.nameAvailable($0) == true }) { [weak self] name in
             guard let self else { return }
@@ -105,7 +129,13 @@ extension MultiswayApp {
         }
     }
 
-    @objc func showLayoutEditor() {
+    /// Edit Layout… in the menu bar: for the display the menu is about. An editor that is open comes to the front as it is.
+    @objc func editMenuLayout() {
+        if layoutEditor == nil { selectLayoutDisplay(layoutMenuDisplay) }
+        showLayoutEditor()
+    }
+
+    func showLayoutEditor() {
         if let layoutEditor {
             layoutEditor.makeKeyAndOrderFront(nil)
             return

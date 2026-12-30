@@ -46,6 +46,7 @@ struct CoreChecks {
         checkAppWork()
         checkTouchPill()
         checkDisplayLayouts()
+        checkMenuDisplay()
         checkAudioOwners()
         checkAppExceptionMigration()
         checkScreenLock()
@@ -1077,6 +1078,36 @@ struct CoreChecks {
         precondition(frames.count == 2 && frames[0].minX == 0 && frames[0].maxX == frames[1].minX && frames[1].maxX == 1800)
         // Reconnecting changes nothing stored: the same UUID resolves to the same layout.
         precondition(WorkspaceLibrary(assignments: workspaces.assignments).layouts(in: library).layout(for: external).id == "wide-right")
+    }
+
+    /// Which display the Layout menu and Settings start with.
+    static func checkMenuDisplay() {
+        let one = ["a"], two = ["a", "b"], three = ["a", "b", "c"]
+        precondition(MenuDisplay.inUse(window: "a", pointer: "a", among: one) == "a")
+        precondition(MenuDisplay.inUse(window: nil, pointer: nil, among: one) == "a")
+        precondition(MenuDisplay.inUse(window: "a", pointer: "a", among: []) == nil)
+        // The one with the window, or without a window the one with the pointer. One that is gone counts for neither.
+        precondition(MenuDisplay.inUse(window: "b", pointer: "a", among: two) == "b")
+        precondition(MenuDisplay.inUse(window: "c", pointer: "b", among: three) == "c")
+        precondition(MenuDisplay.inUse(window: nil, pointer: "b", among: three) == "b")
+        precondition(MenuDisplay.inUse(window: "gone", pointer: "b", among: three) == "b")
+        precondition(MenuDisplay.inUse(window: "gone", pointer: nil, among: three) == "a")
+
+        var menu = MenuDisplay()
+        func opened(_ window: String?, at time: Double, among displays: [String] = three) -> String? {
+            menu.open(window: window, pointer: "a", among: displays, at: time)
+            return menu.id
+        }
+        // The one in use, each time the menu opens.
+        precondition(opened("b", at: 0) == "b" && opened("c", at: 1) == "c" && opened(nil, at: 2) == "a")
+        // One picked by hand stays as long as the menu opens again within a minute, also when the app in front answers late.
+        menu.pick("b", at: 10)
+        precondition(menu.id == "b" && opened(nil, at: 12) == "b" && opened("c", at: 12.4) == "b")
+        precondition(opened("c", at: 70) == "b" && opened("c", at: 129) == "b")
+        precondition(opened("c", at: 190) == "c" && opened("a", at: 191) == "a")
+        // Unplugged: the one in use, also once it is back.
+        menu.pick("b", at: 200)
+        precondition(opened("c", at: 201, among: ["a", "c"]) == "c" && opened("a", at: 202) == "a")
     }
 
     /// The user's Mac on November 23: one 1800 × 1169 display, usable area y 39…1112, Narrow Left / Wide

@@ -55,6 +55,9 @@ extension MultiswayApp {
         if let settingsWindow {
             window = settingsWindow
         } else {
+            // It opens on the display in use, and starts with that one's layout.
+            layoutDisplayID = displayInUse()
+            rebuildLayoutMenus()
             var actions = SettingsActions()
             actions.stackBarChanged = { [weak self] in
                 self?.stackBar.restoreDismissed()
@@ -83,7 +86,7 @@ extension MultiswayApp {
             window = Self.hostedWindow(size: SettingsView.windowSize, title: "Multisway Settings",
                                        miniaturizable: true, rootView: view)
             window.delegate = self
-            window.center()
+            Self.center(window, on: layoutDisplay)
             settingsWindow = window
         }
         present(window)

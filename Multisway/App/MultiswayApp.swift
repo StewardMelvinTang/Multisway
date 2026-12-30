@@ -23,7 +23,9 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     /// The latest app activation's follow-up exposure checks; a newer activation replaces them.
     var exposureFollowUp: UUID?
     var shownStackZones: Set<ZoneID> = []
+    /// The display that Settings and the layout editor are about, and the one of the Layout menu.
     var layoutDisplayID: String?
+    var menuDisplay = MenuDisplay()
     let workspaceMenu = NSMenu(title: "Workspaces")
     var layoutSavePending = false
     /// The saved stacks are restored once, at the first display recovery with the permission.
@@ -373,8 +375,10 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
             // Its app took a while, and the menu is open by now.
             guard let self, self.menuContext?.token == context.token, self.menuWindow != window else { return }
             self.menuWindow = window
+            self.updateLayoutMenuDisplay()
             self.rebuildMenu()
         }
+        updateLayoutMenuDisplay()
         rebuildMenu()
     }
 
@@ -385,17 +389,24 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
             ? lastExternalPID : front?.processIdentifier
     }
 
-    var layoutDisplay: String? {
+    var layoutDisplay: String? { connected(layoutDisplayID) }
+
+    var layoutMenuDisplay: String? { connected(menuDisplay.id) }
+
+    /// This display, or the first one when it isn't connected.
+    private func connected(_ id: String?) -> String? {
         let displays = WindowDisplay.connected
-        return displays.first(where: { $0.id == layoutDisplayID })?.id ?? displays.first?.id
+        return displays.first(where: { $0.id == id })?.id ?? displays.first?.id
     }
 
     var displayLayouts: DisplayLayouts {
         workspaces.layouts(in: layouts, adjusted: adjustedLayouts)
     }
 
-    var selectedLayout: WindowLayout {
-        layoutDisplay.map { displayLayouts.layout(for: $0) } ?? layouts.unassigned
+    var selectedLayout: WindowLayout { layout(on: layoutDisplay) }
+
+    func layout(on display: String?) -> WindowLayout {
+        display.map { displayLayouts.layout(for: $0) } ?? layouts.unassigned
     }
 
     /// One entry point for hotkeys and menu items. The stack picker is UI; everything else is a window command.

@@ -144,7 +144,7 @@ extension MultiswayApp {
     }
 
     func rebuildLayoutMenus() {
-        let displays = WindowDisplay.connected, selected = selectedLayout
+        let displays = WindowDisplay.connected, shown = layoutMenuDisplay, selected = layout(on: shown)
         layoutMenu.removeAllItems()
         if displays.count > 1 {
             let item = NSMenuItem(title: "Display", action: nil, keyEquivalent: "")
@@ -155,7 +155,7 @@ extension MultiswayApp {
                 let choice = NSMenuItem(title: "\(index + 1). \(label)", action: #selector(chooseDisplay(_:)), keyEquivalent: "")
                 choice.target = self
                 choice.representedObject = display.id
-                choice.state = display.id == layoutDisplay ? .on : .off
+                choice.state = display.id == shown ? .on : .off
                 displayMenu.addItem(choice)
             }
             item.submenu = displayMenu
@@ -180,7 +180,7 @@ extension MultiswayApp {
             custom.forEach(add)
         }
         settingsModel.layouts = all
-        settingsModel.currentLayoutID = selected.id
+        settingsModel.currentLayoutID = selectedLayout.id
         settingsModel.displays = displayChoices
         settingsModel.displayID = layoutDisplay ?? ""
         settingsModel.zoneNames = displays.map { displayLayouts.layout(for: $0.id).zones.map(\.title) }
@@ -192,7 +192,7 @@ extension MultiswayApp {
             save.image = Self.menuSymbol("square.and.arrow.down")
             layoutMenu.addItem(save)
         }
-        let edit = NSMenuItem(title: "Edit Layout…", action: #selector(showLayoutEditor), keyEquivalent: "")
+        let edit = NSMenuItem(title: "Edit Layout…", action: #selector(editMenuLayout), keyEquivalent: "")
         edit.target = self
         edit.image = Self.menuSymbol("rectangle.3.group")
         layoutMenu.addItem(edit)
