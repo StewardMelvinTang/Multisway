@@ -9,7 +9,8 @@
 <p align="center">A free, open-source window manager for macOS</p>
 
 <p align="center">
-  <a href="https://buymeacoffee.com/melvintangdev"><img src=".github/assets/buy-me-a-coffee.png" alt="Buy me a coffee" height="46"></a>
+  <a href="https://github.com/StewardMelvinTang/Multisway/releases/latest/download/Multisway.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/button-download-dark.svg"><img src=".github/assets/button-download-light.svg" alt="Download for free" height="80" align="middle"></picture></a>
+  <a href="https://buymeacoffee.com/melvintangdev"><img src=".github/assets/buy-me-a-coffee.png" alt="Buy me a coffee" height="46" align="middle"></a>
 </p>
 
 <p align="center">
@@ -50,7 +51,7 @@
     <td width="50%" valign="top">
       <img src=".github/assets/move.webp" alt="A window is moved by dragging from the middle of its content, then made larger" width="100%">
       <h3>Move and resize from anywhere</h3>
-      <p>Hold <kbd>⌥</kbd>&nbsp;<kbd>⌘</kbd> and drag from anywhere in a window to move it, with fully customizable shortcuts.</p>
+      <p>Hold <kbd>⌃</kbd>&nbsp;<kbd>⌥</kbd> and drag from anywhere in a window to move it, with fully customizable shortcuts.</p>
       <p>Right-drag with the same keys to resize it. Turn both on in Settings.</p>
     </td>
   </tr>
@@ -98,9 +99,11 @@
   </tr>
 </table>
 
-## Try it
+## Download
 
-Multisway isn’t out yet. [Join the waitlist](https://multisway.com/#waitlist) and I’ll email you when there’s a spot in the private beta. If you have Xcode 27.3 or later, you don’t have to wait: build it yourself.
+[Download Multisway](https://github.com/StewardMelvinTang/Multisway/releases/latest/download/Multisway.dmg), open the disk image and drag Multisway into Applications. It needs a Mac with Apple silicon and macOS 14 or later. What changed in each version is on the [releases page](https://github.com/StewardMelvinTang/Multisway/releases).
+
+The welcome screen shows you around and helps with the permission. macOS needs your OK before an app can move other windows ([why its warning sounds so strict](https://multisway.com/#macos-warning)).
 
 ### Build it yourself
 
