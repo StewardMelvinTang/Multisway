@@ -1,0 +1,51 @@
+<?xml version="1.0" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Multisway</title>
+        <item>
+            <title>1.0.0</title>
+            <pubDate>Fri, 01 Jan 2027 07:07:30 +0800</pubDate>
+            <link>https://multisway.com</link>
+            <sparkle:version>119</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[## Multisway 1.0
+
+The first public release of Multisway, a free and open-source window manager for Mac. Snap your windows into zones, stack them as tabs, and switch with one click.
+
+### Stacks and tabs
+- Stack windows from any app in one zone and switch between them with tabs.
+- Switch with a click, or with Control-Option-Q and Control-Option-E.
+- Drag a tab to another zone to move its window there.
+- Pull a tab out of its stack to make it a floating window.
+- Drop files on a tab to open them in that app.
+- Show tabs as a compact pill or a full tab bar, with unread and sound badges.
+
+### Zones and layouts
+- Hold Shift while dragging a window to snap it into a zone.
+- Snap to zones 1 to 8 with Control-Option-1 to 8.
+- Choose from 12 layouts or create your own.
+- Switch layouts freely. Your windows return to where you left them.
+- Drag the line between two windows to resize both.
+- Keep a separate layout on each display, and save your layouts as workspaces.
+
+### Window control
+- Move windows between zones and displays with the keyboard.
+- Optional: move or resize a window from anywhere inside it.
+- Optional: maximize windows with the green button instead of entering full screen.
+- Works with touch on touchscreen Macs.
+
+### Customization
+- Change the shortcuts, theme and tab style, including Liquid Glass on macOS 26 and later.
+- Exclude any app from snapping and stacking.
+
+Multisway needs a Mac with Apple silicon and macOS 14 or later.
+]]></description>
+            <enclosure url="https://github.com/StewardMelvinTang/Multisway/releases/download/v1.0.0/Multisway.dmg" length="5597601" type="application/octet-stream" sparkle:edSignature="sx8g1uqW7xZTMFEYWk+I3iKtS8MKfOdRTYkqAK8mG12PteqC1EqBxgAN+s6BroZB9KyD16UAgzwvZPUFugLfAA=="></enclosure>
+        </item>
+    </channel>
+</rss><!-- sparkle-signatures:
+edSignature: q+Ee1BLOlGpYyb7FkZaq1nrlYjVf96cPYjG4+Fh18v4GqscT6bpgu93YY9w3EP5KGXnoOctJUZruoKvcaZ2zDQ==
+length: 2631
+-->
