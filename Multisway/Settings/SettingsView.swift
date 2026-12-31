@@ -57,14 +57,15 @@ final class SettingsModel {
     /// Connected displays and the one that the layout choices below apply to.
     var displays: [DisplayChoice] = []
     var displayID = ""
-    /// The layout each connected display uses, as zone shortcuts resolve it. Marks the shortcuts whose
-    /// zone none of them has.
-    var screenLayouts: [ScreenLayout] = []
-}
+    /// The names of the zones on each connected display, in the order of their numbers.
+    var zoneNames: [[String]] = []
 
-struct ScreenLayout: Hashable, Sendable {
-    let name: String
-    let zoneCount: Int
+    /// What zone `number` is on the connected displays: "Left", "Left or Top Left", or nothing when no layout has that many.
+    func name(ofZone number: Int) -> String? {
+        var names: [String] = []
+        for zones in zoneNames where zones.indices.contains(number - 1) && !names.contains(zones[number - 1]) { names.append(zones[number - 1]) }
+        return names.isEmpty ? nil : names.joined(separator: " or ")
+    }
 }
 
 struct DisplayChoice: Identifiable, Hashable, Sendable {
@@ -111,11 +112,11 @@ struct SettingsView: View {
                 Group {
                     switch model.pane {
                     case .general: GeneralPane(actions: actions)
-                    case .appearance: AppearancePane(actions: actions)
+                    case .appearance: AppearancePane(shortcuts: shortcuts, actions: actions)
                     case .layouts: LayoutsPane(model: model, actions: actions)
                     case .stacks: StacksPane(actions: actions)
                     case .movement: MovementPane(actions: actions)
-                    case .shortcuts: ShortcutsPane(model: model, shortcuts: shortcuts, actions: actions)
+                    case .shortcuts: ShortcutsPane(model: model, shortcuts: shortcuts)
                     case .permissions: PermissionsPane()
                     case .about: AboutPane(actions: actions)
                     }
@@ -297,7 +298,7 @@ private struct GeneralPane: View {
 }
 
 /// Shown only in builds with Sparkle (Debug and Release). Reads and writes through `SoftwareUpdate`,
-/// the same object as the menu bar item's Check for Updates….
+/// the same object as the menu bar item's Update Available….
 private struct UpdatesSection: View {
     @ObservedObject private var updater = SoftwareUpdate.shared
 
@@ -321,6 +322,7 @@ private struct UpdatesSection: View {
 // MARK: - Appearance
 
 private struct AppearancePane: View {
+    let shortcuts: ShortcutSettings
     let actions: SettingsActions
     @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
     @AppStorage(HighlightPreference.styleKey) private var highlight = HighlightPreference.Style.accent
@@ -342,7 +344,7 @@ private struct AppearancePane: View {
                         .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(color, lineWidth: 2) }
                         .overlay {
                             if showLabel {
-                                Text("Right Zone")
+                                ZoneLabel(title: "Right", shortcut: shortcuts.working(.snapZone(2))?.displayString)
                                     .font(.caption.weight(.semibold))
                                     .padding(.horizontal, 8).padding(.vertical, 4)
                                     .background(.regularMaterial, in: Capsule())
@@ -387,7 +389,7 @@ private struct LayoutsPane: View {
     var body: some View {
         Form {
             Section {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+                LazyVGrid(columns: columns, alignment: .center, spacing: 14) {
                     ForEach(model.layouts) { layout in
                         let selected = layout.id == model.currentLayoutID
                         Button {
@@ -419,7 +421,7 @@ private struct LayoutsPane: View {
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, 10)
             } header: {
                 HStack(alignment: .firstTextBaseline) {
                     Text("Choose a Layout")
@@ -432,7 +434,7 @@ private struct LayoutsPane: View {
                         .help("Each display has its own layout.")
                     }
                     Spacer()
-                    Button("Edit Layouts…", action: actions.editLayouts)
+                    Button("Edit Layout…", action: actions.editLayouts)
                         .help("Change zones and their shortcuts.")
                 }
             } footer: {
@@ -462,13 +464,14 @@ private struct StacksPane: View {
     @AppStorage(StackBackground.key) private var background = StackBackground.standard.rawValue
     @AppStorage(StackAppearance.opacityKey) private var pillOpacity = StackAppearance.defaultOpacity
     @AppStorage(StackAppearance.hoverSpeedKey) private var hoverSpeed = 1.0
-    @AppStorage(AlwaysShowPillsPreference.key) private var alwaysShow = false
+    @AppStorage(AlwaysShowPillsPreference.key) private var alwaysShow = true
     @AppStorage(StackStylePreference.key) private var stackStyle = StackStyle.pill
     @AppStorage(CloseButtonsPreference.key) private var closeButtons = CloseButtonsPreference.Mode.hover.rawValue
     @AppStorage(TabDragPreference.key) private var dragTabs = true
     @AppStorage(SoundBadgePreference.key) private var soundBadge = true
     @AppStorage(StackAppearance.tabBarOpacityKey) private var tabBarOpacity = StackAppearance.tabBarOpacity
     @AppStorage(PillPositionPreference.key) private var pillPosition = StackPillPlacement.Position.center.rawValue
+    @AppStorage(PillOffsetPreference.key) private var pillOffset = PillOffsetPreference.standard
     @AppStorage(TabLabelAlignmentPreference.key) private var tabLabelAlignment = StackPillPlacement.Position.center.rawValue
 
     var body: some View {
@@ -489,7 +492,7 @@ private struct StacksPane: View {
                 ExplainedToggle("Stack maximized windows", isOn: $stackMaximized,
                                 help: "Maximized windows share one stack, so you can switch between them with tabs.")
                 ExplainedToggle("Drag tabs to other zones", isOn: $dragTabs,
-                                help: "Drag a tab to another zone to move its window. Drop it between two zones to take it out of the stack.")
+                                help: "Drag a tab to another zone to move its window. Pull it away from the tabs for a floating window.")
             }
             Section("Tabs") {
                 Picker("Close buttons", selection: $closeButtons) {
@@ -507,16 +510,18 @@ private struct StacksPane: View {
                 }
             }
             if stackStyle == .pill {
-                Section("Pill") {
+                Section {
                     Toggle("Show tabs", isOn: $showAutomaticStackBar)
                     ExplainedToggle("Show tabs on every stack", isOn: $alwaysShow, help: "When this is off, only the stack you’re using shows tabs.")
                         .disabled(!showAutomaticStackBar)
                     Picker(selection: $pillPosition) {
-                        ForEach(StackPillPlacement.Position.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                        ForEach(StackPillPlacement.Position.allCases, id: \.self) { Text($0.placeLabel).tag($0.rawValue) }
                     } label: {
-                        ExplainedLabel("Position", help: "Moves every pill. You can still drag one elsewhere.")
+                        ExplainedLabel("Position", help: "Left and Right turn the pill upright at that side of its zone. You can still drag one elsewhere.")
                     }
                     .pickerStyle(.segmented)
+                    pointSlider("Offset", help: "How far the pill stays from the top of its zone, or from the side when it is upright.",
+                                value: $pillOffset, in: PillOffsetPreference.range)
                     percentSlider("Size", value: $pillSize, in: StackAppearance.sizeRange)
                     backgroundPicker
                     percentSlider("Opacity", value: $pillOpacity, in: StackAppearance.opacityRange)
@@ -526,6 +531,8 @@ private struct StacksPane: View {
                         Text("Quick").tag(0.65)
                         Text("Instant").tag(0.4)
                     }
+                } header: {
+                    PictureHeader("Pill") { PillPicture() }
                 }
             } else {
                 Section("Tab Bar") {
@@ -550,6 +557,7 @@ private struct StacksPane: View {
         .onChange(of: pillOpacity) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: tabBarOpacity) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: pillPosition) { _, _ in actions.stackAppearanceChanged() }
+        .onChange(of: pillOffset) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: tabLabelAlignment) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: hoverSpeed) { _, _ in actions.stackAppearanceChanged() }
         .onChange(of: alwaysShow) { _, _ in actions.pillModeChanged() }
@@ -574,6 +582,20 @@ extension View {
             Text(value.wrappedValue, format: .percent.precision(.fractionLength(0)))
                 .monospacedDigit()
                 .frame(width: 45, alignment: .trailing)
+        }
+    }
+
+    /// A slider in whole points. It has too many steps to mark each of them.
+    func pointSlider(_ title: String, help: String, value: Binding<Double>, in range: ClosedRange<Double>) -> some View {
+        LabeledContent {
+            Slider(value: Binding(get: { value.wrappedValue }, set: { value.wrappedValue = $0.rounded() }), in: range) { Text(title) }
+                .labelsHidden()
+                .accessibilityValue("\(Int(value.wrappedValue)) points")
+            Text("\(Int(value.wrappedValue)) pt")
+                .monospacedDigit()
+                .frame(width: 45, alignment: .trailing)
+        } label: {
+            ExplainedLabel(title, help: help)
         }
     }
 }
@@ -601,7 +623,10 @@ private struct MovementPane: View {
                 Toggle("Resize by right-dragging", isOn: $pointerResizeEnabled)
                 HoldKeysRow(chord: $pointerMoveChord)
                     .disabled(!pointerMoveEnabled && !pointerResizeEnabled)
-                Footnote("Hold the keys, then drag inside a window. Escape cancels.")
+                // With Shift among the keys the zones show from the start.
+                let hint = pointerMoveEnabled && !pointerMoveChord.keys.contains(.shift)
+                    ? "You can let go of these keys once the window moves. Hold Shift to snap it to a zone. " : ""
+                Footnote("Hold the keys, then drag inside a window. \(hint)Escape cancels.")
             }
             AppExceptionsSection()
             if MacTiling.available { MacTilingSection() }
@@ -825,95 +850,58 @@ private struct MacTilingSection: View {
     }
 }
 
-struct KeyCap: View {
-    let text: String
-
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 12, weight: .medium, design: .rounded))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
-            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(Color.primary.opacity(0.14)) }
-    }
-}
-
 // MARK: - Shortcuts
 
 private struct ShortcutsPane: View {
     let model: SettingsModel
     let shortcuts: ShortcutSettings
-    let actions: SettingsActions
 
     private func recorderRow(_ action: HotKeyAction) -> some View {
-        LabeledContent(action.title) {
-            VStack(alignment: .trailing, spacing: 2) {
-                ShortcutRecorder(combo: shortcuts.combo(for: action), onRecord: { combo in
-                    shortcuts.set(combo, for: action).map { "Already used by \($0.title)." }
-                }, onClear: {
-                    shortcuts.set(nil, for: action)
-                }, onRecordingChange: { shortcuts.isRecording = $0 })
-                if shortcuts.unavailable.contains(action) {
-                    Text("macOS or another app already uses this shortcut.")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
-            }
-            // The field is a little higher than a row's text. This keeps the row as high as any other.
-            .padding(.vertical, -3)
-        }
+        LabeledContent(action.title) { recorder(action) }
     }
 
-    /// Why a zone shortcut does nothing now: no connected display's layout has that zone.
-    private var missingZoneNote: String {
-        let names = Set(model.screenLayouts.map(\.name))
-        return names.count == 1 ? "Not in \(names.first!)" : "Not in the layouts on your displays"
+    private func recorder(_ action: HotKeyAction) -> some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            ShortcutRecorder(combo: shortcuts.combo(for: action), onRecord: { combo in
+                shortcuts.set(combo, for: action).map { "Already used by \($0.title)." }
+            }, onClear: {
+                shortcuts.set(nil, for: action)
+            }, onRecordingChange: { shortcuts.isRecording = $0 })
+            if shortcuts.unavailable.contains(action) {
+                Text("macOS or another app already uses this shortcut.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+        }
+        // The field is a little higher than a row's text. This keeps the row as high as any other.
+        .padding(.vertical, -3)
     }
 
     var body: some View {
         Form {
+            Section("Zones") {
+                ForEach(1...WindowLayout.maximumZones, id: \.self) { number in
+                    let name = model.name(ofZone: number)
+                    LabeledContent {
+                        recorder(.snapZone(number))
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("Zone \(number)").foregroundStyle(name == nil ? .secondary : .primary)
+                            if let name { Text(name).foregroundStyle(.secondary) }
+                        }
+                    }
+                }
+                Footnote("Click a shortcut, then press the new keys. A layout with three zones uses the first three.")
+            }
             Section("Stacks") {
-                ForEach([HotKeyAction.previous, .next, .stackPicker], id: \.self) { recorderRow($0) }
-                Footnote("Click a shortcut, then press the new keys.")
+                ForEach([HotKeyAction.previous, .next, .stackPicker, .restore], id: \.self) { recorderRow($0) }
+                Footnote("Make Floating Window takes a window out of its stack and gives it its earlier size back.")
             }
             Section("Move and Resize") {
-                ForEach([HotKeyAction.move(.left), .move(.right), .move(.up), .move(.down), .maximize, .restore], id: \.self) {
+                ForEach([HotKeyAction.move(.left), .move(.right), .move(.up), .move(.down), .maximize], id: \.self) {
                     recorderRow($0)
                 }
-                Footnote("Restore puts a window back as it was before snapping.")
-            }
-            Section("Zones") {
-                let zones = shortcuts.zones.sorted { $0.key < $1.key }
-                // Kept, not removed: the shortcut snaps again once a display uses a layout with that zone.
-                let missing = WindowLayout.missingZoneNumbers(zones.map(\.key),
-                                                              zoneCounts: model.screenLayouts.map(\.zoneCount))
-                if zones.isEmpty {
-                    Text("No zone shortcuts yet.").foregroundStyle(.secondary)
-                }
-                ForEach(zones, id: \.key) { zone, combo in
-                    let isMissing = missing.contains(zone)
-                    LabeledContent {
-                        HStack(spacing: 6) {
-                            if shortcuts.unavailable.contains(.snapZone(zone)) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(.orange)
-                                    .help("macOS or another app already uses this shortcut.")
-                            }
-                            KeyCap(combo.displayString)
-                                .opacity(isMissing ? 0.45 : 1)
-                        }
-                    } label: {
-                        Text("Snap to Zone \(zone)")
-                            .foregroundStyle(isMissing ? .secondary : .primary)
-                        if isMissing { Text(missingZoneNote) }
-                    }
-                    .help(isMissing ? "Works again when a display uses a layout with \(zone) zones or more." : "")
-                }
-                LabeledContent("Zone shortcuts") {
-                    Button("Edit in Layout Editor…", action: actions.editLayouts)
-                }
+                Footnote("Maximize a second time to go back.")
             }
             Section {
                 HStack {

@@ -386,6 +386,13 @@ final class StackBar {
         updateBadgeMonitoring()
     }
 
+    /// Picks this tab while the picker is open. False when it isn't.
+    func pick(tab number: Int) -> Bool {
+        guard let pickingZone, let pill = pills[pickingZone] else { return false }
+        pill.pick(tab: number)
+        return true
+    }
+
     func resetPanel() {
         if let pickingZone { pills[pickingZone]?.endPicking() }
         pickingZone = nil
@@ -547,7 +554,7 @@ private final class StackPill: NSObject {
     private var onPickingEnded: (() -> Void)?
     private var onSelect: ((WindowID) -> Void)?
     private var dismissed: (members: Set<WindowID>, snapRevision: UUID?)?
-    private var placement = StackPillPlacement(position: PillPositionPreference.current)
+    private var placement = StackPillPlacement(position: PillPositionPreference.current, offset: PillOffsetPreference.current)
     private var drag: Drag?
     private var dragCenter: CGPoint?
     private var suppressClick = false
@@ -645,15 +652,8 @@ private final class StackPill: NSObject {
 
     func debugButton(close: Bool) -> CGPoint? {
         guard let panel, panel.isVisible, !model.tabBar, model.expansion > 0.9 else { return nil }
-        let vertical = model.docking >= 0.5
-        let tabs = model.pillTabs(vertical: vertical)
-        let count = CGFloat(max(1, model.snapshot?.choices.count ?? 1))
-        let tabsEnd = tabs.start * 2 + tabs.step * count
-        // Horizontal: [tabs][style][×]. Docked: [tabs] then × then the style button below it.
-        let slot: CGFloat = vertical ? (close ? 0 : 1) : (close ? 1 : 0)
-        let along = tabsEnd + model.close * (slot + 0.5)
-        return vertical ? CGPoint(x: pillFrame.midX, y: pillFrame.maxY - along)
-            : CGPoint(x: pillFrame.minX + along, y: pillFrame.midY)
+        let buttons = model.pillButtons(vertical: model.docking >= 0.5), button = close ? buttons.hide : buttons.style
+        return CGPoint(x: pillFrame.minX + button.midX, y: pillFrame.maxY - button.midY)
     }
 
     var debugWindow: (number: Int, frame: CGRect, above: CGWindowID?)? {
@@ -780,10 +780,6 @@ private final class StackPill: NSObject {
         updateProximity(at: NSEvent.mouseLocation)
     }
 
-    /// The pill keeps this far inside its zone's sides and bottom, and `pillTopInset` from its top.
-    static let pillSideInset: CGFloat = 6
-    static let pillTopInset: CGFloat = 7
-
     /// Where the panel goes for a zone (Accessibility coordinates), in AppKit coordinates: the tab bar's
     /// strip, reaching one corner radius below it to fill the gaps beside the rounded top corners of the
     /// window under it (see `TabStripShape`); or the area the pill moves in. Nil when the zone is too small.
@@ -794,10 +790,7 @@ private final class StackPill: NSObject {
             let bounds = CGRect(x: strip.minX, y: strip.minY - fillet, width: strip.width, height: strip.height + fillet)
             return bounds.width >= 44 ? bounds : nil
         }
-        let frame = WindowDisplay.appKitFrame(zone)
-        let side = Self.pillSideInset, top = Self.pillTopInset
-        let bounds = CGRect(x: frame.minX + side, y: frame.minY + side,
-                            width: frame.width - 2 * side, height: frame.height - side - top)
+        let bounds = StackPillPlacement.room(in: WindowDisplay.appKitFrame(zone))
         return bounds.width >= 44 && bounds.height >= 44 ? bounds : nil
     }
 
@@ -959,6 +952,7 @@ private final class StackPill: NSObject {
             : model.tabBar ? StackAppearance.tabBarOpacity : StackAppearance.pillOpacity
         let labelAlignment = TabLabelAlignmentPreference.current.alignment
         if model.tabLabelAlignment != labelAlignment { model.tabLabelAlignment = labelAlignment }
+        placement.offset = PillOffsetPreference.current
         // A new Position setting moves the pill there, forgetting where it was dragged and its dock.
         if placement.apply(PillPositionPreference.current) {
             dragCenter = nil
@@ -1472,14 +1466,9 @@ private final class StackPill: NSObject {
     /// starts on either moves the pill, as the grip does.
     private func pillControl(at location: CGPoint) -> String? {
         guard !tabBar, model.expansion > 0 else { return nil }
-        let vertical = model.docking >= 0.5
-        let tabs = model.pillTabs(vertical: vertical)
-        let count = CGFloat(max(1, model.snapshot?.choices.count ?? 1))
-        let buttons = 2 * tabs.start + tabs.step * count
-        let along = vertical ? location.y - model.origin.y : location.x - model.origin.x
-        guard along >= buttons else { return nil }
-        // Horizontal: the style button, then hide. Docked: hide, then the style button.
-        return (along < buttons + model.close) != vertical ? "the style button" : "the hide button"
+        let buttons = model.pillButtons(vertical: model.docking >= 0.5)
+        let point = CGPoint(x: location.x - model.origin.x, y: location.y - model.origin.y)
+        return buttons.style.contains(point) ? "the style button" : buttons.hide.contains(point) ? "the hide button" : nil
     }
 
     /// The same path as clicking the tab: the highlight moves at once, then the window is raised. Its app coming
@@ -1670,9 +1659,9 @@ private final class StackPill: NSObject {
         // The pill's end without the buttons (left, or top when docked) is a grip even over the first icon.
         let vertical = model.docking >= 0.5
         let along = vertical ? location.y - model.origin.y : location.x - model.origin.x
+        let fingerGrip = touch ? TouchPill.endGrip(step: model.pillTabs(vertical: vertical).step, open: model.expansion >= 0.5) : 0
         let source = TabLiftGesture.pillSource(along: along, length: vertical ? model.size.height : model.size.width,
-                                               onEntry: pressedChoice != nil && dragsOut,
-                                               minimumGrip: touch ? TouchPill.target : 0)
+                                               onEntry: pressedChoice != nil && dragsOut, minimumGrip: fingerGrip)
         if source == .grip, pressedChoice != nil, dragsOut {
             // A click there is a click on the pill, not on that app.
             pressedChoice = nil
@@ -1689,7 +1678,7 @@ private final class StackPill: NSObject {
         self.gesture = gesture
         switch (before, phase) {
         case (.lifted, .lifted):
-            lift?.move(to: pointer, overHome: gesture.isHome(pointer))
+            lift?.move(to: pointer, reach: reach(of: gesture, at: pointer))
         case (_, .lifted):
             liftPressedTab(at: pointer)
         case (.lifted, .docked):
@@ -1705,19 +1694,23 @@ private final class StackPill: NSObject {
     /// The pull passed the threshold: the pressed entry's window is lifted. Its tab dims until the drop
     /// moves the window or the lift is cancelled.
     private func liftPressedTab(at pointer: CGPoint) {
-        guard let choice = pressedChoice, let snapshot = model.snapshot, let lift, let press = gesture?.press else {
-            gesture?.cancel()
+        guard let choice = pressedChoice, let snapshot = model.snapshot, let lift, let gesture else {
+            self.gesture?.cancel()
             return
         }
         suppressClick = true
         model.lifted = choice.id
         model.pulledOut = true
         lift.begin(.init(zone: snapshot.zone, window: choice.id, title: choice.title, icon: model.icons[choice.pid],
-                         home: press, byFinger: pressByFinger), at: pointer) { [weak self] in
+                         home: gesture.press, byFinger: pressByFinger), at: pointer, reach: reach(of: gesture, at: pointer)) { [weak self] in
             guard let self else { return }
             self.gesture?.cancel()
             self.model.lifted = nil
         }
+    }
+
+    private func reach(of gesture: TabLiftGesture, at pointer: CGPoint) -> TabLift.Reach {
+        .init(isHome: gesture.isHome(pointer), distance: gesture.distanceFromHome(pointer))
     }
 
     /// The button was released. Returns what the press was (nil when no press is tracked).
@@ -1732,7 +1725,7 @@ private final class StackPill: NSObject {
         case .drop:
             // The dropped window is focused in its new zone: the pill's own doing.
             if let lifted { actedOn(lifted) }
-            let dropped = lift?.window == lifted && lift?.finish(at: pointer, overHome: gesture.isHome(pointer)) == true
+            let dropped = lift?.window == lifted && lift?.finish(at: pointer, reach: reach(of: gesture, at: pointer)) == true
             if dropped, let lifted {
                 // The tab stays dimmed until its window has left this stack (`update`), or a moment passes.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
@@ -1851,14 +1844,16 @@ private final class StackPill: NSObject {
         default:
             guard let text = event.charactersIgnoringModifiers, !text.isEmpty,
                   event.modifierFlags.intersection([.command, .control]).isEmpty else { return }
-            if model.filter.isEmpty, let digit = Int(text), (1...9).contains(digit) {
-                if choices.indices.contains(digit - 1) { choose(choices[digit - 1].id) } else { NSSound.beep() }
-                return
-            }
+            if model.filter.isEmpty, let digit = Int(text), (1...9).contains(digit) { pick(tab: digit); return }
             guard text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { return }
             model.filter += text
             if let first = pickerMatches.first { model.pickerIndex = first; announceHighlight() } else { NSSound.beep() }
         }
+    }
+
+    func pick(tab number: Int) {
+        guard let choices = model.snapshot?.choices, choices.indices.contains(number - 1) else { NSSound.beep(); return }
+        choose(choices[number - 1].id)
     }
 
     private func choose(_ id: WindowID) {
@@ -2259,19 +2254,15 @@ private final class StackPill: NSObject {
         let metrics = TouchPill.metrics(scale: model.scale, expansion: expansion, touch: touch ?? model.touch)
         let row = metrics.row
         let tab = metrics.tab
-        // The × and the style button.
-        let controls = 2 * metrics.control
         let inset = 8 * model.scale
-        return (CGSize(width: min(bounds.width, count * tab + controls + inset), height: row),
-                CGSize(width: min(bounds.width, tab + inset), height: min(bounds.height, count * row + controls + inset)))
+        return (CGSize(width: min(bounds.width, count * tab + metrics.controls(vertical: false) + inset), height: row),
+                CGSize(width: min(bounds.width, tab + inset), height: min(bounds.height, count * row + metrics.controls(vertical: true) + inset)))
     }
 
     private func frame(expansion: CGFloat, docking: CGFloat, touch: CGFloat? = nil) -> CGRect {
         let sizes = sizes(expansion: expansion, touch: touch)
-        let center = dragCenter ?? placement.center(in: bounds)
-        let horizontal = StackPillPlacement.frame(size: sizes.horizontal, near: center, in: bounds)
-        let vertical = StackPillPlacement.frame(size: sizes.vertical, near: center,
-                                                dock: docking < 0 ? .left : .right, in: bounds)
+        let horizontal = placement.frame(size: sizes.horizontal, moving: dragCenter, in: bounds)
+        let vertical = placement.frame(size: sizes.vertical, dock: docking < 0 ? .left : .right, moving: dragCenter, in: bounds)
         let docking = abs(docking)
         return CGRect(x: horizontal.minX + (vertical.minX - horizontal.minX) * docking,
                       y: horizontal.minY + (vertical.minY - horizontal.minY) * docking,
@@ -2312,9 +2303,9 @@ private final class StackPill: NSObject {
         // while docking), plus room for the shadow. It moves only when the pill is dragged or docks,
         // so hovering redraws the pill inside a still window. Resizing the window on every frame of
         // the hover animation let the window and its content update out of step, which flickered.
-        var docks: [CGFloat] = [0]
-        if dockTarget != 0 { docks.append(dockTarget) }
-        if dockProgress != 0 { docks.append(dockProgress < 0 ? -1 : 1) }
+        // A pill at rest needs the one form it has: the other one can be in another part of the zone.
+        var docks: [CGFloat] = [dockTarget]
+        if dockProgress != dockTarget { docks += [0, dockProgress < 0 ? -1 : 1] }
         // With a touch screen, also room for the pill a finger opens (`TouchPill`).
         var touches: [CGFloat] = [model.touch]
         if TouchScreens.connected || touchTarget > 0 { touches.append(1) }
@@ -2457,6 +2448,9 @@ private final class StackBarModel {
         let underGlass = background == .glass && !tabBar
         return max(highContrast ? (underGlass ? 1 : 0.9) : 0, background.tint(opacity: opacity, underGlass: underGlass))
     }
+    /// How much of the glass is macOS's clear kind (`GlassLayer`): the less Opacity, the more.
+    var clarity: Double { surface == .glass && !highContrast ? StackBackground.clarity(opacity: opacity) : 0 }
+    func legibleTitle(dimming: Double = 0) -> LegibleTitle { LegibleTitle(tint: tint, clarity: clarity, dimming: dimming) }
     /// The same for the soft shadow around app icons, which have none on glass (`LegibilityShadow`).
     var iconTint: Double { surface == .glass ? 1 : tint }
     var reduceMotion = false
@@ -2523,6 +2517,12 @@ private final class StackBarModel {
     func pillTabs(vertical: Bool) -> TouchPill.Tabs {
         TouchPill.tabs(in: vertical ? self.vertical : horizontal, vertical: vertical, count: snapshot?.choices.count ?? 1,
                        metrics: metrics, scale: scale)
+    }
+
+    /// Where the pill's own two buttons take clicks, in its own coordinates (top-left).
+    func pillButtons(vertical: Bool) -> (style: CGRect, hide: CGRect) {
+        TouchPill.buttons(in: vertical ? self.vertical : horizontal, vertical: vertical, count: snapshot?.choices.count ?? 1,
+                          metrics: metrics, scale: scale)
     }
 
     /// The tab bar's tabs: where the first starts, each one's width, and the bar's height (the panel
@@ -2612,9 +2612,9 @@ private struct StackBarContent: View {
                 let room = model.shadowless ? 1 / displayScale : 0
                 BackgroundTint(tint: model.tint).clipShape(shape).padding(room)
                 if model.shadowless {
-                    GlassLayer(shape: shape).padding(room).clipShape(shape)
+                    GlassLayer(shape: shape, clarity: model.clarity).padding(room).clipShape(shape)
                 } else {
-                    GlassLayer(shape: shape)
+                    GlassLayer(shape: shape, clarity: model.clarity)
                 }
             }
         }
@@ -2667,15 +2667,10 @@ private struct StackBarContent: View {
             .frame(width: vertical ? size.width : along, height: vertical ? along : size.height, alignment: .topLeading)
             .clipped()
             if model.expansion > 0 {
-                let width = vertical ? size.width : model.close
-                let height = vertical ? model.close : size.height
-                // Horizontal: [style][×] at the end. Docked vertically: × first, the style button below it.
-                if vertical {
-                    closeButton(width: width, height: height)
-                    styleButton(width: width, height: height)
-                } else {
-                    styleButton(width: width, height: height)
-                    closeButton(width: width, height: height)
+                // At the end, or side by side in the middle of a row of their own (`TouchPill.buttons`).
+                HStack(spacing: 0) {
+                    styleButton(width: model.close, height: vertical ? model.close : size.height)
+                    closeButton(width: model.close, height: vertical ? model.close : size.height)
                 }
             }
         }
@@ -2776,7 +2771,7 @@ private struct StackBarContent: View {
         } label: {
             ZStack(alignment: .leading) {
                 TabTitle(text: choice.title, size: 12 * scale, emphasis: emphasis)
-                    .modifier(LegibleTitle(tint: model.tint))
+                    .modifier(model.legibleTitle())
                     .padding(.leading, 28 * scale)
                     .padding(.trailing, touchTarget ?? 6 * scale)
                     .opacity(model.titleOpacity)
@@ -2785,7 +2780,7 @@ private struct StackBarContent: View {
                     if let icon = model.icons[choice.pid] {
                         Image(nsImage: icon).resizable()
                     } else {
-                        Image(systemName: "macwindow").modifier(LegibleTitle(tint: model.tint))
+                        Image(systemName: "macwindow").modifier(model.legibleTitle())
                     }
                 }
                 .frame(width: 16 * scale, height: 16 * scale)
@@ -2821,7 +2816,7 @@ private struct StackBarContent: View {
                 if model.pickerIndex != nil, Int(index) < 9, model.filter.isEmpty {
                     Text("\(Int(index) + 1)")
                         .font(.system(size: 9 * scale, weight: .bold, design: .rounded))
-                        .modifier(LegibleTitle(tint: model.tint, dimming: 0.45))
+                        .modifier(model.legibleTitle(dimming: 0.45))
                         // Clear of the ring's round end on glass.
                         .padding(.trailing, (model.surface == .glass ? 9 : 4) * scale)
                         .padding(.top, (model.surface == .glass ? 3.5 : 2) * scale)
@@ -2926,7 +2921,7 @@ private struct TabBarContent: View {
                 BackgroundTint(tint: 0.02).clipShape(shape)
                 // The glass goes on under the window and is cut to the strip: an edge of its own at the window would draw
                 // a line between the two. Its shadow goes too; the panel ends at the strip and would show only scraps of it.
-                GlassLayer(shape: glass)
+                GlassLayer(shape: glass, clarity: model.clarity)
                     .padding([.horizontal, .top], pixel)
                     .padding(.bottom, -40)
                     .clipShape(shape)
@@ -2990,7 +2985,7 @@ private struct TabBarContent: View {
                     if let icon = model.icons[choice.pid] {
                         Image(nsImage: icon).resizable()
                     } else {
-                        Image(systemName: "macwindow").modifier(LegibleTitle(tint: model.tint))
+                        Image(systemName: "macwindow").modifier(model.legibleTitle())
                     }
                 }
                 .frame(width: 16, height: 16)
@@ -3008,7 +3003,7 @@ private struct TabBarContent: View {
                 }
                 .modifier(LegibilityShadow(tint: model.iconTint))
                 TabTitle(text: choice.title, size: 12, emphasis: weight)
-                    .modifier(LegibleTitle(tint: model.tint))
+                    .modifier(model.legibleTitle())
             }
             .padding(.leading, 10)
             // Room for the × whenever it can show, so the label never runs under it or shifts on hover.
@@ -3029,7 +3024,7 @@ private struct TabBarContent: View {
                 if model.pickerIndex != nil, index < 9, model.filter.isEmpty {
                     Text("\(index + 1)")
                         .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .modifier(LegibleTitle(tint: model.tint, dimming: 0.45))
+                        .modifier(model.legibleTitle(dimming: 0.45))
                         .padding(.trailing, 6)
                         .padding(.top, 2)
                 }
@@ -3315,7 +3310,8 @@ struct TabStripShape: Shape {
 /// background colour (`tint`, from the Opacity setting). Fading the blur itself would let the sharp background show
 /// through it.
 ///
-/// Regular glass, because it follows the system-wide Liquid Glass setting. It lies behind the
+/// Regular glass, because it follows the system-wide Liquid Glass setting, and towards 0 % Opacity macOS's clear glass
+/// (`StackBackground.clarity`). It lies behind the
 /// content, not around it: glass recolours what is inside it, app icons included. The panel's own appearance decides
 /// whether it is light or dark, so the titles always match. The colour is a layer of its own, which leaves the edge of
 /// the glass alone: macOS ignores the glass's own tint in a window that isn't active, as here.
@@ -3347,36 +3343,49 @@ private struct StackBackdrop<Outline: Shape, Glass: View>: View {
 /// The system's Liquid Glass. It draws a fine line one pixel outside `shape`: a cut around it has to leave room for that.
 private struct GlassLayer<S: Shape>: View {
     let shape: S
+    /// How much of it is macOS's clear glass, which hides nothing. The rest is the regular one, over it. The clear one
+    /// lights up what lies on it, so it goes as gradually as the other comes.
+    var clarity = 0.0
 
     var body: some View {
         // Never asked for before macOS 26 (`StackBackground.available`).
-        if #available(macOS 26, *) { Color.clear.glassEffect(.regular, in: shape) }
+        if #available(macOS 26, *) {
+            ZStack {
+                if clarity > 0 { Color.clear.glassEffect(.clear, in: shape).opacity(clarity / StackBackground.clearest) }
+                if clarity < 1 { Color.clear.glassEffect(.regular, in: shape).opacity(1 - clarity) }
+            }
+        }
     }
 }
 
 /// A title or a symbol on the pill or the tab bar: white in dark, black in light, whatever is behind, with a soft shadow.
 private struct LegibleTitle: ViewModifier {
     let tint: Double
+    var clarity = 0.0
     var dimming = 0.0
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
         content.foregroundStyle((scheme == .dark ? Color.white : .black).opacity(1 - dimming))
-            .modifier(LegibilityShadow(tint: tint))
+            .modifier(LegibilityShadow(tint: tint, clarity: clarity))
     }
 }
 
 /// A soft shadow of the opposite colour. It keeps titles readable on a clear background without more colour under the
-/// whole bar, and goes as the background gets solid (`tint`). App icons have it on Frosted and Plain only
+/// whole bar, and goes as the background gets solid (`tint`). On clear glass (`clarity`) the text of the window behind is
+/// nearly as sharp as the title: a second, wider shadow makes room for it. App icons have a shadow on Frosted and Plain only
 /// (`StackBarModel.iconTint`): on clear glass it looked like dirt around them.
 private struct LegibilityShadow: ViewModifier {
     let tint: Double
+    var clarity = 0.0
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        let strength = 0.8 * min(1, (1 - tint) * 3)
-        if strength > 0 {
-            content.shadow(color: (scheme == .dark ? Color.black : .white).opacity(strength), radius: 2.5)
+        let strength = 0.8 * min(1, (1 - tint) * 3), color = scheme == .dark ? Color.black : .white
+        if clarity > 0 {
+            content.shadow(color: color.opacity(strength), radius: 2.5).shadow(color: color.opacity(0.8 * clarity), radius: 5)
+        } else if strength > 0 {
+            content.shadow(color: color.opacity(strength), radius: 2.5)
         } else {
             content
         }
@@ -3389,7 +3398,7 @@ private struct ButtonSymbol: ViewModifier {
     let model: StackBarModel
 
     func body(content: Content) -> some View {
-        content.modifier(model.surface == .glass ? LegibleTitle(tint: 1) : LegibleTitle(tint: model.tint, dimming: 0.25))
+        content.modifier(model.surface == .glass ? LegibleTitle(tint: 1) : model.legibleTitle(dimming: 0.25))
     }
 }
 
@@ -3499,7 +3508,7 @@ enum StackBarPreview {
             model.expansion = 1
             model.docking = kind == .docked ? 1 : 0
             model.horizontal = CGSize(width: 3 * model.tab + 2 * model.close + 8, height: model.row)
-            model.vertical = CGSize(width: model.tab + 8, height: 3 * model.row + 2 * model.close + 8)
+            model.vertical = CGSize(width: model.tab + 8, height: 3 * model.row + model.close + 8)
             size = kind == .docked ? model.vertical : model.horizontal
         }
         model.size = size
@@ -3530,9 +3539,9 @@ enum StackBarPreview {
             .background(Color(nsColor: .windowBackgroundColor))), size)
     }
 
-    /// A zone (grey) with its pill where the Position setting `position` puts it: 6 pt side insets and the
-    /// 7 pt top gap, as `StackPill.panelBounds` and `StackPillPlacement` place it.
-    static func pill(at position: StackPillPlacement.Position, zone: CGSize = CGSize(width: 700, height: 140)) -> (view: AnyView, size: CGSize) {
+    /// A zone (grey) with its pill where the settings Position and Offset put it (`StackPillPlacement`).
+    static func pill(at position: StackPillPlacement.Position, offset: CGFloat = StackPillPlacement.border,
+                     zone: CGSize = CGSize(width: 700, height: 240)) -> (view: AnyView, size: CGSize) {
         let model = StackBarModel()
         let pid = ProcessInfo.processInfo.processIdentifier
         let choices = ["Notes", "Mail", "README.md"].map { StackChoice(id: WindowID(), title: $0, appName: "App", pid: pid) }
@@ -3542,14 +3551,15 @@ enum StackBarPreview {
                                        memberIDs: Set(choices.map(\.id)), snapRevision: nil, selected: choices[1].id)
         model.selectionPosition = 1
         model.icons = [pid: NSApplication.shared.applicationIconImage]
+        let placement = StackPillPlacement(position: position, offset: offset)
+        model.docking = placement.dock == nil ? 0 : 1
         model.horizontal = CGSize(width: 3 * model.tab + 8 * model.scale, height: model.row)
-        model.size = model.horizontal
-        model.canvas = model.horizontal
-        // Bounds with y up, as AppKit: the pill's top at bounds.maxY.
-        let side = StackPill.pillSideInset, top = StackPill.pillTopInset
-        let bounds = CGRect(x: side, y: side, width: zone.width - 2 * side, height: zone.height - side - top)
-        let placement = StackPillPlacement(position: position)
-        let frame = StackPillPlacement.frame(size: model.horizontal, near: placement.center(in: bounds), in: bounds)
+        model.vertical = CGSize(width: model.tab + 8 * model.scale, height: 3 * model.row + 8 * model.scale)
+        model.size = placement.dock == nil ? model.horizontal : model.vertical
+        model.canvas = model.size
+        // y up, as in AppKit.
+        let room = StackPillPlacement.room(in: CGRect(origin: .zero, size: zone))
+        let frame = placement.frame(size: model.size, dock: placement.dock, in: room)
         let pill = StackBarContent(model: model, onSelect: { _ in }, onClose: { _ in }, onDismiss: {}, onToggleStyle: {})
         return (AnyView(ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 10).fill(Color.gray.opacity(0.25))

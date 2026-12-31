@@ -29,6 +29,14 @@ extension MultiswayApp {
         return window
     }
 
+    /// Puts a window that hasn't been shown yet in the middle of a display, a little above it, as `center()` does. That one always takes
+    /// the main display for such a window.
+    static func center(_ window: NSWindow, on display: String?) {
+        guard let area = NSScreen.screens.first(where: { WindowDisplay.id(for: $0) == display })?.visibleFrame else { return window.center() }
+        window.setFrameOrigin(CGPoint(x: area.minX + ((area.width - window.frame.width) / 2).rounded(.down),
+                                      y: area.minY + ((area.height - window.frame.height) * 3 / 4).rounded(.down)))
+    }
+
     /// Brings one of Multisway's own windows (Settings, the welcome screen) to the front, focused, on the
     /// Space and display in use, also over an app in full screen.
     ///
@@ -66,7 +74,9 @@ extension MultiswayApp {
         }
         let presets = layouts.layouts.filter { LayoutLibrary.isPreset($0.id) }
         let view = OnboardingView(layouts: presets, currentLayout: selectedLayout.id, shortcuts: settings,
-                                  chooseLayout: { [weak self] id in self?.chooseLayout(id) },
+                                  chooseLayout: { [weak self] id in
+            self?.chooseLayout(id, on: self?.onboardingWindow?.screen.flatMap { WindowDisplay.id(for: $0) })
+        },
                                   finish: { [weak self] in self?.onboardingWindow?.close() })
         let window = Self.hostedWindow(size: OnboardingView.windowSize, title: "Welcome to Multisway", rootView: view)
         window.delegate = self

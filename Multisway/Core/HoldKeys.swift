@@ -49,7 +49,7 @@ struct PointerMoveChord: RawRepresentable, Hashable, Sendable {
 
     static let enabledKey = "pointerMoveEnabled"
     static let chordKey = "pointerMoveChord"
-    static let defaultChord = PointerMoveChord([.option, .command])
+    static let defaultChord = PointerMoveChord([.control, .option])
 
     let keys: Keys
 

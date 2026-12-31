@@ -155,7 +155,7 @@ enum DebugSnapshots {
                     }
                     if step == "picker" {
                         print(String(format: "CMD %.4f picker", ProcessInfo.processInfo.systemUptime)); fflush(stdout)
-                        app.showStackPicker(fromMenu: false)
+                        app.showStackPicker()
                         try? await Task.sleep(for: .seconds(0.6))
                         print("PICKING \(app.stackBar.isPicking) key=\(NSApp.keyWindow?.title ?? "none")"); fflush(stdout)
                         continue
@@ -223,7 +223,7 @@ enum DebugSnapshots {
                         continue
                     }
                     if step.hasPrefix("send:"), let display = app.layoutDisplay {
-                        // "send:right+lower-right" sends the window into that zone or span, like Send to Stack.
+                        // "send:right+lower-right" sends the window into that zone or span, as the menu does.
                         let keys = step.dropFirst(5).split(separator: "+").map(String.init)
                         print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
                         app.windows.perform(.sendTo(ZoneID(display: display, keys: keys)), pid: pid, menuToken: nil,
@@ -312,7 +312,7 @@ enum DebugSnapshots {
                         continue
                     }
                     if step.hasPrefix("combine:"), let display = app.layoutDisplay {
-                        // "combine:main": what Combine Zones on that divider's grip does.
+                        // "combine:main": what Merge Zones on that divider's grip does.
                         print(String(format: "CMD %.4f %@", ProcessInfo.processInfo.systemUptime, step)); fflush(stdout)
                         app.combineZones(display: display, divider: String(step.dropFirst(8)))
                         try? await Task.sleep(for: .seconds(0.6))
@@ -393,7 +393,7 @@ enum DebugSnapshots {
                             for side in ZoneSplitSide.allCases {
                                 print("MENU \(side.title): \(availability.problems[side] ?? "available")\(availability.notes[side].map { " (note: \($0))" } ?? "")")
                             }
-                            print("MENU merge: \(availability.merge.map { "Merge with \($0) Zone" } ?? "none")"); fflush(stdout)
+                            print("MENU merge: \(availability.canMerge ? "Merge Zones" : "none")"); fflush(stdout)
                         } else if step == "merge" {
                             app.mergeZone(zone)
                         } else if let side = ZoneSplitSide(rawValue: String(step.dropFirst(6))) {
@@ -479,7 +479,7 @@ enum DebugSnapshots {
                         // main thread, which the open menu holds.
                         // "rightclick:tab;right;0;wiggle": on tab 0 of the stack in zone "right" instead of a point;
                         // "wiggle" sweeps the pointer over the menu's items for 4 s (every 8 ms), then Escape;
-                        // "typem" chooses the first item starting with M ("Merge with … Zone") by typing it.
+                        // "typem" chooses the first item starting with M ("Merge Zones") by typing it.
                         var fields = step.dropFirst(11).split(separator: ";").map(String.init)
                         var aimed: CGPoint?
                         if fields.first == "tab", fields.count >= 3, let display = app.layoutDisplay, let index = Int(fields[2]) {
@@ -1269,7 +1269,7 @@ enum DebugSnapshots {
                     }
                     if step.hasPrefix("drag:") || step.hasPrefix("chorddrag:") {
                         // "drag:x1;y1;x2;y2": a real mouse drag (files in Finder, say); the pointer goes back.
-                        // "chorddrag:…" holds ⌥⌘ on every event, the default move-from-anywhere chord.
+                        // "chorddrag:…" holds ⌃⌥ on every event, the default move-from-anywhere chord.
                         let chord = step.hasPrefix("chorddrag:")
                         let n = step.dropFirst(chord ? 10 : 5).split(separator: ";").compactMap { Double($0) }
                         guard n.count == 4 else { continue }
@@ -1279,7 +1279,7 @@ enum DebugSnapshots {
                         let source = CGEventSource(stateID: .hidSystemState)
                         func post(_ type: CGEventType, _ point: CGPoint) {
                             let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
-                            if chord { event?.flags = [.maskAlternate, .maskCommand] }
+                            if chord { event?.flags = [.maskAlternate, .maskControl] }
                             event?.post(tap: .cghidEventTap)
                         }
                         if refusesPress(at: from) { continue }
@@ -1638,30 +1638,7 @@ enum DebugSnapshots {
             model.currentLayoutID = app.selectedLayout.id
             model.displays = [DisplayChoice(id: "a", name: "1. Built-in Display"), DisplayChoice(id: "b", name: "2. Studio Display")]
             model.displayID = "a"
-            model.screenLayouts = WindowDisplay.connected.map { app.displayLayouts.layout(for: $0.id) }
-                .map { ScreenLayout(name: $0.name, zoneCount: $0.zones.count) }
-            if UserDefaults.standard.bool(forKey: "MultiswaySnapshotZoneMarks") {
-                // The Zones shortcuts with the stored shortcuts and set layouts on screen: the displays now
-                // connected, one 2-zone display, a 2-zone and a 4-zone display, and two different small layouts.
-                let wideLeft = ScreenLayout(name: "Wide Left / Narrow Right", zoneCount: 2)
-                let cases: [(String, [ScreenLayout])] = [
-                    ("connected", model.screenLayouts),
-                    ("one-2-zone", [wideLeft]),
-                    ("2-and-4-zone", [wideLeft, ScreenLayout(name: "Narrow Left / Wide Right", zoneCount: 4)]),
-                    ("2-and-3-zone", [wideLeft, ScreenLayout(name: "Three Columns", zoneCount: 3)]),
-                ]
-                model.pane = .shortcuts
-                for (name, layouts) in cases {
-                    model.screenLayouts = layouts
-                    report.append("\(name): zone counts \(layouts.map(\.zoneCount)), shortcuts \(app.settings.zones.keys.sorted())")
-                    await snapshot(SettingsView(model: model, shortcuts: app.settings, actions: SettingsActions()),
-                                   size: CGSize(width: SettingsView.windowSize.width, height: 1100), titled: false,
-                                   report: &report, to: folder.appendingPathComponent("zone-marks-\(name).png"))
-                }
-                try? report.joined(separator: "\n").write(to: folder.appendingPathComponent("zone-marks.txt"),
-                                                           atomically: true, encoding: .utf8)
-                exit(0)
-            }
+            model.zoneNames = WindowDisplay.connected.map { app.displayLayouts.layout(for: $0.id).zones.map(\.title) }
             for pane in SettingsPane.allCases {
                 model.pane = pane
                 await snapshot(SettingsView(model: model, shortcuts: app.settings, actions: SettingsActions()),
@@ -1848,7 +1825,7 @@ enum DebugSnapshots {
             let id = app.selectedLayout.id
             let stored = app.layouts.layouts.first { $0.id == id }?.geometry(in: bounds).dividers.first?.fraction ?? -1
             print(String(format: "LAYOUT %@ customized=%@ library-fraction=%.4f per-display-adjustments=%d", id,
-                         app.layouts.isCustomized(id) ? "yes" : "no", stored, app.adjustedPresets.count))
+                         app.layouts.isCustomized(id) ? "yes" : "no", stored, app.adjustedLayouts.count))
             fflush(stdout)
         }
     }

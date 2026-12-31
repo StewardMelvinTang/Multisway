@@ -55,7 +55,7 @@ struct TabLiftGesture: Equatable, Sendable {
 
     /// What a press on the pill is: `along` is how far from the end without the buttons it landed,
     /// `length` the pill's length, `onEntry` whether that spot is in an app's cell.
-    /// `minimumGrip`: a finger's grip is at least a finger wide (`TouchPill.target`), even over the first app.
+    /// `minimumGrip`: a finger's grip is wider (`TouchPill.endGrip`), even over the first app.
     static func pillSource(along: CGFloat, length: CGFloat, onEntry: Bool, minimumGrip: CGFloat = 0) -> Source {
         onEntry && along >= max(endGrip(length: length), minimumGrip) ? .entry : .grip
     }
@@ -130,18 +130,52 @@ struct TabLiftGesture: Equatable, Sendable {
         }
     }
 
-    /// Where a lifted window goes when it is dropped over `target` (the zone or span picked at the
-    /// pointer): nowhere when there is no zone there, or when it is the window's own zone.
-    static func destination<Zone: Equatable>(_ target: Zone?, source: Zone) -> Zone? {
-        guard let target, target != source else { return nil }
-        return target
+    /// What letting go of a lifted window does.
+    enum Drop<Zone: Equatable>: Equatable {
+        /// Back into its tab: nothing changes.
+        case home
+        /// Into another zone.
+        case zone(Zone)
+        /// Out of its stack and every zone: it floats where it was dropped.
+        case floating
+    }
+
+    /// Where a lifted window goes when it is dropped over `target` (the zone or span picked at the pointer, nil where
+    /// there is none).
+    /// - `ownsTarget`: the target is the area its own stack fills.
+    /// - `isLoose`: it was pulled far enough from its tab bar or pill (`isLoose`).
+    /// - `isOnLine`: it is on a line between two zones, which counts right beside its own tabs only once it is past the line.
+    /// - `isSpanning`: ⌘ is down to pick several zones, and crosses those lines on purpose.
+    static func drop<Zone: Equatable>(over target: Zone?, ownsTarget: Bool, isHome: Bool, isLoose: Bool, isOnLine: Bool,
+                                      isSpanning: Bool) -> Drop<Zone> {
+        if isHome { return .home }
+        if isOnLine, !isSpanning, isLoose || !ownsTarget { return .floating }
+        guard let target else { return .home }
+        if !ownsTarget { return .zone(target) }
+        return isLoose && !isSpanning ? .floating : .home
     }
 
     // MARK: Leaving every zone
 
-    /// Dropped close to a line between two zones (or where lines cross), a lifted window leaves its stack and
-    /// zone altogether: it becomes a window of its own where it was dropped, as a window dragged out of its
-    /// zone by its title bar does. The band runs this far either side of each line; a finger gets more.
+    /// Over its own zone a lifted window comes loose this far from its tab bar or pill: a short pull down or to the side is
+    /// enough, and a twitch of the hand does nothing. A finger needs a little more.
+    static let looseDistance: CGFloat = 24
+    static let looseDistanceByFinger: CGFloat = 36
+    /// A loose one stays so until it is this much nearer again, so nothing flickers at the border.
+    static let looseSlack: CGFloat = 8
+
+    /// How far `pointer` is from `home`, 0 over it. Without a home, from where the tab was pressed.
+    func distanceFromHome(_ pointer: CGPoint) -> CGFloat {
+        guard let home else { return max(0, hypot(pointer.x - press.x, pointer.y - press.y) - Self.entryLift) }
+        return hypot(max(home.minX - pointer.x, 0, pointer.x - home.maxX), max(home.minY - pointer.y, 0, pointer.y - home.maxY))
+    }
+
+    static func isLoose(distance: CGFloat, wasLoose: Bool, byFinger: Bool) -> Bool {
+        distance >= (byFinger ? looseDistanceByFinger : looseDistance) - (wasLoose ? looseSlack : 0)
+    }
+
+    /// The same happens close to a line between two zones (or where lines cross), whichever zone the pointer is in. The band
+    /// runs this far either side of each line; a finger gets more.
     static let boundaryBand: CGFloat = 40
     static let boundaryBandByFinger: CGFloat = 52
     /// In a narrow zone the band takes at most this share of the zone's width (or height), so most of the
@@ -208,13 +242,21 @@ struct TabLiftGesture: Equatable, Sendable {
         return ZoneBoundary(vertical: vertical, position: position, start: start, end: end)
     }
 
-    /// The frame a window freed at `point` takes: its own size (no bigger than `usable`), centred on the
-    /// drop and moved just enough to lie wholly on the display.
-    static func freeFrame(size: CGSize, at point: CGPoint, in usable: CGRect) -> CGRect {
+    /// The frame a window takes that floats from `point` on: its own size (no bigger than `usable`), centred on the drop and
+    /// moved just enough to lie wholly on the display. One that has no size of its own, only that of `zone` (it joined its
+    /// stack where it was), becomes three quarters of it: else nothing would seem to happen, and it would join again at once.
+    static func floatingFrame(size: CGSize, at point: CGPoint, leaving zone: CGRect?, in usable: CGRect) -> CGRect {
+        var size = size
+        if let zone, size.width >= zone.width - zoneSizeSlack, size.height >= zone.height - zoneSizeSlack - StackFrames.tabBarHeight {
+            size = CGSize(width: zone.width * 0.75, height: zone.height * 0.75)
+        }
         let width = min(size.width, usable.width)
         let height = min(size.height, usable.height)
         let x = min(max(point.x - width / 2, usable.minX), usable.maxX - width)
         let y = min(max(point.y - height / 2, usable.minY), usable.maxY - height)
         return CGRect(x: x.rounded(), y: y.rounded(), width: width.rounded(), height: height.rounded())
     }
+
+    /// Smaller than its zone by no more than this, a window has the zone's size, give or take its app's size steps.
+    static let zoneSizeSlack: CGFloat = 32
 }

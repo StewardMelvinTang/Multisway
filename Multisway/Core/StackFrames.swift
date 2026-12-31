@@ -51,6 +51,22 @@ enum StackFrames {
         return frame
     }
 
+    /// How much further in than it has to a window behind the one in front goes (`tucked`), as a share of its room.
+    static let tuck: CGFloat = 1 / 6
+
+    /// Where a window behind the one in front goes while a line is dragged, so that it doesn't stick out of its room (`target`). Each side
+    /// that has to come in from where it was asked to be last (`last`) goes a little further in than that. So its app isn't asked at every
+    /// step: several stacked windows that all draw at once take the processor away from the ones one can see. Nil while it lies inside.
+    /// Never smaller than `least`, unless its room is.
+    static func tucked(_ last: CGRect, into target: CGRect, least: CGSize) -> CGRect? {
+        guard !target.insetBy(dx: -0.5, dy: -0.5).contains(last) else { return nil }
+        func reserve(_ room: CGFloat, _ least: CGFloat) -> CGFloat { min((room * tuck).rounded(), max(0, room - least)) }
+        let x = reserve(target.width, least.width), y = reserve(target.height, least.height)
+        let left = last.minX < target.minX - 0.5 ? x : 0, right = last.maxX > target.maxX + 0.5 ? x : 0
+        let top = last.minY < target.minY - 0.5 ? y : 0, bottom = last.maxY > target.maxY + 0.5 ? y : 0
+        return CGRect(x: target.minX + left, y: target.minY + top, width: target.width - left - right, height: target.height - top - bottom)
+    }
+
     /// True when `frame` is where Multisway puts a window in this zone, with or without the strip: filling
     /// it, or at its top-left corner (or the corner below the strip) at a size the app chose itself, as an
     /// app that sizes its windows in steps (a terminal's rows) or has a minimum size does. Such a window
@@ -164,9 +180,13 @@ enum StackFrames {
         guard !overflows(target, usable: usable) else { return nil }
         let atTarget = CGRect(origin: target.origin, size: observed.size)
         guard overflows(observed, usable: usable) || overflows(atTarget, usable: usable) else { return nil }
-        let width = max(observed.width, target.width), height = max(observed.height, target.height)
-        return CGPoint(x: max(usable.minX, min(target.minX, usable.maxX - width)),
-                       y: max(usable.minY, min(target.minY, usable.maxY - height)))
+        return insideOrigin(from: observed.size, to: target, usable: usable)
+    }
+
+    /// As close to `target` as a window can be while it lies inside `usable` both at its present size and at the new one.
+    static func insideOrigin(from size: CGSize, to target: CGRect, usable: CGRect) -> CGPoint {
+        CGPoint(x: max(usable.minX, min(target.minX, usable.maxX - max(size.width, target.width))),
+                y: max(usable.minY, min(target.minY, usable.maxY - max(size.height, target.height))))
     }
 
     /// A smaller size to ask for when an app that sizes its windows in steps rounded `asked` up to
@@ -266,6 +286,12 @@ struct PointerResize: Equatable, Sendable {
         if column < 1.0 / 3 { edges.insert(.left) } else if column > 2.0 / 3 { edges.insert(.right) }
         if row < 1.0 / 3 { edges.insert(.top) } else if row > 2.0 / 3 { edges.insert(.bottom) }
         self.edges = edges.isEmpty ? [.right, .bottom] : edges
+    }
+
+    /// The frame of a window that kept a size of its own instead: the edges that weren't dragged stay where they were.
+    func frame(of size: CGSize) -> CGRect {
+        CGRect(x: edges.contains(.left) ? frame.maxX - size.width : frame.minX,
+               y: edges.contains(.top) ? frame.maxY - size.height : frame.minY, width: size.width, height: size.height)
     }
 
     /// The frame for the pointer at `point`, keeping the opposite edges fixed and never going below

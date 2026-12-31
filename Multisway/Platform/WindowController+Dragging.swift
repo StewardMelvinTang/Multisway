@@ -26,28 +26,16 @@ extension WindowController {
                   self.permissionAvailable(),
                   let (number, pid, frame) = hit
             else { return }
-            if let display = self.settledDisplays.first(where: { $0.usableBounds.contains(point) }),
-               let layout = self.settledLayouts?.layout(for: display.id),
-               let edge = layout.sharedEdge(at: point, of: frame, in: display.usableBounds,
-                                            spans: self.stacks.occupiedZones.filter { $0.display == display.id && $0.keys.count > 1 }.map(\.keys),
-                                            topInset: { keys in
-                   layout.region(ZoneID(display: display.id, keys: keys), in: display.usableBounds).map {
-                       self.stackFrame(ZoneID(display: display.id, keys: keys), zoneFrame: $0.frame).minY - $0.frame.minY
-                   } ?? 0
-               }),
-               self.displaysAreReady, self.displayState.withLock({ $0.revision == revision }),
-               self.permissionAvailable() {
-                if let id = self.edgeWindow(pid: pid, frame: frame),
-                   let member = self.stacks.member(id),
-                   !member.isResized, !self.pendingRecovery.contains(id), member.frame.matchesWindowFrame(frame),
-                   let zone = self.stacks.zone(of: id), zone.display == display.id {
-                    self.edgeResize = EdgeResize(token: token, revision: revision, id: id, zone: zone,
-                                                 edge: edge, original: member.frame, number: number, layoutID: layout.id)
-                    accepted = .sharedEdge
-                    return
-                }
+            // The user may have the window in hand now. What the last drag of a line still wants of it can wait (`refitStacks`).
+            for window in self.windows.values where window.pid == pid { self.takeOver(window, waits: false) }
+            if let edge = self.grabbedEdge(at: point, pid: pid, number: number, frame: frame, token: token, revision: revision,
+                                           motionRevision: motionRevision) {
+                self.edgeResize = edge
+                accepted = .sharedEdge
+                return
             }
-            guard frame.contains(point) else { return }
+            // A window can be resized from just outside its frame.
+            guard frame.insetBy(dx: -4, dy: -4).contains(point) else { return }
             // An app the user excluded from snapping gets no zone preview either.
             guard !AppExceptions.excludes(pid: pid, .snapping) else { return }
             accepted = .titleBar
@@ -60,11 +48,19 @@ extension WindowController {
         }
     }
 
-    func trackEdgeResize(_ token: UUID, finished: Bool = false, cancelled: Bool = false,
-                         completion: @escaping @MainActor @Sendable () -> Void = {}) {
+    /// The edge pressed for `token` follows the pointer, now at `point`. `completion(true)`: it isn't an edge that is dragged
+    /// but the title bar beside it, and the drag goes on as one.
+    func trackEdgeResize(_ token: UUID, to point: CGPoint, finished: Bool = false, cancelled: Bool = false,
+                         completion: @escaping @MainActor @Sendable (Bool) -> Void = { _ in }) {
         let work = {
-            defer { DispatchQueue.main.async { completion() } }
-            self.applyEdgeResize(token, finished: finished, cancelled: cancelled)
+            // Noticed now, or at a step whose answer came when the drag was over already.
+            let isMove = self.nativeDrag?.token == token || !cancelled && self.becomesTitleBarDrag(token, pointer: point)
+            if !isMove {
+                self.applyEdgeResize(token, pointer: point, finished: finished, cancelled: cancelled)
+            } else if cancelled {
+                self.clearDrag(token)
+            }
+            DispatchQueue.main.async { completion(isMove && !cancelled) }
         }
         if !finished { dragStepRequests.withLock { $0 += 1 } }
         if finished {
@@ -75,7 +71,24 @@ extension WindowController {
         }
     }
 
-    func applyEdgeResize(_ token: UUID, finished: Bool, cancelled: Bool) {
+    /// Pressed at the very top of its title bar, a window is as close to its upper edge, and that can be the edge between two
+    /// zones. When the window moves with the pointer, its title bar was meant.
+    private func becomesTitleBarDrag(_ token: UUID, pointer: CGPoint) -> Bool {
+        guard let drag = edgeResize, drag.token == token, !drag.hasResized, drag.edge.leading, drag.edge.divider.axis == .rows,
+              // Not when the next press has begun already.
+              nativeDrag == nil, dragTarget == nil,
+              let window = windows[drag.id], let observed = windowServerFrame(drag.number, pid: window.pid),
+              !AppExceptions.excludes(pid: window.pid, .snapping) else { return false }
+        let gesture = TitleBarDrag(start: drag.start, frame: drag.original)
+        guard gesture.hasMoved(window: observed, pointer: pointer) else { return false }
+        edgeResize = nil
+        focusGeneration += 1
+        nativeDrag = NativeDragTarget(token: token, revision: drag.revision, motionRevision: drag.motionRevision,
+                                      number: drag.number, pid: window.pid, gesture: gesture)
+        return true
+    }
+
+    func applyEdgeResize(_ token: UUID, pointer: CGPoint, finished: Bool, cancelled: Bool) {
         guard var drag = edgeResize, drag.token == token else { return }
         defer {
             if finished {
@@ -87,29 +100,54 @@ extension WindowController {
         commandDisplayRevision = drag.revision
         guard displaysAreCurrent, displaysAreReady, permissionAvailable(),
               let window = windows[drag.id], let layout = settledLayouts,
-              layout.layout(for: drag.zone.display).id == drag.layoutID,
-              let member = stacks.member(drag.id) else { return }
+              layout.layout(for: drag.zone.display).id == drag.layoutID else { return }
         let observed = windowServerFrame(drag.number, pid: window.pid)
-        if !cancelled, let observed, let fraction = drag.edge.fraction(afterResizeFrom: drag.original, to: observed) {
+        // Only an edge that begins to go along with the pointer is being dragged. (On the way the window is looked at a little
+        // later than the pointer, and can be ahead of it.)
+        let travel = drag.edge.travel(from: drag.start, to: pointer)
+        if !drag.hasResized, abs(travel) >= 3, let pulled = observed.flatMap({ drag.edge.pulled(from: drag.original, to: $0) }), abs(pulled) > 2,
+           EdgePull.follows(pulled, pointer: travel, slack: finished ? 16 : 40 + abs(travel)) {
+            drag.hasResized = true
+            // Whatever size it was asked for before, the user sizes it now.
+            following[key(window)] = nil
+        }
+        // Alone at its new frame, the grabbed window can be told from the others of its app.
+        if drag.hasResized, !drag.isCertain, drag.questions < 3, let observed {
+            drag.questions += 1
+            if let answer = windowForDrag(server: (window.pid, observed), deadline: .now() + .milliseconds(60)).flatMap({ id(for: $0.0) }) {
+                drag.isCertain = true
+                if stacks.zone(of: answer) == drag.zone { drag.id = answer }
+            }
+            edgeResize = drag
+        }
+        guard let member = stacks.member(drag.id) else { return }
+        // Only once it is really resized: a press alone moves nothing, wherever the window's edge is.
+        if !cancelled, drag.hasResized, let observed, let fraction = drag.edge.fraction(afterResizeFrom: drag.original, to: observed) {
             lastDividerDrag = (drag.zone.display, drag.edge.divider.id)
-            if !observed.matchesWindowFrame(drag.original) { drag.hasResized = true }
             if !observed.matchesWindowFrame(member.frame), finished || drag.lastAttempt != observed {
                 drag.lastAttempt = observed
                 if let (proposed, changed) = layout.resizing(display: drag.zone.display,
                                                              divider: drag.edge.divider.id, fraction: fraction),
                    applyLinkedResize(from: layout, to: proposed, displays: settledDisplays,
-                                     revision: drag.revision, nativeSource: drag.id) == .applied {
+                                     revision: drag.revision, nativeSource: drag.id, isOver: finished) == .applied {
                     let display = drag.zone.display
                     DispatchQueue.main.async { self.linkedLayoutChanged(layout, proposed, display, changed) }
                 }
             }
             edgeResize = drag
         }
-        if finished, drag.hasResized, displaysAreCurrent,
-           let expected = stacks.member(drag.id)?.frame, case .frame(let actual) = frame(of: window),
-           !actual.matchesWindowFrame(expected), place(window, from: actual, at: expected) == nil {
-            pendingRecovery.insert(member.id)
-            retryRecovery(settledLayouts ?? layout, displays: settledDisplays, revision: drag.revision)
+        // The divider can stop before the window's edge does.
+        if finished, !cancelled, drag.hasResized, let observed { fitExactly(drag.id, from: observed) }
+    }
+
+    /// Puts a stacked window the user has just resized, or brings back from maximized, exactly where its zone has it now.
+    func fitExactly(_ id: WindowID, from observed: CGRect, interactive: Bool = true) {
+        guard let window = windows[id], let zone = stacks.zone(of: id), let place = zonePlace(zone) else { return }
+        let goal = fittedFrame(for: id, zone: stackFrame(zone, zoneFrame: place.frame, for: id), within: place.frame, on: place.display)
+        if let placed = self.place(window, from: observed, at: goal, interactive: interactive) {
+            stacks.updateFrame(of: id, in: zone, to: placed)
+        } else if displaysAreCurrent {
+            follow(id, to: goal, from: observed.size, in: zone, zoneFrame: place.frame, on: place.display, minimumOnly: true)
         }
     }
 
@@ -178,8 +216,9 @@ extension WindowController {
     func movePointerWindow(_ token: UUID, to point: CGPoint,
                            completion: @escaping @MainActor @Sendable (Bool) -> Void) {
         queue.async {
+            // An app that is only busy hasn't lost its window: the drag goes on, and the window catches up.
             let moved = self.currentDrag(token).map {
-                self.setPosition($0.gesture.movedOrigin(at: point), of: $0.window)
+                self.isBusy($0.window) || self.setPosition($0.gesture.movedOrigin(at: point), of: $0.window) || self.isUnanswered($0.window)
             } ?? false
             MainLoop.run { completion(moved) }
         }
@@ -196,17 +235,18 @@ extension WindowController {
             }
             let origin = drag.gesture.movedOrigin(at: point)
             _ = self.setPosition(origin, of: drag.window)
-            guard self.displaysAreCurrent,
-                  let frame = self.settledFrame(of: drag.window, interactive: true, matching: {
-                      abs($0.minX - origin.x) <= 2 && abs($0.minY - origin.y) <= 2
-                  }) else {
-                self.clearDrag(token)
-                return
-            }
+            guard self.displaysAreCurrent else { self.clearDrag(token); return }
+            // An app that is too busy to answer moves its window as soon as it can.
+            let frame = self.settledFrame(of: drag.window, interactive: true, matching: {
+                abs($0.minX - origin.x) <= 2 && abs($0.minY - origin.y) <= 2
+            }) ?? CGRect(origin: origin, size: drag.gesture.frame.size)
             guard !frame.matchesWindowFrame(drag.gesture.frame) else { self.clearDrag(token); return }
-            if region == nil, drag.member == nil, !display.hasReachableTitleBar(frame) {
-                let reachable = display.reachableFrame(size: frame.size, near: frame.origin)
-                _ = self.place(drag.window, from: frame, at: reachable)
+            if region == nil, drag.member == nil {
+                if !display.hasReachableTitleBar(frame) {
+                    self.bring(drag.window, from: frame, to: display.reachableFrame(size: frame.size, near: frame.origin))
+                } else if self.isUnanswered(drag.window) {
+                    self.follow(drag.window, to: CGRect(origin: origin, size: frame.size), from: frame.size)
+                }
             }
             self.applyDrop(drag, from: frame, at: point, display: display, region: region)
         }
@@ -214,12 +254,22 @@ extension WindowController {
 
     func cancelPointerMove(_ token: UUID) {
         queue.async {
-            defer { self.clearDrag(token) }
-            guard let drag = self.currentDrag(token) else { return }
+            guard let drag = self.currentDrag(token) else { self.clearDrag(token); return }
             self.commandDisplayRevision = drag.revision
-            if case .frame(let frame) = self.frame(of: drag.window) {
-                _ = self.place(drag.window, from: frame, at: drag.gesture.frame)
+            // Written whatever its frame says now: a slow app may not show yet where it was moved last.
+            _ = self.setPosition(drag.gesture.frame.origin, of: drag.window)
+            // Back where it was, so it leaves no stack, however long it takes to get there.
+            guard let id = drag.member?.id, self.stacks.member(id)?.isResized == false, let zone = self.stacks.zone(of: id),
+                  let place = self.zonePlace(zone) else {
+                self.clearDrag(token)
+                if self.id(for: drag.window) == nil, self.isUnanswered(drag.window) {
+                    self.follow(drag.window, to: drag.gesture.frame, from: drag.gesture.frame.size)
+                }
+                return
             }
+            self.dragTarget = nil
+            self.follow(id, to: drag.gesture.frame, from: drag.gesture.frame.size, in: zone, zoneFrame: place.frame, on: place.display)
+            self.coverAfterPress(drag.window.pid)
         }
     }
 
@@ -243,6 +293,7 @@ extension WindowController {
     func finishDrag(_ token: UUID, at point: CGPoint, display: WindowDisplay,
                     region: SnapRegion?, movementConfirmed: Bool = false, snappedWindowsOnly: Bool = false) {
         queue.async {
+            if self.nativeDrag?.token == token { self.nativeDrag?.released = point }
             if snappedWindowsOnly, let native = self.nativeDrag, native.token == token,
                !self.windows.values.contains(where: { $0.pid == native.pid }) {
                 self.clearDrag(token)
@@ -258,20 +309,24 @@ extension WindowController {
             // native drag one frame to commit before writing our snap frame.
             self.queue.asyncAfter(deadline: .now() + .milliseconds(16)) {
                 self.finishNativeDrop(token, at: point, display: display, region: region,
-                                      movementConfirmed: movementConfirmed, generation: generation, retries: 3)
+                                      movementConfirmed: movementConfirmed, generation: generation, retries: 3,
+                                      until: .now() + .milliseconds(1500))
             }
         }
     }
 
+    /// An app that is too busy to say which of its windows was dragged is asked again until `deadline`.
     func finishNativeDrop(_ token: UUID, at point: CGPoint, display: WindowDisplay,
                                   region: SnapRegion?, movementConfirmed: Bool,
-                                  generation: Int, retries: Int) {
+                                  generation: Int, retries: Int, until deadline: DispatchTime, timeout: Float = 0.045) {
         guard generation == focusGeneration, let native = nativeDrag, native.token == token,
               native.revision == displayState.withLock({ $0.revision }), permissionAvailable()
         else { clearDrag(token); return }
+        let answers = AppAnswers(timeout: timeout)
         if let serverFrame = windowServerFrame(native.number, pid: native.pid),
            movementConfirmed || native.gesture.hasMoved(window: serverFrame, pointer: point),
-           let (window, actual) = windowForDrag(server: (native.pid, serverFrame)) {
+           let (window, actual) = windowForDrag(server: (native.pid, serverFrame), deadline: .now() + .milliseconds(150 + Int(timeout * 1000)),
+                                                answers: answers) {
             let member = id(for: window).flatMap(stacks.member)
             nativeDrag = nil
             let drag = DragTarget(token: token, revision: native.revision, window: window,
@@ -282,8 +337,13 @@ extension WindowController {
         } else if retries > 0 {
             // Quartz and Accessibility may publish the final bounds on different frames.
             queue.asyncAfter(deadline: .now() + .milliseconds(22)) {
-                self.finishNativeDrop(token, at: point, display: display, region: region,
-                                      movementConfirmed: movementConfirmed, generation: generation, retries: retries - 1)
+                self.finishNativeDrop(token, at: point, display: display, region: region, movementConfirmed: movementConfirmed,
+                                      generation: generation, retries: retries - 1, until: deadline, timeout: timeout)
+            }
+        } else if answers.isMissing, DispatchTime.now() < deadline {
+            queue.asyncAfter(deadline: .now() + .milliseconds(20)) {
+                self.finishNativeDrop(token, at: point, display: display, region: region, movementConfirmed: movementConfirmed,
+                                      generation: generation, retries: 0, until: deadline, timeout: 0.15)
             }
         } else {
             clearDrag(token)
@@ -300,21 +360,22 @@ extension WindowController {
             snap(drag.window, from: frame, to: region, display: display,
                  restoreSize: drag.gesture.frame.size, motionRevision: drag.motionRevision, interactive: true)
         } else if let member = drag.member, display.bounds.contains(point) {
-            // Already at its earlier size since the drag began (Restore size when dragged): left where it was dropped.
-            if !restoredDrags.contains(drag.token) {
-                let restored = drag.gesture.restoredFrame(size: member.restoreSize, at: point, in: display.usableBounds)
-                _ = place(drag.window, from: frame, at: restored)
-            }
             if let zone = stacks.zone(of: member.id) { rememberDraggedOut(drag.window, from: zone) }
             remove(member.id, reason: "dragged out of its zone by the user")
+            // Already at its earlier size since the drag began (Restore size when dragged): left where it was dropped.
+            guard !restoredDrags.contains(drag.token) else { return }
+            bring(drag.window, from: frame, to: drag.gesture.restoredFrame(size: member.restoreSize, at: point, in: display.usableBounds),
+                  interactive: true)
         }
     }
 
-    func cancelDrag(_ token: UUID) {
+    /// The drag ends without a drop. `released`: where the button came up, when that is why.
+    func cancelDrag(_ token: UUID, released: CGPoint? = nil) {
         queue.async {
+            if self.nativeDrag?.token == token { self.nativeDrag?.released = released }
             if self.heldPress == token { self.heldPress = nil }
             if self.edgeResize?.token == token {
-                self.applyEdgeResize(token, finished: true, cancelled: true)
+                self.applyEdgeResize(token, pointer: self.edgeResize?.start ?? .zero, finished: true, cancelled: true)
             }
             self.clearDrag(token)
         }
@@ -373,14 +434,56 @@ extension WindowController {
         return info.frame
     }
 
-    func edgeWindow(pid: pid_t, frame: CGRect) -> WindowID? {
-        guard windows.contains(where: { id, window in
-            window.pid == pid && stacks.member(id)?.frame.matchesWindowFrame(frame) == true
-        }) else { return nil }
-        // Resolve only the app identified by Quartz. The system-wide AX point
-        // lookup can assert when invoked on the window worker.
-        return windowForDrag(server: (pid, frame), deadline: .now() + .milliseconds(85))
-            .flatMap { id(for: $0.0) }
+    /// The stacked window of app `pid` at `frame` whose edge was grabbed at `point`, when a divider goes with that edge.
+    ///
+    /// Known from the stacks alone. The app is asked only when several of its windows lie at that frame, and does not have
+    /// to answer: the same press often brings it to the front, and until it is there it may be too busy.
+    func grabbedEdge(at point: CGPoint, pid: pid_t, number: CGWindowID, frame: CGRect, token: UUID, revision: Int,
+                     motionRevision: Int) -> EdgeResize? {
+        guard let display = settledDisplays.first(where: { $0.usableBounds.contains(point) }),
+              let layout = settledLayouts?.layout(for: display.id) else { return nil }
+        func missed(_ why: String) -> EdgeResize? {
+            log.notice("Edge: a resize of pid \(pid, privacy: .public)'s window at \(Self.text(frame), privacy: .public) moves no divider: \(why, privacy: .public)")
+            return nil
+        }
+        let stacked = windows.filter { $0.value.pid == pid }.keys.compactMap { id in
+            stacks.member(id).flatMap { member in stacks.zone(of: id).map { (member: member, zone: $0) } }
+        }.filter { $0.zone.display == display.id }
+        guard !stacked.isEmpty else { return nil }
+        var there = stacked.filter { $0.member.frame.matchesWindowFrame(frame) }
+        if there.isEmpty {
+            // Not at an edge at all: a press inside a window that isn't stacked.
+            guard !frame.insetBy(dx: 8, dy: 8).contains(point) else { return nil }
+            // It may have moved a moment ago, and its stack doesn't know yet.
+            there = stacked.filter { entry in
+                windows[entry.member.id].flatMap { readFrame(of: $0, timeout: 0.03) }?.matchesWindowFrame(frame) == true
+                    && reconcile(entry.member.id) != nil
+            }
+            guard !there.isEmpty else { return missed("none of its \(stacked.count) stacked windows is known to be there") }
+        }
+        let edges = there.compactMap { candidate -> (member: WindowStacks.Member, zone: ZoneID, edge: WindowLayout.SharedEdge)? in
+            guard let zone = layout.region(candidate.zone, in: display.usableBounds)?.frame,
+                  let edge = layout.sharedEdge(at: point, of: frame, zone: candidate.zone.keys, in: display.usableBounds,
+                                               inset: stackFrame(candidate.zone, zoneFrame: zone).minY - zone.minY) else { return nil }
+            return (candidate.member, candidate.zone, edge)
+        }
+        guard !edges.isEmpty else { return nil }
+        let usable = edges.filter { !$0.member.isResized && !pendingRecovery.contains($0.member.id) }
+        guard var chosen = usable.first else { return missed("it is out of rotation or waiting to be placed") }
+        var isCertain = usable.count == 1
+        if !isCertain {
+            let answer = windowForDrag(server: (pid, frame), deadline: .now() + .milliseconds(85)).flatMap { id(for: $0.0) }
+            if let known = usable.first(where: { $0.member.id == answer }) {
+                chosen = known
+                isCertain = true
+            } else if let front = usable.first(where: { stacks.selectedWindow(in: $0.zone) == $0.member.id }) {
+                // Most likely the one in front of its stack. Asked again once it has moved (`applyEdgeResize`).
+                chosen = front
+            }
+        }
+        return EdgeResize(token: token, revision: revision, motionRevision: motionRevision, start: point, id: chosen.member.id,
+                          zone: chosen.zone, edge: chosen.edge, original: frame, number: number, layoutID: layout.id,
+                          isCertain: isCertain)
     }
 
     func clearDrag(_ token: UUID) {
@@ -388,7 +491,17 @@ extension WindowController {
         // The user dragged these windows: a window dragged out of its zone leaves its stack.
         if let native = nativeDrag, native.token == token {
             nativeDrag = nil
-            for id in windows.keys.filter({ nativeDragMatches(native, id: $0) }) { reconcileMovedByUser(id) }
+            let now = windowServerFrame(native.number, pid: native.pid)
+            let dragged = windows.keys.filter { nativeDragMatches(native, id: $0) }
+            // Several of its app can have lain there: the one that is where the dragged window is now.
+            let resized = dragged.count == 1 ? dragged.first : now.flatMap { frame in
+                dragged.first { windows[$0].flatMap { readFrame(of: $0, timeout: 0.1) }?.matchesWindowFrame(frame) == true }
+            }
+            let pull = native.released.map { EdgePull(start: native.gesture.start, end: $0) }
+            for id in dragged {
+                if id == resized, let now, let pull, takeDividersAlong(id, from: native.gesture.frame, to: now, pull: pull) { continue }
+                reconcileMovedByUser(id)
+            }
             // Ended without a release seen here (cancelled, or replaced by a new press).
             if nativeDragReleased != token { coverAfterPress(native.pid) }
         }
@@ -396,6 +509,58 @@ extension WindowController {
         dragTarget = nil
         if let id = id(for: drag.window) { reconcileMovedByUser(id) }
         coverAfterPress(drag.window.pid)
+    }
+
+    /// The user resized a stacked window from `before` to `after` without a divider going along: by a corner, with the right
+    /// button from anywhere in it, or by an edge that wasn't recognized. The dividers its zone ends on at the edges that moved
+    /// go there now, and every window beside them is fitted. Returns false when there is no such divider, or when the window
+    /// was made so much smaller in another direction that it doesn't belong to its zone any more.
+    /// - Parameter pull: the pull at its own edge or corner that did it. Without one, the change is known to be the user's.
+    func takeDividersAlong(_ id: WindowID, from before: CGRect, to after: CGRect, pull: EdgePull? = nil) -> Bool {
+        // Whatever size it was asked for before, the user sizes it now.
+        if let window = windows[id], pull?.resized(from: before, to: after) == true { following[key(window)] = nil }
+        guard !before.matchesWindowFrame(after), displaysAreReady, permissionAvailable(),
+              let window = windows[id], following[key(window)] == nil, !pendingRecovery.contains(id),
+              stacks.member(id)?.isResized == false, let zone = stacks.zone(of: id), let place = zonePlace(zone),
+              let start = settledLayouts else { return false }
+        let display = place.display, usable = display.usableBounds
+        let inset = stackFrame(zone, zoneFrame: place.frame).minY - place.frame.minY
+        let resized = start.layout(for: display.id).dividersResized(zone: zone.keys, from: before, to: after, pull: pull,
+                                                                    in: usable, inset: inset)
+        guard !resized.isEmpty else { return false }
+        let wanted = resized.reduce(start) { $0.resizing(display: display.id, divider: $1.divider, fraction: $1.fraction)?.0 ?? $0 }
+        guard let whole = wanted.layout(for: display.id).region(zone, in: usable)?.frame,
+              !StackFrames.leavesByShrinking(after, placed: stackFrame(zone, zoneFrame: whole), zone: whole,
+                                             maximum: CGSize(width: CGFloat.infinity, height: CGFloat.infinity)) else { return false }
+        let revision = displayState.withLock { $0.revision }
+        commandDisplayRevision = revision
+        dragStepRequests.withLock { $0 += 1 }
+        var current = start
+        for (divider, fraction) in resized {
+            // A second try when a window turns out to be at its smallest size: as far as it allows.
+            for _ in 0..<2 {
+                let fits = feasibleFraction(fraction, display: display.id, divider: divider, from: current, displays: settledDisplays)
+                guard let (next, _) = current.resizing(display: display.id, divider: divider, fraction: fits) else { break }
+                let result = applyLinkedResize(from: current, to: next, displays: settledDisplays, revision: revision, nativeSource: id, isOver: true)
+                if result == .refused { continue }
+                guard result == .applied else { break }
+                lastDividerDrag = (display.id, divider)
+                current = next
+                break
+            }
+        }
+        guard current != start else {
+            // What the last drag left is still to be fitted.
+            fitDragCatchUp()
+            return false
+        }
+        // One change of the layout, also for a corner that moved two dividers.
+        let settled = dividerSettled, end = current
+        DispatchQueue.main.async { settled?(start, end, display.id, end.layout(for: display.id)) }
+        log.notice("Edge: pid \(window.pid, privacy: .public)'s window in \(zone.keys.joined(separator: "+"), privacy: .public) was resized to \(Self.text(after), privacy: .public); the divider beside it went along afterwards")
+        fitExactly(id, from: after)
+        fitDragCatchUp()
+        return true
     }
 
     func reconcileMovedByUser(_ id: WindowID) {

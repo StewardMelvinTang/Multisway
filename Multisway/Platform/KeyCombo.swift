@@ -63,9 +63,11 @@ struct KeyCombo: Codable, Hashable, Sendable {
         kVK_F20: "F20",
     ]
 
-    /// The character the key produces on the current keyboard layout (so AZERTY shows its own letters).
+    /// The character the key produces on the current keyboard layout (so AZERTY shows its own letters). A number key is
+    /// always its number, also where that takes Shift.
     private static func keyName(_ code: Int) -> String {
         if let special = specialNames[code] { return special }
+        if let digit = digitKeys.firstIndex(of: code) { return String(digit + 1) }
         guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
               let pointer = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else {
             return "Key \(code)"
@@ -94,7 +96,7 @@ enum HotKeyAction: Hashable, Sendable {
     case restore
     case stackPicker
 
-    /// Actions with a fixed place in Settings (everything except per-zone shortcuts).
+    /// Every action except those of the zones.
     static let commands: [HotKeyAction] = [.previous, .next, .stackPicker,
                                            .move(.left), .move(.right), .move(.up), .move(.down), .maximize, .restore]
 
@@ -136,9 +138,9 @@ enum HotKeyAction: Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .next: "Next Window in Stack"
-        case .previous: "Previous Window in Stack"
-        case .snapZone(let number): "Snap to Zone \(number)"
+        case .next: "Next Window"
+        case .previous: "Previous Window"
+        case .snapZone(let number): "Zone \(number)"
         case .move(let direction):
             switch direction {
             case .left: "Move to Zone on the Left"
@@ -146,9 +148,9 @@ enum HotKeyAction: Hashable, Sendable {
             case .up: "Move to Zone Above"
             case .down: "Move to Zone Below"
             }
-        case .maximize: "Maximize / Return to Zone"
-        case .restore: "Restore Size and Leave Stack"
-        case .stackPicker: "Choose Window in Stack…"
+        case .maximize: "Maximize"
+        case .restore: "Make Floating Window"
+        case .stackPicker: "Choose Window"
         }
     }
 
@@ -178,7 +180,7 @@ enum HotKeyAction: Hashable, Sendable {
             return KeyCombo(keyCode: UInt32(key), modifiers: controlOption)
         case .maximize: return KeyCombo(keyCode: UInt32(kVK_Return), modifiers: controlOption)
         case .restore: return KeyCombo(keyCode: UInt32(kVK_Delete), modifiers: controlOption)
-        case .snapZone(let number): return number <= 2 ? KeyCombo.controlOption(digit: number) : nil
+        case .snapZone(let number): return KeyCombo.controlOption(digit: number)
         }
     }
 }

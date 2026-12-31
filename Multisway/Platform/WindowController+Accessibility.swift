@@ -122,28 +122,71 @@ extension WindowController {
         windows.first { $0.value.matches(window) }?.key
     }
 
-    func recordOwnWrite(_ window: Window, size: CGSize?) {
-        guard let id = id(for: window) else { return }
-        ownWrites[id] = (ProcessInfo.processInfo.systemUptime, size ?? ownWrites[id]?.size)
+    func recordOwnWrite(_ window: Window, size: CGSize?, isStep: Bool = true) {
+        let now = ProcessInfo.processInfo.systemUptime, key = key(window)
+        ownWrites.withLock { writes in
+            writes[key, default: AskedSizes(at: now)].note(size, isStep: isStep, at: now)
+            if writes.count > 64 { writes = writes.filter { now - $0.value.time < AskedSizes.memory } }
+        }
+    }
+
+    /// When the window was last moved or resized by Multisway, and what it was asked for lately.
+    func ownWrite(_ window: Window) -> AskedSizes? {
+        let key = key(window)
+        return ownWrites.withLock { $0[key] }
+    }
+
+    private func updateOwnWrite(_ window: Window, _ change: @Sendable (inout AskedSizes) -> Void) {
+        let key = key(window)
+        ownWrites.withLock { if $0[key] != nil { change(&$0[key]!) } }
+    }
+
+    /// The window has given its answer to the size it was asked for last (`AskedSizes.arrived`).
+    func noteArrival(_ window: Window) {
+        updateOwnWrite(window) { $0.arrived() }
     }
 
     /// How long after Multisway moved or resized a window a smaller frame still counts as its answer.
     static let ownWriteGrace = 1.0
 
     /// Whether `observed` may be the window's answer to Multisway: at the size Multisway last asked for, give
-    /// or take an app's size steps, however late; or written a moment ago and not clearly smaller than what
-    /// Multisway asked (a late answer goes toward the size asked, a tile in that moment goes well below it).
+    /// or take an app's size steps, however late; at one of the sizes it asked for lately (a slow app works through the
+    /// steps of a drag, and shows an old one while the zone is back at its full size); or written a moment ago and not
+    /// clearly smaller than what Multisway asked (a late answer goes toward the size asked, a tile in that moment goes
+    /// well below it).
     func answersOwnWrite(_ id: WindowID, observed: CGRect, zone: CGRect?) -> Bool {
-        guard let write = ownWrites[id] else { return false }
+        guard let window = windows[id], let write = ownWrite(window) else { return false }
         if let size = write.size, abs(observed.width - size.width) <= Self.stepTolerance,
            abs(observed.height - size.height) <= Self.stepTolerance { return true }
-        guard ProcessInfo.processInfo.systemUptime - write.time < Self.ownWriteGrace else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        if write.covers(observed.size, at: now, tolerance: Self.stepTolerance) { return true }
+        guard now - write.time < Self.ownWriteGrace else { return false }
         guard let zone else { return true }
         let asked = write.size ?? stacks.member(id)?.placed.size ?? observed.size
         return !StackFrames.leavesByShrinking(observed, placed: CGRect(origin: observed.origin, size: asked), zone: zone,
                                               maximum: CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
     }
 
+
+    /// Whether another size than this one was asked for last, and may still be on its way. A window that has `size` gets that one then.
+    func mayStillLeave(_ size: CGSize, _ window: Window) -> Bool {
+        ownWrite(window)?.isAnswering(besides: size, at: ProcessInfo.processInfo.systemUptime) == true
+    }
+
+    /// Whether `size` is the window's answer to something it was asked before `target`.
+    func isEarlierAnswer(_ size: CGSize, of window: Window, than target: CGSize) -> Bool {
+        ownWrite(window)?.isEarlier(size, than: target, at: ProcessInfo.processInfo.systemUptime) == true
+    }
+
+    /// When a window of a smaller zone was asked to fill the screen, if that is the last size it was asked for. It has been maximized then,
+    /// and what its zone has for it doesn't count until something else is wanted of it.
+    func maximizedAt(_ window: Window, zone: CGRect, on display: WindowDisplay) -> TimeInterval? {
+        func isFull(_ size: CGSize) -> Bool {
+            abs(size.width - display.usableBounds.width) <= 2 && abs(size.height - display.usableBounds.height) <= 2
+        }
+        guard let write = ownWrite(window), let asked = write.size, isFull(asked), !isFull(zone.size) else { return nil }
+        return write.sized
+    }
 
     func application(_ pid: pid_t) -> AXUIElement {
         let app = AXUIElementCreateApplication(pid)
@@ -169,10 +212,24 @@ extension WindowController {
         return AXValueGetValue(value as! AXValue, .cgRect, &frame) ? frame : nil
     }
 
+    /// The window queue has the window in hand from here on: its app's queue doesn't touch it any more, and what it was to get through that
+    /// says nothing about it now.
+    /// - Parameter waits: false when what is under way there may still end.
+    func takeOver(_ window: Window, waits: Bool = true) {
+        let key = key(window)
+        if waits { appWork.stop(key) } else { appWork.drop(key) }
+        askedFrames[key] = nil
+    }
+
+    /// Asks a window where it is, from the window queue.
     func frame(of window: Window, timeout: Float = 0.25, checkingParked: Bool = false, answers: AppAnswers? = nil) -> FrameRead {
+        takeOver(window)
         if checkingParked, NSRunningApplication(processIdentifier: window.pid)?.isHidden == true { return .parked }
         if answers?.isOver == true { return .unavailable }
-        let element = window.element
+        return Self.frame(of: window.element, timeout: timeout, checkingParked: checkingParked, answers: answers)
+    }
+
+    static func frame(of element: AXUIElement, timeout: Float, checkingParked: Bool = false, answers: AppAnswers? = nil) -> FrameRead {
         _ = AXUIElementSetMessagingTimeout(element, timeout)
         var attributes: CFArray?
         let geometry = [kAXPositionAttribute, kAXSizeAttribute]
@@ -193,29 +250,47 @@ extension WindowController {
         return .frame(CGRect(origin: point, size: dimensions))
     }
 
-    /// Moves and resizes `window` to `target` and returns the frame it took, or nil when the app did
-    /// not accept that exact frame. With `rollback`, a refused window is put back at `original`;
-    /// pass false when the caller decides what happens to it next.
+    /// The window's frame, or the known one while its app is too busy to say: it does what it is asked as soon as it can.
+    /// Nil for a window that is closed.
+    func frame(of window: Window, orKnown known: CGRect?) -> CGRect? {
+        switch frame(of: window) {
+        case .frame(let frame): frame
+        case .unavailable: known
+        case .closed, .parked: nil
+        }
+    }
+
+    /// Moves and resizes `window` to `target` and returns the frame it took, or nil when it isn't at exactly that frame
+    /// yet: its app keeps a size of its own, or is only slow. It is never put back at `original`, which a slow app would do
+    /// after it has taken the new frame.
     func place(_ window: Window, from original: CGRect, at target: CGRect,
                        motionRevision: Int? = nil, interactive: Bool = false,
-                       knownMovable: Bool = false, rollback: Bool = true) -> CGRect? {
+                       knownMovable: Bool = false) -> CGRect? {
         guard displaysAreCurrent else { return nil }
-        if original.matchesWindowFrame(target) { return original }
+        // Whoever places a window takes over from what it was asked before.
+        following[key(window)] = nil
+        // It has the size already, but another one asked for just before is still on its way and would come after this.
+        let isUnsettled = mayStillLeave(target.size, window)
+            && abs(original.width - target.width) <= 2 && abs(original.height - target.height) <= 2
+        if isUnsettled { _ = setSize(target.size, of: window, isStep: false) }
+        if original.matchesWindowFrame(target) { return isUnsettled ? nil : original }
         let element = window.element
         if interactive { _ = AXUIElementSetMessagingTimeout(element, 0.065) }
-        var canMove = DarwinBoolean(knownMovable)
-        var canResize = DarwinBoolean(knownMovable)
+        var canMove = DarwinBoolean(true), canResize = DarwinBoolean(true)
         if !knownMovable {
-            _ = AXUIElementIsAttributeSettable(element, kAXPositionAttribute as CFString, &canMove)
-            _ = AXUIElementIsAttributeSettable(element, kAXSizeAttribute as CFString, &canResize)
+            // An app that is too busy to say is asked all the same: it does it when it can.
+            if AXUIElementIsAttributeSettable(element, kAXPositionAttribute as CFString, &canMove) == .cannotComplete { canMove = true }
+            if AXUIElementIsAttributeSettable(element, kAXSizeAttribute as CFString, &canResize) == .cannotComplete { canResize = true }
         }
         guard (original.origin == target.origin || canMove.boolValue),
               (original.size == target.size || canResize.boolValue) else { return nil }
 
         var current = original
         // Animate maximize and restore: this window's first move in the green button's action.
+        var isAnimated = false
         if let animation, animation.window.matches(window), canMove.boolValue, canResize.boolValue {
             self.animation = nil
+            isAnimated = true
             current = animateFrame(window, from: original, to: target, revision: animation.revision, fps: animation.fps)
         }
         if let motionRevision, canMove.boolValue {
@@ -224,13 +299,56 @@ extension WindowController {
         }
         let actual = setFrame(target, of: window, from: current,
                               canMove: canMove.boolValue, canResize: canResize.boolValue, interactive: interactive)
-        if displaysAreCurrent, actual.matchesWindowFrame(target) { return actual }
-        if rollback, displaysAreCurrent, permissionAvailable() {
-            let observed = interactive ? readFrame(of: window, timeout: 0.065) ?? actual : actual
-            _ = setFrame(original, of: window, from: observed,
-                         canMove: canMove.boolValue, canResize: canResize.boolValue, interactive: interactive)
+        guard displaysAreCurrent, actual.matchesWindowFrame(target) else { return nil }
+        // It shows the size of an earlier request. What it was asked last is still on its way, and would come after this.
+        if mayStillLeave(target.size, window) {
+            _ = setSize(target.size, of: window, isStep: false)
+            return nil
         }
-        return nil
+        if isAnimated {
+            // It has been through every size of the animation. One of them shown again is no answer any more.
+            updateOwnWrite(window) { $0.settled() }
+        } else if abs(original.width - target.width) > 2 || abs(original.height - target.height) > 2 {
+            noteArrival(window)
+        }
+        return actual
+    }
+
+    /// Asks a window for `target` once, without waiting for it, and returns the frame it has by then. Nil when its app doesn't
+    /// answer. Whoever calls this follows a window that isn't there yet (`follow`).
+    ///
+    /// It takes a new size where it lies inside the usable area before and after (`StackFrames.insideOrigin`): macOS lets no
+    /// window grow past the edge of the screen, and browser windows take no new size while they reach past the usable area.
+    /// Mostly that is its new place. If not, it goes on there as soon as it has that size, or the smallest one its app allows.
+    func ask(_ window: Window, from observed: CGRect, for target: CGRect, on display: WindowDisplay) -> CGRect? {
+        // Whoever places a window takes over from what it was asked before.
+        following[key(window)] = nil
+        takeOver(window)
+        return request(target, of: window, from: observed, on: display, patience: 0.1) { displaysAreCurrent }
+    }
+
+    /// The same from any queue, as long as `mayGoOn`.
+    /// - Parameter patience: how long its app has to say what it made of that.
+    func request(_ target: CGRect, of window: Window, from observed: CGRect, on display: WindowDisplay, patience: Float,
+                 while mayGoOn: () -> Bool) -> CGRect? {
+        func current() -> CGRect? {
+            if mayGoOn(), case .frame(let frame) = Self.frame(of: window.element, timeout: patience) { frame } else { nil }
+        }
+        func differs(_ a: CGSize, _ b: CGSize) -> Bool { abs(a.width - b.width) > 2 || abs(a.height - b.height) > 2 }
+        func isAt(_ place: CGPoint, _ frame: CGRect) -> Bool { abs(frame.minX - place.x) <= 2 && abs(frame.minY - place.y) <= 2 }
+        // Also when it has the size: another one asked for just before may still be on its way, and would come after this.
+        let needsSize = differs(observed.size, target.size)
+            || mayStillLeave(target.size, window)
+        let first = needsSize ? StackFrames.insideOrigin(from: observed.size, to: target, usable: display.usableBounds) : target.origin
+        if !isAt(first, observed), mayGoOn() { _ = sendPosition(first, to: window) }
+        if needsSize, mayGoOn() { _ = sendSize(target.size, to: window, isStep: false) }
+        guard let shown = current() else { return nil }
+        let hasTakenIt = !differs(shown.size, target.size)
+        if hasTakenIt, differs(observed.size, target.size) { noteArrival(window) }
+        let hasAnswered = hasTakenIt || differs(shown.size, observed.size) && !isEarlierAnswer(shown.size, of: window, than: target.size)
+        let place = StackFrames.keptSizeFrame(size: shown.size, target: target, zone: target, on: display).origin
+        guard hasAnswered, !isAt(place, shown), mayGoOn(), sendPosition(place, to: window) else { return shown }
+        return current()
     }
 
     /// After a `place` that didn't land exactly: reads the window again for up to `patience` seconds and
@@ -256,39 +374,42 @@ extension WindowController {
     /// refusing. Returns the frame it took (nil when it didn't take `target`) and the frame it has now.
     /// A refusal is logged with the frame asked for and the frame obtained.
     ///
-    /// With `usable` (the usable area of the window's display): a window that would reach past it on its way
+    /// `usable` is the usable area of the window's display. A window that would reach past it on its way
     /// takes its new size inside it first (`fitFromInside`), before and, once more, after the usual attempt;
     /// one that rounded its size up past it is asked once for a size that rounds down (`stepDown`). Only
     /// what the window does after that counts as refusing.
     /// `interrupted`: the wait ends as soon as it returns true, and nothing is concluded (nil, nil).
-    func placeConfirmed(_ window: Window, from original: CGRect, at target: CGRect, usable: CGRect? = nil,
+    func placeConfirmed(_ window: Window, from original: CGRect, at target: CGRect, usable: CGRect,
                         context: String, patience: TimeInterval = 0.35,
                         interrupted: (() -> Bool)? = nil) -> (placed: CGRect?, obtained: CGRect?) {
         var start = original
-        if let usable, let fitted = fitFromInside(window, from: original, at: target, usable: usable) {
+        if let fitted = fitFromInside(window, from: original, at: target, usable: usable) {
             if fitted.approximates(target) { return (fitted, fitted) }
             start = fitted
         }
         guard displaysAreCurrent else { return (nil, nil) }
-        if let placed = place(window, from: start, at: target, rollback: false) { return (placed, placed) }
+        if let placed = place(window, from: start, at: target) { return (placed, placed) }
         guard displaysAreCurrent else { return (nil, nil) }
-        // A window that answered at once with a size rounded to its steps isn't slow: no need to wait.
-        if let usable, let answered = readFrame(of: window, timeout: 0.1),
+        // A window that answered at once with a size rounded to its steps isn't slow: no need to wait. (One that is
+        // only passing through that size isn't standing still.)
+        if let answered = readFrame(of: window, timeout: 0.1),
            StackFrames.steppedDown(asked: target.size, obtained: answered.size, before: original.size,
                                    stepTolerance: Self.stepTolerance) != nil,
+           !isEarlierAnswer(answered.size, of: window, than: target.size), standsStill(window, at: answered),
            let stepped = stepDown(window, from: answered, asked: target, before: original.size, usable: usable) {
             return (stepped, stepped)
         }
         if let settled = awaitFrame(of: window, at: target, patience: patience, interrupted: interrupted) { return (settled, settled) }
         if interrupted?() == true { return (nil, nil) }
         var obtained = readFrame(of: window, timeout: 0.1)
-        if let usable, var current = obtained {
+        if var current = obtained {
             // The attempt itself may have left it reaching past (moved down before a slow shrink landed).
             if let fitted = fitFromInside(window, from: current, at: target, usable: usable) {
                 if fitted.approximates(target) { return (fitted, fitted) }
                 current = fitted
             }
-            if let stepped = stepDown(window, from: current, asked: target, before: original.size, usable: usable) {
+            if !isEarlierAnswer(current.size, of: window, than: target.size), standsStill(window, at: current),
+               let stepped = stepDown(window, from: current, asked: target, before: original.size, usable: usable) {
                 return (stepped, stepped)
             }
             obtained = readFrame(of: window, timeout: 0.1) ?? current
@@ -299,6 +420,12 @@ extension WindowController {
         return (nil, obtained)
     }
 
+    /// Whether the window still has that frame a moment later.
+    func standsStill(_ window: Window, at frame: CGRect) -> Bool {
+        Thread.sleep(forTimeInterval: 0.05)
+        return readFrame(of: window, timeout: 0.1)?.matchesWindowFrame(frame, tolerance: 0.5) == true
+    }
+
     /// Takes `target` in three steps when taking it in place would leave the window reaching past `usable`
     /// for a while (`StackFrames.stagingOrigin`): moved inside, given the new size there (waited for, as a
     /// slow app applies it late), then moved to `target` once the size is in. A window that keeps its size
@@ -307,6 +434,7 @@ extension WindowController {
     func fitFromInside(_ window: Window, from observed: CGRect, at target: CGRect, usable: CGRect) -> CGRect? {
         guard displaysAreCurrent, let stage = StackFrames.stagingOrigin(observed: observed, target: target, usable: usable)
         else { return nil }
+        following[key(window)] = nil
         var current = observed
         if abs(stage.x - current.minX) > 2 || abs(stage.y - current.minY) > 2 {
             guard setPosition(stage, of: window) else { return nil }
@@ -314,8 +442,8 @@ extension WindowController {
                 ?? current
         }
         guard displaysAreCurrent else { return nil }
-        if abs(current.width - target.width) > 2 || abs(current.height - target.height) > 2 {
-            _ = setSize(target.size, of: window)
+        if abs(current.width - target.width) > 2 || abs(current.height - target.height) > 2 || mayStillLeave(target.size, window) {
+            _ = setSize(target.size, of: window, isStep: false)
             current = awaitFrame(of: window, at: CGRect(origin: current.origin, size: target.size))
                 ?? readFrame(of: window, timeout: 0.1) ?? current
         }
@@ -340,7 +468,7 @@ extension WindowController {
               let smaller = StackFrames.steppedDown(asked: asked.size, obtained: current.size, before: before,
                                                     stepTolerance: Self.stepTolerance) else { return nil }
         let ask = CGRect(origin: asked.origin, size: smaller)
-        guard let stepped = place(window, from: current, at: ask, rollback: false) ?? readFrame(of: window, timeout: 0.1),
+        guard let stepped = place(window, from: current, at: ask) ?? readFrame(of: window, timeout: 0.1),
               !StackFrames.overflows(stepped, usable: usable), stepped.approximates(asked) else { return nil }
         trace("fit: pid \(window.pid) rounded \(asked.size) up to \(current.size); asked for \(smaller), has \(stepped.size)")
         return stepped
@@ -349,13 +477,14 @@ extension WindowController {
     /// For a window whose app refuses a zone's size (a minimum, maximum or fixed window size): keeps
     /// the size the app allows and lines the window up with the zone's top-left corner, shifted only
     /// as far as needed to stay on the display. Returns its frame, or nil if it could not be put there.
-    func settle(_ window: Window, inZone zone: CGRect, of zoneFrame: CGRect? = nil, on display: WindowDisplay,
-                interactive: Bool) -> CGRect? {
-        guard let current = readFrame(of: window, timeout: interactive ? 0.065 : 0.25) else { return nil }
+    /// It is only moved: a size written here would undo one its app is still taking in.
+    func settle(_ window: Window, inZone zone: CGRect, of zoneFrame: CGRect, on display: WindowDisplay) -> CGRect? {
+        guard let current = readFrame(of: window) else { return nil }
         // Below a tab bar the window keeps its top under the strip (`StackFrames.keptSizeFrame`).
-        let anchored = StackFrames.keptSizeFrame(size: current.size, target: zone, zone: zoneFrame ?? zone, on: display)
+        let anchored = StackFrames.keptSizeFrame(size: current.size, target: zone, zone: zoneFrame, on: display)
         if current.matchesWindowFrame(anchored) { return current }
-        guard let moved = place(window, from: current, at: anchored, interactive: interactive, rollback: false),
+        func isThere(_ frame: CGRect) -> Bool { abs(frame.minX - anchored.minX) <= 2 && abs(frame.minY - anchored.minY) <= 2 }
+        guard setPosition(anchored.origin, of: window), let moved = settledFrame(of: window, matching: isThere), isThere(moved),
               display.hasReachableTitleBar(moved) else { return nil }
         return moved
     }
@@ -369,7 +498,7 @@ extension WindowController {
               AXUIElementSetMessagingTimeout(window.element, 0.045) == .success else { return original }
 
         // AX controls other apps' windows. Use a small, time-bounded sequence of position
-        // writes on the worker, then let normal placement verify size, position and rollback.
+        // writes on the worker, then let normal placement verify size and position.
         let started = ProcessInfo.processInfo.systemUptime
         var moved = false
         let steps = interactive ? 3 : 5
@@ -392,11 +521,41 @@ extension WindowController {
         return original
     }
 
+    /// Moves a window from the window queue.
     func setPosition(_ point: CGPoint, of window: Window) -> Bool {
+        takeOver(window)
+        return sendPosition(point, to: window)
+    }
+
+    func sendPosition(_ point: CGPoint, to window: Window) -> Bool {
+        stopGliding(window.pid)
         recordOwnWrite(window, size: nil)
         var origin = point
         guard let value = AXValueCreate(.cgPoint, &origin) else { return false }
-        return AXUIElementSetAttributeValue(window.element, kAXPositionAttribute as CFString, value) == .success
+        let answer = AXUIElementSetAttributeValue(window.element, kAXPositionAttribute as CFString, value)
+        updateOwnWrite(window) { $0.isUnanswered = answer == .cannotComplete }
+        return answer == .success
+    }
+
+    /// Whether the window's app gave no answer to the last move or resize.
+    func isUnanswered(_ window: Window) -> Bool {
+        ownWrite(window)?.isUnanswered == true
+    }
+
+    /// Whether the window's app is still busy with what it was asked last. A step of a drag is left out then, and the next
+    /// one that gets through is the newest: macOS keeps only a few requests for an app that doesn't answer, and each of
+    /// them would hold up everything else.
+    func isBusy(_ window: Window) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let writes = ownWrite(window), writes.isUnanswered else { return false }
+        guard now >= writes.nextQuestion else { return true }
+        guard readFrame(of: window, timeout: 0.02) == nil else {
+            updateOwnWrite(window) { $0.isUnanswered = false }
+            _ = AXUIElementSetMessagingTimeout(window.element, 0.075)
+            return false
+        }
+        updateOwnWrite(window) { $0.nextQuestion = now + 0.06 }
+        return true
     }
 
     func setFrame(_ target: CGRect, of window: Window, from original: CGRect,
@@ -413,7 +572,8 @@ extension WindowController {
                 updated = setPositionAndSize(target, of: window, from: actual,
                                              canMove: canMove, canResize: canResize)
             }
-            guard let updated, !interactive || updated != actual else { break }
+            // Nothing has changed: asking again changes nothing either. A slow app is still taking it in.
+            guard let updated, updated != actual else { break }
             actual = updated
         }
         return actual
@@ -448,7 +608,7 @@ extension WindowController {
         // Shrink only the dimensions that need it before moving across the desktop.
         let reducedSize = CGSize(width: min(target.width, original.width), height: min(target.height, original.height))
         if canResize, target.origin != original.origin, reducedSize != original.size {
-            actual = resize(window, to: reducedSize, from: actual)
+            actual = resize(window, to: reducedSize, from: actual, isStep: reducedSize != target.size)
         }
         guard displaysAreCurrent else { return nil }
         if canMove, abs(actual.minX - target.minX) > 2 || abs(actual.minY - target.minY) > 2 {
@@ -466,16 +626,25 @@ extension WindowController {
         return actual
     }
 
-    func setSize(_ dimensions: CGSize, of window: Window) -> Bool {
-        recordOwnWrite(window, size: dimensions)
-        var size = dimensions
-        guard let value = AXValueCreate(.cgSize, &size) else { return false }
-        lastSizeWrite = AXUIElementSetAttributeValue(window.element, kAXSizeAttribute as CFString, value)
+    /// Resizes a window from the window queue.
+    func setSize(_ dimensions: CGSize, of window: Window, isStep: Bool = true) -> Bool {
+        takeOver(window)
+        lastSizeWrite = sendSize(dimensions, to: window, isStep: isStep)
         return lastSizeWrite == .success
     }
 
-    func resize(_ window: Window, to target: CGSize, from original: CGRect) -> CGRect {
-        guard setSize(target, of: window) else { return original }
+    func sendSize(_ dimensions: CGSize, to window: Window, isStep: Bool = true) -> AXError {
+        stopGliding(window.pid)
+        recordOwnWrite(window, size: dimensions, isStep: isStep)
+        var size = dimensions
+        guard let value = AXValueCreate(.cgSize, &size) else { return .failure }
+        let answer = AXUIElementSetAttributeValue(window.element, kAXSizeAttribute as CFString, value)
+        updateOwnWrite(window) { $0.isUnanswered = answer == .cannotComplete }
+        return answer
+    }
+
+    func resize(_ window: Window, to target: CGSize, from original: CGRect, isStep: Bool = false) -> CGRect {
+        guard setSize(target, of: window, isStep: isStep) else { return original }
         return settledFrame(of: window, matching: {
             abs($0.width - target.width) <= 2 && abs($0.height - target.height) <= 2
         }) ?? original

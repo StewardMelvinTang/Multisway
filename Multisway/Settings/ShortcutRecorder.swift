@@ -157,8 +157,8 @@ final class RecorderView: NSView {
         let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
         if event.keyCode == 53, flags.isEmpty { stop(); return }                   // Escape
         if (event.keyCode == 51 || event.keyCode == 117), flags.isEmpty {         // Delete
-            onClear?()
             stop()
+            onClear?()
             return
         }
         guard let recorded = KeyCombo(event: event) else {

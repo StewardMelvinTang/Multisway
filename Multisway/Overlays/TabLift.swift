@@ -6,14 +6,15 @@ import SwiftUI
 /// passes `TabLiftGesture`'s threshold until the button is released. The app's icon follows the pointer
 /// (a ghost: a small panel that ignores the mouse), and over another zone the same zone picker as a
 /// Shift drag shows, chosen by the same selection (`DragSnapSelection`: ⌘ spans zones, other displays
-/// use their own layouts). Dropping there sends the window through Send to Stack's path; dropping on the
-/// window's own zone, where there is no zone, or pressing Escape puts the ghost back and changes nothing.
-/// So does bringing it back over its own tab bar or pill while the button is down (`putBack`).
-/// Close to a line between zones (`TabLiftGesture.zoneBoundaries`) no zone is picked: the line itself lights
-/// up, the ghost says "Free window", and dropping there takes the window out of its stack and leaves it where
-/// it was dropped, in no zone (`release`). Not while ⌘ is down: a span's pointer crosses those lines on purpose.
-/// The ghost shows what letting go would do: its icon grows over another zone, shrinks over a line, and fades
-/// where letting go does nothing (its own zone, no zone, its own tab bar or pill).
+/// use their own layouts). Dropping there does what choosing that zone in the menu does.
+/// Over its own zone, a short way from its tab bar or pill (`TabLiftGesture.looseDistance`), the ghost says "Floating
+/// window", and dropping it takes the window out of its stack and leaves it where it was dropped, in no zone
+/// (`release`). The same close to a line between zones (`TabLiftGesture.zoneBoundaries`), which lights up then. Not while
+/// ⌘ is down: a span's pointer crosses those places on purpose.
+/// Letting go near its own tab bar or pill, where there is no zone, or pressing Escape puts the ghost back and changes
+/// nothing. So does bringing it back over them while the button is down (`putBack`).
+/// The ghost shows what letting go would do: its icon grows over another zone, shrinks inside a window's outline where
+/// the window would float, and fades where letting go does nothing.
 /// Nothing runs between lifts: the panel and the Escape monitors exist only while one is in progress.
 @MainActor
 final class TabLift {
@@ -24,17 +25,15 @@ final class TabLift {
         let icon: NSImage?
         /// Where the tab was pressed (AppKit coordinates): where the ghost goes back to on cancel.
         let home: CGPoint
-        /// Lifted by a finger: the band along the lines between zones is wider.
+        /// Lifted by a finger: the band along the lines between zones is wider, and it is pulled a little further.
         var byFinger = false
     }
 
-    /// What letting go would do at the pointer's current place.
-    private enum Outcome: Equatable {
-        /// Back into its tab: nothing changes.
-        case home
-        case zone(ZoneID)
-        /// Out of every zone, at this point (Quartz coordinates, top-left origin).
-        case free(CGPoint)
+    /// Where the pointer is from the lifted window's own tab bar or pill.
+    struct Reach {
+        /// Over it, where no zone is picked.
+        var isHome: Bool
+        var distance: CGFloat
     }
 
     /// The layouts in effect, the zone picker, and the drop itself (source zone, window, target zone).
@@ -49,7 +48,9 @@ final class TabLift {
     private var displays: [WindowDisplay] = []
     private var layouts = DisplayLayouts()
     private var selection = DragSnapSelection()
-    private var outcome = Outcome.home
+    /// What letting go would do at the pointer's current place.
+    private var outcome = TabLiftGesture.Drop<ZoneID>.home
+    private var isLoose = false
     private var panel: NSPanel?
     private var ghostModel: GhostModel?
     private let lines = BoundaryLines()
@@ -65,7 +66,7 @@ final class TabLift {
 
     /// Starts a lift at `pointer` (AppKit coordinates). `onCancel` runs if Escape (or anything else but a
     /// release) ends it, so the tab can stop tracking the press.
-    func begin(_ item: Item, at pointer: CGPoint, onCancel: @escaping () -> Void) {
+    func begin(_ item: Item, at pointer: CGPoint, reach: Reach, onCancel: @escaping () -> Void) {
         if self.item != nil { end(cancelled: true, notify: true) }
         self.item = item
         self.onCancel = onCancel
@@ -73,6 +74,7 @@ final class TabLift {
         layouts = layout()
         selection = DragSnapSelection()
         outcome = .home
+        isLoose = false
         showGhost(item, at: pointer)
         // Multisway isn't the active app, so Escape reaches it only through a global monitor (the same as
         // the title-bar drag); a local one covers the rare case that it is.
@@ -84,11 +86,10 @@ final class TabLift {
             self?.cancel()
             return nil
         }
-        move(to: pointer)
+        move(to: pointer, reach: reach)
     }
 
-    /// `overHome`: the pointer is over the window's own tab bar or pill, where no zone is picked.
-    func move(to pointer: CGPoint, overHome: Bool = false) {
+    func move(to pointer: CGPoint, reach: Reach) {
         guard let item else { return }
         if CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(kVK_Escape)) {
             cancel()
@@ -100,26 +101,28 @@ final class TabLift {
         // The zone picker of a Shift drag, without having to hold Shift; ⌘ still spans zones.
         let flags = CGEventSource.flagsState(.combinedSessionState).union(.maskShift)
         let region = selection.update(at: point, flags: flags, layout: layouts, displays: displays, moving: true)
+        let isSpanning = flags.contains(.maskCommand)
         var near: [TabLiftGesture.ZoneBoundary] = []
-        if !overHome, !flags.contains(.maskCommand), let display = displays.first(where: { $0.usableBounds.contains(point) }) {
+        if !reach.isHome, !isSpanning, let display = displays.first(where: { $0.usableBounds.contains(point) }) {
             near = TabLiftGesture.zoneBoundaries(
                 near: point, zones: layouts.layout(for: display.id).geometry(in: display.usableBounds).zones.map(\.frame),
                 usable: display.usableBounds,
                 band: item.byFinger ? TabLiftGesture.boundaryBandByFinger : TabLiftGesture.boundaryBand)
         }
-        if overHome {
-            outcome = .home
-        } else if !near.isEmpty {
-            outcome = .free(point)
-        } else {
-            outcome = TabLiftGesture.destination(region?.id, source: item.zone).map(Outcome.zone) ?? .home
+        // Its own area under another name too: a maximized window over the only zone of a layout.
+        let own = displays.first { $0.id == item.zone.display }.flatMap { display in
+            layouts.layout(for: display.id).region(item.zone, in: display.usableBounds)?.frame
         }
+        isLoose = TabLiftGesture.isLoose(distance: reach.distance, wasLoose: isLoose, byFinger: item.byFinger)
+        outcome = TabLiftGesture.drop(over: region?.id,
+                                      ownsTarget: region.map { $0.id == item.zone || own?.matchesWindowFrame($0.frame) == true } ?? false,
+                                      isHome: reach.isHome, isLoose: isLoose, isOnLine: !near.isEmpty, isSpanning: isSpanning)
         if case .zone = outcome { preview(region) } else { preview(nil) }
-        lines.show(near)
+        lines.show(outcome == .floating ? near : [])
         let look: GhostModel.Look = switch outcome {
         case .home: .nothing
         case .zone: .zone
-        case .free: .free
+        case .floating: .floating
         }
         if let ghostModel, ghostModel.look != look {
             if MotionPreference.reduce {
@@ -130,12 +133,12 @@ final class TabLift {
         }
     }
 
-    /// The button was released at `pointer`: drops the window on the zone under it, or frees it near a line
-    /// between zones (true); or puts it back (false).
+    /// The button was released at `pointer`: drops the window on the zone under it, or lets it float (true); or puts it
+    /// back (false).
     @discardableResult
-    func finish(at pointer: CGPoint, overHome: Bool = false) -> Bool {
+    func finish(at pointer: CGPoint, reach: Reach) -> Bool {
         guard let item else { return false }
-        move(to: pointer, overHome: overHome)
+        move(to: pointer, reach: reach)
         guard self.item != nil else { return false }    // Escape was down at the release.
         switch outcome {
         case .home:
@@ -144,9 +147,9 @@ final class TabLift {
         case .zone(let target):
             end(cancelled: false, notify: false)
             drop(item.zone, item.window, target)
-        case .free(let point):
+        case .floating:
             end(cancelled: false, notify: false)
-            release(item.zone, item.window, point)
+            release(item.zone, item.window, CGPoint(x: pointer.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - pointer.y))
         }
         return true
     }
@@ -185,7 +188,7 @@ final class TabLift {
         let what = switch outcome {
         case .home: "home"
         case .zone(let zone): "zone(\(zone.keys.joined(separator: "+")))"
-        case .free(let point): "free(\(Int(point.x)),\(Int(point.y)))"
+        case .floating: "floating"
         }
         let look = ghostModel.map { "\($0.look) scale=\($0.look.scale) opacity=\($0.look.opacity)" } ?? "none"
         return "\(what) look=\(look) lines=\(lines.debugState)"
@@ -263,18 +266,18 @@ final class TabLift {
 private final class GhostModel {
     /// What letting go would do, as the ghost shows it.
     enum Look: CustomStringConvertible {
-        /// Nothing: back into its tab (its own zone, no zone, its own tab bar or pill). Faded.
+        /// Nothing: back into its tab (near its own tab bar or pill, or no zone). Faded.
         case nothing
         /// Into another zone: the icon grows.
         case zone
-        /// Out of every zone: the icon shrinks inside a window outline.
-        case free
+        /// Out of every zone: the icon shrinks inside a window's outline.
+        case floating
 
         var description: String {
             switch self {
             case .nothing: "nothing"
             case .zone: "zone"
-            case .free: "free"
+            case .floating: "floating"
             }
         }
 
@@ -282,7 +285,7 @@ private final class GhostModel {
             switch self {
             case .nothing: 1
             case .zone: 1.4
-            case .free: 0.7
+            case .floating: 0.7
             }
         }
 
@@ -309,8 +312,8 @@ private struct GhostView: View {
                     .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
                     .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.regularMaterial))
                     .frame(width: 58, height: 46)
-                    .opacity(look == .free ? 1 : 0)
-                    .scaleEffect(look == .free ? 1 : 0.6)
+                    .opacity(look == .floating ? 1 : 0)
+                    .scaleEffect(look == .floating ? 1 : 0.6)
                 Group {
                     if let icon {
                         Image(nsImage: icon).resizable()
@@ -335,8 +338,8 @@ private struct GhostView: View {
     }
 
     @ViewBuilder private var caption: some View {
-        if model.look == .free {
-            Label("Free window", systemImage: "rectangle.portrait.and.arrow.right")
+        if model.look == .floating {
+            Label("Floating window", systemImage: "rectangle.portrait.and.arrow.right")
                 .font(.system(size: 11, weight: .semibold))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)

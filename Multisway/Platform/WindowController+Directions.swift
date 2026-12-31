@@ -47,24 +47,26 @@ extension WindowController {
              restoreSize: existing.flatMap { stacks.member($0)?.restoreSize } ?? original.size, motionRevision: motionRevision)
     }
 
-    func send(_ focused: Window?, to zone: ZoneID, layout: DisplayLayouts, displays: [WindowDisplay], motionRevision: Int) {
-        guard let focused, case .frame(let original) = frame(of: focused),
+    /// - Parameter known: where the window is as far as Multisway knows, for an app that is too busy to say.
+    func send(_ focused: Window?, to zone: ZoneID, layout: DisplayLayouts, displays: [WindowDisplay], motionRevision: Int?,
+              known: CGRect? = nil) {
+        guard let focused, let original = frame(of: focused, orKnown: known),
               let display = displays.first(where: { $0.id == zone.display }),
               let region = layout.layout(for: display.id).region(zone, in: display.usableBounds) else {
-            report("Focus a standard window before sending it to a stack.")
+            report("Focus a standard window on the desktop before snapping.")
             return
         }
         guard allowsSnapping(focused.pid) else { return }
-        snap(focused, from: original, to: region, display: display, restoreSize: original.size, motionRevision: nil)
+        snap(focused, from: original, to: region, display: display, restoreSize: original.size, motionRevision: motionRevision)
     }
 
-    /// A tab dragged out of its stack and dropped on another zone: the same move as Send to Stack, for
+    /// A tab dragged out of its stack and dropped on another zone: the same move as choosing that zone in the menu, for
     /// that window rather than the focused one. The window becomes the selection of the stack it joins and
     /// is focused; if it was its old stack's selection, the window behind it takes its place (`memberBehind`).
     func sendStackWindow(_ id: WindowID, to zone: ZoneID, layout: DisplayLayouts, displays: [WindowDisplay]) {
-        let (revision, motionRevision) = displayState.withLock {
+        let revision = displayState.withLock {
             $0.inputRevision += 1
-            return ($0.revision, $0.inputRevision)
+            return $0.revision
         }
         let started = DispatchTime.now()
         queue.async {
@@ -78,17 +80,17 @@ extension WindowController {
                 return
             }
             let behind = self.memberBehind(id, in: source)
-            self.send(window, to: zone, layout: layout, displays: displays, motionRevision: motionRevision)
+            self.send(window, to: zone, layout: layout, displays: displays, motionRevision: nil, known: self.stacks.member(id)?.frame)
             guard self.displaysAreCurrent, self.stacks.zone(of: id) == zone else { return }
-            if let behind { self.stacks.select(behind, in: source) }
+            if let behind { self.stacks.mark(behind, in: source) }
             self.log.notice("Tab drag: window moved to \(zone.keys.joined(separator: "+"), privacy: .public) from \(source.keys.joined(separator: "+"), privacy: .public)")
             self.notifyStackChanged()
             self.focus(window, id: id, in: zone, generation: self.focusGeneration, started: started)
         }
     }
 
-    /// A tab dragged out of its stack and dropped close to a line between zones (`TabLift`): the window
-    /// leaves its stack and every zone, the same way Restore takes it out (`leaveStack`), at its own size
+    /// A tab dragged out of its stack and dropped over its own zone or on a line between zones (`TabLift`): the window
+    /// leaves its stack and every zone and floats, the same way Restore takes it out (`leaveStack`), at its own size
     /// centred where it was dropped (`point`, Quartz coordinates), and is focused. If it was its stack's
     /// selection, the window behind it takes its place, as when a tab is dropped on another zone.
     func releaseStackWindow(_ id: WindowID, at point: CGPoint, displays: [WindowDisplay]) {
@@ -103,19 +105,18 @@ extension WindowController {
             guard self.displaysAreCurrent, self.displaysAreReady else { return }
             guard self.permissionAvailable() else { return }
             guard let window = self.windows[id], let member = self.stacks.member(id), let source = self.stacks.zone(of: id),
-                  case .frame(let current) = self.frame(of: window),
+                  let current = self.frame(of: window, orKnown: member.frame),
                   let display = displays.first(where: { $0.usableBounds.contains(point) })
             else {
                 self.report("That window is no longer in this stack.")
                 return
             }
             let behind = self.memberBehind(id, in: source)
-            let free = TabLiftGesture.freeFrame(size: self.restoreFrames[id]?.size ?? member.restoreSize,
-                                                at: point, in: display.usableBounds)
-            self.leaveStack(window, id: id, from: current, to: free, on: display,
-                            reason: "dragged by its tab to a line between zones: a window of its own")
-            if let behind { self.stacks.select(behind, in: source) }
-            self.log.notice("Tab drag: window freed from \(source.keys.joined(separator: "+"), privacy: .public) at \(Self.text(free), privacy: .public)")
+            let free = TabLiftGesture.floatingFrame(size: self.restoreFrames[id]?.size ?? member.restoreSize, at: point,
+                                                    leaving: self.zonePlace(source)?.frame, in: display.usableBounds)
+            self.leaveStack(window, id: id, from: current, to: free, on: display, reason: "dragged out by its tab: a floating window")
+            if let behind { self.stacks.mark(behind, in: source) }
+            self.log.notice("Tab drag: window floats, taken from \(source.keys.joined(separator: "+"), privacy: .public) at \(Self.text(free), privacy: .public)")
             self.notifyStackChanged()
             self.focusFreed(window, id: id)
         }
@@ -146,7 +147,7 @@ extension WindowController {
             frame = display.reachableFrame(size: frame.size, near: frame.origin)
         }
         remove(id, reason: reason)
-        _ = place(window, from: current, at: frame, rollback: false)
+        bring(window, from: current, to: frame)
     }
 
     /// Brings a window that has just left its stack forward with the focus, in the order a switch uses
@@ -204,27 +205,46 @@ extension WindowController {
         }
         let full = display.usableBounds
         let member = id(for: focused).flatMap { stacks.member($0) }
-        if current.matchesWindowFrame(full) {
-            if let member, !member.frame.matchesWindowFrame(full) {
-                _ = place(focused, from: current, at: member.frame, rollback: false)
-                if let id = id(for: focused) { _ = reconcile(id) }
+        let isNearlyFull = nearlyFull.removeValue(forKey: key(focused)).map { $0.usable == full && $0.frame.matchesWindowFrame(current) } == true
+        // One that a layout is moving isn't maximized, even if it filled the screen in the layout before.
+        if current.matchesWindowFrame(full) || isNearlyFull, following[key(focused)]?.isUnderWay != true {
+            if let member, !member.frame.matchesWindowFrame(current) {
+                if !bringBackToZone(member.id, from: current) {
+                    _ = place(focused, from: current, at: member.frame)
+                    if let id = id(for: focused) { _ = reconcile(id) }
+                }
+                notifyStackChanged()
+            } else if let member, let zone = stacks.zone(of: member.id), let home = zonePlace(zone),
+                      !current.approximates(stackFrame(zone, zoneFrame: home.frame, for: member.id)) {
+                // In a zone that takes most of the screen a maximized window counts as in it, and the whole screen became its
+                // frame there. It goes back to where the zone has it.
+                fitExactly(member.id, from: current)
                 notifyStackChanged()
             } else if let index = maximizeReturns.lastIndex(where: { $0.window.matches(focused) }) {
                 let back = maximizeReturns.remove(at: index).frame
-                _ = place(focused, from: current, at: back, rollback: false)
+                bring(focused, from: current, to: back)
             } else if fromTitleBar, member == nil {
-                _ = place(focused, from: current, at: takeReturnFrame(for: focused, id: nil, usable: full), rollback: false)
+                bring(focused, from: current, to: takeReturnFrame(for: focused, id: nil, usable: full))
             } else {
                 report("This window already fills the screen.")
             }
             return
         }
-        if member == nil {
+        if let member {
+            rememberPlace(of: member.id)
+        } else {
             maximizeReturns.removeAll { $0.window.matches(focused) }
             maximizeReturns.append((focused, current))
             if maximizeReturns.count > 24 { maximizeReturns.removeFirst() }
         }
-        if place(focused, from: current, at: full, rollback: false) == nil {
+        let placed = place(focused, from: current, at: full) ?? awaitFrame(of: focused, at: full) ?? readFrame(of: focused)
+        if let placed, abs(placed.minX - full.minX) <= 2, abs(placed.minY - full.minY) <= 2,
+           abs(placed.width - full.width) <= Self.stepTolerance, abs(placed.height - full.height) <= Self.stepTolerance {
+            if !placed.matchesWindowFrame(full) {
+                if nearlyFull.count >= 24 { nearlyFull.removeAll() }
+                nearlyFull[key(focused)] = (placed, full)
+            }
+        } else {
             report("The app didn’t let this window fill the screen.")
         }
         if let id = id(for: focused) { _ = reconcile(id) }
@@ -248,10 +268,10 @@ extension WindowController {
         }
         if let index = maximizeReturns.lastIndex(where: { $0.window.matches(focused) }) {
             let back = maximizeReturns.remove(at: index).frame
-            _ = place(focused, from: current, at: back, rollback: false)
+            bring(focused, from: current, to: back)
             return
         }
-        report("This window isn’t in a zone, so there’s nothing to restore.")
+        report("This window isn’t in a zone.")
     }
 
     // MARK: Helpers

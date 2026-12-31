@@ -46,6 +46,9 @@ extension WindowController {
             self.lastRefit.removeAll()
             self.overflowRefits.removeAll()
             self.sizeLimits.removeAll()
+            // One that was still on its way is asked again.
+            self.pendingRecovery.formUnion(self.following.values.compactMap { $0.place?.id })
+            self.following.removeAll()
             if self.permissionAvailable() {
                 self.reflow(layout, displays: displays, summary: true)
             } else if self.windows.isEmpty {
@@ -151,6 +154,12 @@ extension WindowController {
     func appTerminated(_ pid: pid_t) {
         queue.async {
             self.adoptionScans[pid] = nil
+            self.appWork.forget(pid)
+            self.askedFrames = self.askedFrames.filter { $0.key.pid != pid }
+            if self.gliding.withLock({ $0.apps.removeValue(forKey: pid) })?.isPaused == true { self.rememberPausedModes() }
+            self.following = self.following.filter { $0.key.pid != pid }
+            self.ownWrites.withLock { writes in writes = writes.filter { $0.key.pid != pid } }
+            self.nearlyFull = self.nearlyFull.filter { $0.key.pid != pid }
             self.lastNormal.forget { $0.pid == pid }
             for id in self.windows.keys.filter({ self.windows[$0]?.pid == pid }) {
                 self.remove(id, reason: "its app quit")

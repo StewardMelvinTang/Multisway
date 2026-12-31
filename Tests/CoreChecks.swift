@@ -10,6 +10,8 @@ struct CoreChecks {
         checkSharedWindowEdges()
         checkWorkspaceProfiles()
         checkDisplayAssignments()
+        checkLayoutChange()
+        checkHomes()
         checkZoneNavigation()
         checkStacks()
         checkStackPill()
@@ -35,12 +37,16 @@ struct CoreChecks {
         checkDockOverlap()
         checkDockReveal()
         checkShrinkLeaves()
+        checkLanding()
+        checkAskedSizes()
         checkShownMembers()
         checkMembersElsewhere()
         checkEventTapOrder()
         checkDragSizeWatch()
+        checkAppWork()
         checkTouchPill()
         checkDisplayLayouts()
+        checkMenuDisplay()
         checkAudioOwners()
         checkAppExceptionMigration()
         checkScreenLock()
@@ -204,23 +210,26 @@ struct CoreChecks {
         precondition(allSeams.contains {
             !$0.vertical && $0.first.id == "right" && $0.second.id == "lower-right"
         })
-        let columns = layout.sharedEdge(at: CGPoint(x: left.maxX - 1, y: left.midY), of: left, in: bounds)!
+        let columns = layout.sharedEdge(at: CGPoint(x: left.maxX - 1, y: left.midY), of: left, zone: ["left"], in: bounds)!
         precondition(columns.divider.axis == .columns && !columns.leading)
         let grown = CGRect(x: left.minX, y: left.minY, width: 641, height: left.height)
         let fraction = columns.fraction(afterResizeFrom: left, to: grown)!
         let resized = DisplayLayouts(fallback: layout).resizing(display: "one", divider: columns.divider.id, fraction: fraction)!
         precondition(resized.0.layout(for: "one").frame(for: "left", in: bounds) == grown)
+        // Another display keeps its layout, also when it is the same one.
         precondition(resized.0.layout(for: "two") == layout)
+        let mixed = DisplayLayouts(fallback: .rows, assigned: ["one": layout, "two": layout]).resizing(display: "one", divider: columns.divider.id, fraction: fraction)!.0
+        precondition(mixed.layout(for: "two") == layout && mixed.layout(for: "one") == resized.1)
         precondition(columns.fraction(afterResizeFrom: left, to: left.offsetBy(dx: 25, dy: 0)) == nil)
-        let rows = layout.sharedEdge(at: CGPoint(x: lower.midX, y: lower.minY + 1), of: lower, in: bounds)!
+        let rows = layout.sharedEdge(at: CGPoint(x: lower.midX, y: lower.minY + 1), of: lower, zone: ["lower-right"], in: bounds)!
         precondition(rows.divider.axis == .rows && rows.leading)
         let shrunk = CGRect(x: lower.minX, y: lower.minY + 70, width: lower.width, height: lower.height - 70)
         let rowFraction = rows.fraction(afterResizeFrom: lower, to: shrunk)!
         let rowLayout = DisplayLayouts(fallback: layout).resizing(display: "one", divider: rows.divider.id, fraction: rowFraction)!
         precondition(rowLayout.1.frame(for: "lower-right", in: bounds) == shrunk)
         precondition(rowLayout.1.frame(for: "right", in: bounds)?.maxY == shrunk.minY)
-        precondition(layout.sharedEdge(at: CGPoint(x: right.maxX - 1, y: right.midY), of: right, in: bounds) == nil)
-        precondition(layout.sharedEdge(at: CGPoint(x: right.minX + 1, y: right.maxY - 1), of: right, in: bounds) == nil)
+        precondition(layout.sharedEdge(at: CGPoint(x: right.maxX - 1, y: right.midY), of: right, zone: ["right"], in: bounds) == nil)
+        precondition(layout.sharedEdge(at: CGPoint(x: right.minX + 1, y: right.maxY - 1), of: right, zone: ["right"], in: bounds) == nil)
 
         // A window spanning the two right-hand zones (upper and lower right) next to one in the left zone.
         let span = right.union(lower)
@@ -253,8 +262,7 @@ struct CoreChecks {
         precondition(layout.resizeSeams(on: display, groups: [["left"], ["right"], ["lower-right"]]).count == 3)
 
         // The span window's own left edge moves the divider, and the whole span follows.
-        let spanEdge = layout.sharedEdge(at: CGPoint(x: span.minX + 1, y: span.midY), of: span, in: bounds,
-                                         spans: [spanKeys], topInset: { _ in 0 })!
+        let spanEdge = layout.sharedEdge(at: CGPoint(x: span.minX + 1, y: span.midY), of: span, zone: spanKeys, in: bounds)!
         precondition(spanEdge.divider.axis == .columns && spanEdge.leading)
         let narrower = CGRect(x: span.minX + 60, y: span.minY, width: span.width - 60, height: span.height)
         let spanFraction = spanEdge.fraction(afterResizeFrom: span, to: narrower)!
@@ -263,15 +271,102 @@ struct CoreChecks {
         precondition(spanLayout.region(ZoneID(display: "one", keys: spanKeys), in: bounds)?.frame == narrower)
         precondition(spanLayout.frame(for: "left", in: bounds)?.maxX == narrower.minX)
         // Its bottom edge lies on no divider, and the divider inside it isn't an edge of the window.
-        precondition(layout.sharedEdge(at: CGPoint(x: span.midX, y: right.maxY), of: span, in: bounds,
-                                       spans: [spanKeys], topInset: { _ in 0 }) == nil)
-        // Without the span listed, a window of that size isn't recognised.
-        precondition(layout.sharedEdge(at: CGPoint(x: span.minX + 1, y: span.midY), of: span, in: bounds) == nil)
+        precondition(layout.sharedEdge(at: CGPoint(x: span.midX, y: right.maxY), of: span, zone: spanKeys, in: bounds) == nil)
+        // Zones that aren't in this layout have no edges.
+        precondition(layout.sharedEdge(at: CGPoint(x: span.minX + 1, y: span.midY), of: span, zone: ["right", "gone"], in: bounds) == nil)
         // Below a tab bar: the window starts 30 pt down and is still found.
         let insetSpan = CGRect(x: span.minX, y: span.minY + 30, width: span.width, height: span.height - 30)
-        let insetEdge = layout.sharedEdge(at: CGPoint(x: insetSpan.minX + 1, y: insetSpan.midY), of: insetSpan, in: bounds,
-                                          spans: [spanKeys], topInset: { $0.count > 1 ? 30 : 0 })
+        let insetEdge = layout.sharedEdge(at: CGPoint(x: insetSpan.minX + 1, y: insetSpan.midY), of: insetSpan, zone: spanKeys, in: bounds, inset: 30)
         precondition(insetEdge?.divider.axis == .columns && insetEdge?.leading == true)
+
+        // A window that isn't where its zone ends any more, narrower or wider than it: its own edge takes the divider along,
+        // from where that edge is. Where the zone ends there is nothing to grab.
+        for off in [CGFloat(-90), -20, 3, 25, 140] {
+            let window = CGRect(x: right.minX + off, y: right.minY, width: right.width - off, height: right.height)
+            let edge = layout.sharedEdge(at: CGPoint(x: window.minX + 1, y: window.midY), of: window, zone: ["right"], in: bounds)!
+            precondition(edge.divider.axis == .columns && edge.leading)
+            if abs(off) > 9 { precondition(layout.sharedEdge(at: CGPoint(x: right.minX + 1, y: window.midY), of: window, zone: ["right"], in: bounds) == nil) }
+            let pulled = CGRect(x: window.minX - 40, y: window.minY, width: window.width + 40, height: window.height)
+            let fraction = edge.fraction(afterResizeFrom: window, to: pulled)!
+            let followed = DisplayLayouts(fallback: layout).resizing(display: "one", divider: edge.divider.id, fraction: fraction)!.1
+            precondition(abs(followed.frame(for: "right", in: bounds)!.minX - pulled.minX) <= 1)
+            precondition(abs(followed.frame(for: "left", in: bounds)!.maxX - pulled.minX) <= 1)
+        }
+        // Four quarters: the upper left window's lower edge goes with the divider on its own side, not with the other one at
+        // the same height. A window across both upper zones takes the one under the pointer.
+        let quarters = WindowLayout.quarters, wide = CGRect(x: 0, y: 0, width: 1600, height: 900)
+        let upper = quarters.frame(for: "left", in: wide)!, both = upper.union(quarters.frame(for: "right", in: wide)!)
+        precondition(quarters.sharedEdge(at: CGPoint(x: upper.midX, y: upper.maxY - 2), of: upper, zone: ["left"], in: wide)?.divider.id == "left-split")
+        for (x, id) in [(CGFloat(300), "left-split"), (1300, "right-split")] {
+            precondition(quarters.sharedEdge(at: CGPoint(x: x, y: both.maxY + 3), of: both, zone: ["left", "right"], in: wide)?.divider.id == id)
+        }
+        // Resized without a divider following along (by a corner, or from anywhere): the dividers its zone ends on at the
+        // edges that moved go there afterwards. An edge at the border of the display has none.
+        let corner = CGRect(x: 0, y: 0, width: upper.width + 130, height: upper.height - 70)
+        let taken = quarters.dividersResized(zone: ["left"], from: upper, to: corner, in: wide)
+        precondition(taken.map(\.divider) == ["main", "left-split"])
+        var pulled = DisplayLayouts(fallback: quarters)
+        for (id, fraction) in taken { pulled = pulled.resizing(display: "one", divider: id, fraction: fraction)!.0 }
+        precondition(pulled.layout(for: "one").frame(for: "left", in: wide) == corner)
+        precondition(pulled.layout(for: "one").frame(for: "right", in: wide)!.minX == corner.maxX)
+        precondition(quarters.dividersResized(zone: ["left"], from: upper, to: upper.offsetBy(dx: 60, dy: 40), in: wide).isEmpty)
+        precondition(quarters.dividersResized(zone: ["left"], from: upper, to: upper, in: wide).isEmpty)
+        // Pulled at that corner, both follow. By the edge between them, only that one. The pointer went as far as the edges.
+        for (point, ids) in [(CGPoint(x: upper.maxX + 3, y: upper.maxY - 6), ["main", "left-split"]), (CGPoint(x: upper.maxX - 4, y: 200), ["main"]),
+                             (CGPoint(x: 300, y: 12), []), (CGPoint(x: 300, y: 2), [])] {
+            let pull = EdgePull(start: point, end: CGPoint(x: point.x + 130, y: point.y - 70))
+            precondition(quarters.dividersResized(zone: ["left"], from: upper, to: corner, pull: pull, in: wide).map(\.divider) == ids)
+            precondition(pull.resized(from: upper, to: corner) == !ids.isEmpty)
+        }
+        // A window that stops at its smallest size stays behind the pointer.
+        let stopped = EdgePull(start: CGPoint(x: upper.maxX, y: 200), end: CGPoint(x: 200, y: 200))
+        precondition(stopped.resized(from: upper, to: CGRect(x: 0, y: 0, width: 500, height: upper.height)))
+        // A lower window zooms from a double-click on its title bar, or a menu tiles it: its upper edge moves, close to where it
+        // was pressed. The pointer stays where it is, or goes elsewhere.
+        let under = quarters.frame(for: "lower-right", in: wide)!, title = CGPoint(x: under.minX + 200, y: under.minY + 12)
+        for grown in [wide, CGRect(x: under.minX, y: 0, width: under.width, height: 900), CGRect(x: under.minX, y: 300, width: under.width, height: 600)] {
+            for end in [title, CGPoint(x: title.x + 2, y: title.y - 1), CGPoint(x: title.x + 300, y: title.y), CGPoint(x: title.x, y: title.y + 90),
+                        CGPoint(x: title.x, y: title.y - 60)] {
+                let pull = EdgePull(start: title, end: end)
+                precondition(!pull.resized(from: under, to: grown))
+                precondition(quarters.dividersResized(zone: ["lower-right"], from: under, to: grown, pull: pull, in: wide).isEmpty)
+            }
+        }
+        // The same window held close to its top and thrown at the screen's upper edge, where macOS makes it fill the screen: its
+        // title bar was held, and no edge. Right at the edge, or by a corner, it is a pull.
+        let thrown = CGRect(x: under.minX, y: 0, width: under.width, height: 900)
+        for (depth, isPull) in [(CGFloat(3), true), (9, false), (14, false)] {
+            let start = CGPoint(x: under.minX + 200, y: under.minY + depth)
+            precondition(EdgePull(start: start, end: CGPoint(x: start.x, y: 2)).resized(from: under, to: thrown) == isPull, "\(depth)")
+        }
+        precondition(EdgePull(start: CGPoint(x: under.minX + 6, y: under.minY + 12), end: CGPoint(x: under.minX + 6, y: 12)).resized(from: under, to: thrown))
+        // What goes with the pointer: exactly, a little off, or stopped short. Not what goes without it, against it or far ahead.
+        for (delta, travel, slack, follows) in [(CGFloat(100), CGFloat(100), CGFloat(16), true), (-90, -100, 16, true), (112, 100, 16, true), (30, 400, 16, true),
+                                                (0, 0, 16, true), (-3, 6, 16, true), (-120, 0, 16, false), (-120, 2, 16, false), (120, -100, 16, false),
+                                                (300, 100, 16, false), (300, 200, 240, true), (-300, 4, 44, false)] {
+            precondition(EdgePull.follows(delta, pointer: travel, slack: slack) == follows, "\(delta) \(travel) \(slack)")
+        }
+        // The edge between two zones by itself: how far it was pulled, and nothing for a window moved as a whole.
+        let seam = quarters.sharedEdge(at: CGPoint(x: under.midX, y: under.minY + 2), of: under, zone: ["lower-right"], in: wide)!
+        precondition(seam.pulled(from: under, to: CGRect(x: under.minX, y: under.minY - 80, width: under.width, height: under.height + 80)) == -80)
+        precondition(seam.pulled(from: under, to: under.offsetBy(dx: 30, dy: -80)) == nil && seam.pulled(from: under, to: under) == 0)
+        precondition(seam.travel(from: CGPoint(x: 10, y: 500), to: CGPoint(x: 400, y: 420)) == -80)
+        // Moved as a whole, or by nobody.
+        precondition(!EdgePull(start: title, end: CGPoint(x: title.x, y: title.y - 80)).resized(from: under, to: under.offsetBy(dx: 0, dy: -80)))
+        precondition(!EdgePull(start: title, end: title).resized(from: under, to: under))
+        let fromBorder = CGRect(x: 200, y: 0, width: upper.width - 200, height: upper.height)
+        precondition(quarters.dividersResized(zone: ["left"], from: upper, to: fromBorder, in: wide).isEmpty)
+        // Both halves of a row split follow a window across them, and a window below a tab bar brings its strip along.
+        precondition(quarters.dividersResized(zone: ["left", "right"], from: both, to: CGRect(x: 0, y: 0, width: 1600, height: 500), in: wide).map(\.divider)
+            == ["left-split", "right-split"])
+        let lowest = quarters.frame(for: "lower-left", in: wide)!, underTabs = StackFrames.windowFrame(zone: lowest, style: .tabBar, members: 2)
+        let higher = CGRect(x: underTabs.minX, y: underTabs.minY - 90, width: underTabs.width, height: underTabs.height + 90)
+        let up = quarters.dividersResized(zone: ["lower-left"], from: underTabs, to: higher, in: wide, inset: StackFrames.tabBarHeight)
+        precondition(up.count == 1 && abs(up[0].fraction * wide.height - (lowest.minY - 90)) < 0.01)
+        // The corners belong to nobody: two edges move there.
+        precondition(quarters.sharedEdge(at: CGPoint(x: upper.maxX - 2, y: upper.maxY - 3), of: upper, zone: ["left"], in: wide) == nil)
+        // One window over everything has no divider at its edges.
+        precondition(quarters.sharedEdge(at: CGPoint(x: 1599, y: 450), of: wide, zone: ZoneID.screen("").keys, in: wide) == nil)
     }
 
     /// A zone's name says where it is, and no two zones of a layout have the same one.
@@ -286,31 +381,31 @@ struct CoreChecks {
         }
         let zone = ZoneNode.zone("zone")
         let builtIn: [(WindowLayout, [String])] = [
-            (.fullScreen, ["Full"]), (.halves, ["Left", "Right"]), (.wideRight, ["Left", "Right"]), (.wideLeft, ["Left", "Right"]),
+            (.fullScreen, ["Whole Screen"]), (.halves, ["Left", "Right"]), (.wideRight, ["Left", "Right"]), (.wideLeft, ["Left", "Right"]),
             (.thirds, ["Left", "Center", "Right"]), (.centerFocus, ["Left", "Center", "Right"]),
-            (.threeZones, ["Left", "Upper Right", "Lower Right"]), (.twoLeftWideRight, ["Upper Left", "Lower Left", "Right"]),
-            (.quarters, ["Upper Left", "Lower Left", "Upper Right", "Lower Right"]),
-            (.rows, ["Upper", "Lower"]), (.mainAndStrip, ["Upper", "Lower"]),
-            (.sixGrid, ["Upper Left", "Lower Left", "Upper Center", "Lower Center", "Upper Right", "Lower Right"])
+            (.threeZones, ["Left", "Top Right", "Bottom Right"]), (.twoLeftWideRight, ["Top Left", "Bottom Left", "Right"]),
+            (.quarters, ["Top Left", "Bottom Left", "Top Right", "Bottom Right"]),
+            (.rows, ["Top", "Bottom"]), (.mainAndStrip, ["Top", "Bottom"]),
+            (.sixGrid, ["Top Left", "Bottom Left", "Top Center", "Bottom Center", "Top Right", "Bottom Right"])
         ]
         precondition(Set(builtIn.map(\.0.id)) == Set(WindowLayout.presets.map(\.id)))
         for (layout, expected) in builtIn { precondition(names(layout.root) == expected, "\(layout.name): \(names(layout.root))") }
         let own: [(ZoneNode, [String])] = [
-            (row(.rows, 3), ["Upper", "Middle", "Lower"]),
+            (row(.rows, 3), ["Top", "Middle", "Bottom"]),
             (row(.columns, 4), ["Left", "Center Left", "Center Right", "Right"]),
             // The same four columns, made by halving both halves.
             (split(.columns, row(.columns, 2), row(.columns, 2)), ["Left", "Center Left", "Center Right", "Right"]),
-            (row(.rows, 4), ["Upper", "Upper Middle", "Lower Middle", "Lower"]),
+            (row(.rows, 4), ["Top", "Top Middle", "Bottom Middle", "Bottom"]),
             (row(.columns, 5), ["Left", "Center Left", "Center", "Center Right", "Right"]),
             (row(.columns, 6), ["Left", "Center 1", "Center 2", "Center 3", "Center 4", "Right"]),
             // Three rows between two columns.
             (split(.columns, zone, split(.columns, row(.rows, 3), zone)),
-             ["Left", "Upper Center", "Middle Center", "Lower Center", "Right"]),
+             ["Left", "Top Center", "Middle Center", "Bottom Center", "Right"]),
             // The lower right in two: the first of them is not at the left edge.
-            (split(.columns, zone, split(.rows, zone, row(.columns, 2))), ["Left", "Upper Right", "Lower Center", "Lower Right"]),
+            (split(.columns, zone, split(.rows, zone, row(.columns, 2))), ["Left", "Top Right", "Bottom Center", "Bottom Right"]),
             // Four above two.
             (split(.columns, split(.rows, row(.columns, 2), zone), split(.rows, row(.columns, 2), zone)),
-             ["Upper Left", "Upper Center Left", "Lower Left", "Upper Center Right", "Upper Right", "Lower Right"])
+             ["Top Left", "Top Center Left", "Bottom Left", "Top Center Right", "Top Right", "Bottom Right"])
         ]
         for (root, expected) in own { precondition(names(root) == expected, "\(expected): \(names(root))") }
 
@@ -339,11 +434,17 @@ struct CoreChecks {
                     precondition(expected == [between] ? found.contains(between) : found == expected, "\(zone.title) in \(titles)")
                 }
                 check(zone.frame.minX == 0, zone.frame.maxX == 1_000, "Left", "Center", "Right")
-                check(zone.frame.minY == 0, zone.frame.maxY == 1_000, "Upper", "Middle", "Lower")
+                check(zone.frame.minY == 0, zone.frame.maxY == 1_000, "Top", "Middle", "Bottom")
             }
             // The menu and the preview on a real display say the same.
             precondition(layout.geometry(in: CGRect(x: -137, y: 44, width: 1001, height: 743)).zones.map(\.title) == titles)
         }
+    }
+
+    /// Where a window in the zones `keys` of `old` goes when `new` takes over.
+    static func goal(of keys: [String], from old: WindowLayout, to new: WindowLayout) -> [String] {
+        let place = old.place(of: ZoneID(display: "display", keys: keys))!
+        return new.zones(for: [place])[place]!
     }
 
     static func checkCustomLayout() {
@@ -356,8 +457,7 @@ struct CoreChecks {
         precondition(left.frame.width == 600 && left.frame.height == 743)
         precondition(upper.frame.maxY == lower.frame.minY)
         precondition(preset.zone(at: CGPoint(x: lower.frame.midX, y: lower.frame.minY), in: bounds)?.id == lower.id)
-        precondition(WindowLayout.halves.destination(for: ZoneID(display: "display", key: lower.id),
-                                                  on: "display", from: preset).keys == [upper.id])
+        precondition(goal(of: [lower.id], from: preset, to: .halves) == [upper.id])
         // Merging: siblings merge directly; zones in different subtrees merge their smallest common subtree.
         precondition(preset.root.mergeGroup("right", "lower-right") == ["right", "lower-right"])
         let mergedRight = WindowLayout(id: "m", name: "M", root: preset.root.merging("lower-right", "right")!)
@@ -366,9 +466,9 @@ struct CoreChecks {
         precondition(preset.root.mergeGroup("left", "lower-right") == ["left", "right", "lower-right"])
         // Everything can merge down to a single full-screen zone.
         let single = WindowLayout(id: "x", name: "X", root: preset.root.merging("left", "right")!)
-        precondition(single.isValid && single.zones.count == 1 && single.zones[0].title == "Full")
+        precondition(single.isValid && single.zones.count == 1 && single.zones[0].title == "Whole Screen")
         precondition(single.frame(for: "left", in: bounds) == bounds && single.geometry(in: bounds).dividers.isEmpty)
-        precondition(single.destination(for: ZoneID(display: "d", key: "lower-right"), on: "d", from: preset).keys == ["left"])
+        precondition(goal(of: ["lower-right"], from: preset, to: single) == ["left"])
         // Every built-in preset is valid, has unique IDs and tiles the screen exactly.
         precondition(Set(WindowLayout.presets.map(\.id)).count == WindowLayout.presets.count)
         precondition(Set(WindowLayout.presets.map(\.name)).count == WindowLayout.presets.count)
@@ -481,9 +581,7 @@ struct CoreChecks {
         precondition(layouts.layout(for: "new-display") == .halves)
         library.assignments = [laptop.id: WindowLayout.halves.id, externalID: "unknown-layout"]
         let simpler = library.layouts(in: catalog)
-        let source = ZoneID(display: laptop.id, key: "lower-right")
-        let target = simpler.layout(for: laptop.id).destination(for: source, on: laptop.id, from: named)
-        precondition(target.keys == ["right"])
+        precondition(goal(of: ["lower-right"], from: named, to: simpler.layout(for: laptop.id)) == ["right"])
         precondition(simpler.layout(for: externalID) == .halves)
         precondition(library.profiles[0].assignments[externalID] == WindowLayout.wideRight.id)
 
@@ -496,9 +594,11 @@ struct CoreChecks {
         stacks.place(safari, in: upper, frame: named.region(upper, in: laptop.usableBounds)!.frame)
         stacks.place(notes, in: upper, frame: named.region(upper, in: laptop.usableBounds)!.frame)
         stacks.place(other, in: lower, frame: named.region(lower, in: laptop.usableBounds)!.frame)
-        stacks.moveStack(from: lower, to: upper, preferIncomingSelection: false)
+        // Two stacks become one: each keeps its order, and the window used last is in front.
+        var none: [WindowID: ZoneID] = [:]
+        stacks.change(on: laptop.id, from: named, to: simpler.layout(for: laptop.id), of: laptop.id, returns: &none)
         precondition(stacks.members(in: upper).map(\.id) == [safari, notes, other])
-        precondition(stacks.selectedWindow(in: upper) == notes)
+        precondition(stacks.selectedWindow(in: upper) == other)
         precondition(stacks.cycleZone(focused: nil, display: laptop.id) == upper)
     }
 
@@ -519,6 +619,211 @@ struct CoreChecks {
         precondition(restored.assignments == workspace.assignments)
         let adjustments = try! JSONDecoder().decode([String: WindowLayout].self, from: JSONEncoder().encode(["external": tweaked]))
         precondition(adjustments["external"] == tweaked)
+    }
+
+    /// Another layout: where the windows of the zones before go.
+    static func checkLayoutChange() {
+        func places(_ layout: WindowLayout) -> [ZonePlace] { layout.zones.map { layout.place(of: ZoneID(display: "d", key: $0.id))! } }
+        func goals(_ old: WindowLayout, _ new: WindowLayout) -> [String] {
+            let goals = new.zones(for: places(old))
+            return places(old).map { place in new.zones.first { [$0.id] == goals[place]! }!.title }
+        }
+        precondition(goals(.halves, .rows) == ["Top", "Bottom"] && goals(.rows, .halves) == ["Left", "Right"])
+        precondition(goals(.halves, .thirds) == ["Left", "Right"] && goals(.thirds, .halves) == ["Left", "Right", "Right"])
+        precondition(goals(.rows, .thirds) == ["Left", "Right"] && goals(.thirds, .rows) == ["Top", "Bottom", "Bottom"])
+        precondition(goals(.rows, .threeZones) == ["Left", "Bottom Right"] && goals(.threeZones, .thirds) == ["Left", "Right", "Center"])
+        precondition(goals(.quarters, .rows) == ["Top", "Bottom", "Top", "Bottom"])
+        precondition(goals(.sixGrid, .fullScreen) == Array(repeating: "Whole Screen", count: 6))
+        for old in WindowLayout.presets {
+            for new in WindowLayout.presets where old.id != new.id {
+                let goals = new.zones(for: places(old)), pair = "\(old.name) to \(new.name)"
+                func zone(_ place: ZonePlace) -> WindowLayout.Zone { new.zones.first { [$0.id] == goals[place]! }! }
+                func isStranger(_ place: ZonePlace) -> Bool { !new.zones.contains { [$0.id] == place.keys } }
+                for place in places(old) {
+                    precondition(isStranger(place) ? !place.frame.intersection(zone(place).frame).isEmpty : [zone(place).id] == place.keys, pair)
+                }
+                // An empty zone was out of reach, or the only one who reached it has a zone to itself.
+                for empty in new.zones where !goals.values.contains([empty.id]) {
+                    for place in places(old) where isStranger(place) && place.share(of: empty.frame) > 0 {
+                        let beside = places(old).filter { goals[$0]! == goals[place]! && $0.share(of: place.frame) == 0 }
+                        precondition(beside.isEmpty, "\(pair): \(empty.title) stays empty")
+                    }
+                }
+            }
+        }
+
+        // Stacks come together: the windows stand in the order they came, and the one used last is in front.
+        let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800), ids = (0..<5).map { _ in WindowID() }
+        func zone(_ key: String, on display: String = "d") -> ZoneID { ZoneID(display: display, key: key) }
+        var stacks = WindowStacks(), away: [WindowID: ZoneID] = [:]
+        for (id, key) in zip(ids, ["right", "left", "right", "left"]) { stacks.place(id, in: zone(key), frame: bounds) }
+        stacks.select(ids[1], in: zone("left"))
+        stacks.change(on: "d", from: .halves, to: .fullScreen, of: "d", returns: &away)
+        precondition(stacks.members(in: zone("main")).map(\.id) == Array(ids[0..<4]))
+        precondition(stacks.selectedWindow(in: zone("main")) == ids[1] && stacks.cycleZone(focused: nil, display: "d") == zone("main"))
+        // The same layout with a zone split off: whoever was in it joins the zone that takes its place.
+        let split = try! WindowLayout.halves.splitting("left", side: .below, newKey: "new", splitID: "s", in: bounds).get()
+        stacks = WindowStacks()
+        stacks.place(ids[0], in: zone("left"), frame: bounds)
+        stacks.place(ids[1], in: zone("new"), frame: bounds)
+        stacks.place(ids[2], in: zone("right"), frame: bounds)
+        stacks.change(on: "d", from: split, to: .halves, of: "d", returns: &away)
+        precondition(stacks.members(in: zone("left")).map(\.id) == [ids[0], ids[1]] && stacks.selectedWindow(in: zone("left")) == ids[1])
+        precondition(stacks.members(in: zone("right")).map(\.id) == [ids[2]])
+        // The display is gone: its windows go to the other one. One of them is maximized, and comes back to the zone that took
+        // the place of its own.
+        stacks.place(ids[3], in: zone("left", on: "gone"), frame: bounds)
+        stacks.place(ids[4], in: .screen("gone"), frame: bounds)
+        away = [ids[4]: zone("right", on: "gone")]
+        stacks.change(on: "gone", from: .halves, to: .rows, of: "d", returns: &away)
+        precondition(stacks.members(in: zone("upper")).map(\.id) == [ids[3]] && away == [ids[4]: zone("lower")])
+        precondition(stacks.zone(of: ids[4]) == .screen("gone") && stacks.members(in: zone("left")).count == 2)
+        // The windows that are there already stay, and their zones aren't empty for the ones that come.
+        stacks = WindowStacks()
+        stacks.place(ids[0], in: zone("left"), frame: bounds)
+        stacks.place(ids[1], in: zone("right", on: "gone"), frame: bounds)
+        stacks.place(ids[2], in: zone("center", on: "gone"), frame: bounds)
+        stacks.change(on: "gone", from: .sixGrid, to: .halves, of: "d", returns: &away)
+        precondition(stacks.members(in: zone("left")).map(\.id) == [ids[0]] && stacks.members(in: zone("right")).map(\.id) == [ids[1], ids[2]])
+    }
+
+    /// Every window has a home, the zone where the user left it. Another layout only borrows it.
+    static func checkHomes() {
+        let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
+        func zone(_ key: String) -> ZoneID { ZoneID(display: "d", key: key) }
+        /// Which windows are where, in which order, and which one is in front.
+        func seen(_ stacks: WindowStacks) -> [ZoneID: [WindowID?]] {
+            Dictionary(uniqueKeysWithValues: stacks.occupiedZones.map { ($0, stacks.members(in: $0).map(\.id) + [stacks.selectedWindow(in: $0)]) })
+        }
+        func change(_ stacks: inout WindowStacks, _ away: inout [WindowID: ZoneID], _ path: WindowLayout...) {
+            for (old, new) in zip(path, path.dropFirst()) { stacks.change(on: "d", from: old, to: new, of: "d", returns: &away) }
+        }
+        var none: [WindowID: ZoneID] = [:]
+        // There and back between all built-in layouts, also over a third one: everything is as it was.
+        for old in WindowLayout.presets {
+            var stacks = WindowStacks()
+            let ids = (0..<old.zones.count * 2).map { _ in WindowID() }
+            for (index, id) in ids.enumerated() { stacks.place(id, in: zone(old.zones[index % old.zones.count].id), frame: bounds) }
+            stacks.select(ids[0], in: stacks.zone(of: ids[0])!)
+            let before = seen(stacks)
+            for first in WindowLayout.presets where first.id != old.id {
+                for second in WindowLayout.presets {
+                    var copy = stacks
+                    change(&copy, &none, old, first, second, old)
+                    precondition(seen(copy) == before, "\(old.name), \(first.name), \(second.name)")
+                }
+            }
+        }
+        // Two or three windows on the right and none on the left: that is how it comes back.
+        for count in 2...3 {
+            var stacks = WindowStacks()
+            for _ in 0..<count { stacks.place(WindowID(), in: zone("right"), frame: bounds) }
+            let before = seen(stacks)
+            for first in WindowLayout.presets {
+                for second in WindowLayout.presets {
+                    change(&stacks, &none, .halves, first, second, .halves)
+                    precondition(seen(stacks) == before && stacks.members(in: zone("left")).isEmpty, "\(first.name), \(second.name)")
+                }
+            }
+        }
+        // Moved by hand meanwhile: that window has a new home, and the other ones go back to theirs.
+        var stacks = WindowStacks()
+        let mail = WindowID(), notes = WindowID(), safari = WindowID()
+        stacks.place(mail, in: zone("left"), frame: bounds)
+        stacks.place(notes, in: zone("left"), frame: bounds)
+        stacks.place(safari, in: zone("right"), frame: bounds)
+        change(&stacks, &none, .halves, .quarters)
+        stacks.place(notes, in: zone("lower-left"), frame: bounds)
+        change(&stacks, &none, .quarters, .halves)
+        precondition(stacks.members(in: zone("left")).map(\.id) == [mail, notes] && stacks.zone(of: safari) == zone("right"))
+        change(&stacks, &none, .halves, .quarters)
+        precondition(stacks.zone(of: mail) == zone("left") && stacks.zone(of: notes) == zone("lower-left"))
+        // Put on a stack, it goes along with the window in front, wherever that one is at home.
+        stacks.place(notes, in: zone("right"), frame: bounds)
+        for (old, new) in zip([.quarters] + WindowLayout.presets, WindowLayout.presets) {
+            change(&stacks, &none, old, new)
+            precondition(stacks.zone(of: notes) == stacks.zone(of: safari), new.name)
+        }
+        // A line dragged, or another window closed, is nothing that the others have to do with.
+        stacks = WindowStacks()
+        for (id, key) in [(mail, "left"), (notes, "center"), (safari, "right")] { stacks.place(id, in: zone(key), frame: bounds) }
+        change(&stacks, &none, .thirds, .halves)
+        var dragged = WindowLayout.halves
+        dragged.root = dragged.root.resizing("main", to: 0.7)
+        change(&stacks, &none, .halves, dragged)
+        stacks.remove(mail)
+        change(&stacks, &none, dragged, .thirds)
+        precondition(stacks.zone(of: notes) == zone("center") && stacks.zone(of: safari) == zone("right"))
+        // Zones merged: their windows belong together from then on, whatever home they had before.
+        var merged = WindowLayout.quarters
+        merged.root = merged.root.merging("left", "lower-left")!
+        stacks = WindowStacks()
+        stacks.place(mail, in: zone("upper"), frame: bounds)
+        stacks.place(notes, in: zone("lower"), frame: bounds)
+        change(&stacks, &none, .rows, .quarters)
+        precondition(stacks.zone(of: mail) == zone("left") && stacks.zone(of: notes) == zone("lower-left"))
+        stacks.combine([zone("left"), zone("lower-left")], into: zone("left"), selecting: notes)
+        change(&stacks, &none, .quarters, merged)
+        change(&stacks, &none, merged, .rows)
+        precondition(stacks.members(in: zone("upper")).map(\.id) == [mail, notes] && stacks.selectedWindow(in: zone("upper")) == notes)
+        // Maximized meanwhile: it goes with the others, and comes back to its home.
+        stacks = WindowStacks()
+        var away: [WindowID: ZoneID] = [:]
+        stacks.place(mail, in: zone("left"), frame: bounds)
+        stacks.place(safari, in: zone("right"), frame: bounds)
+        change(&stacks, &away, .halves, .rows)
+        away[safari] = zone("lower")
+        stacks.place(safari, in: .screen("d"), frame: bounds)
+        change(&stacks, &away, .rows, .thirds)
+        precondition(away[safari] == zone("right") && stacks.zone(of: safari) == .screen("d") && stacks.zone(of: mail) == zone("left"))
+        // Taken from there to another zone by hand: it moves like any other, the zone it came from counts no more.
+        stacks.place(safari, in: zone("center"), frame: bounds)
+        change(&stacks, &away, .thirds, .fullScreen)
+        precondition(stacks.members(in: zone("main")).map(\.id) == [mail, safari])
+
+        // Used like a person does, at random: every window is at home in the layout where it was put, and the ones that were put
+        // together stay together.
+        var state: UInt64 = 11
+        func roll(_ count: Int) -> Int {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var value = (state ^ (state >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
+            return Int((value ^ (value >> 31)) % UInt64(count))
+        }
+        func layout() -> WindowLayout { WindowLayout.presets[roll(WindowLayout.presets.count)] }
+        for round in 0..<400 {
+            var stacks = WindowStacks(), current = layout(), ids: [WindowID] = [], homes: [WindowID: [String]] = [:]
+            for step in 0..<10 {
+                // One thing by hand: a new window, one moved, one used, one closed.
+                switch ids.isEmpty ? 0 : roll(5) {
+                case let hand where hand < 3:
+                    if hand == 0 { ids.append(WindowID()) }
+                    let id = hand == 0 ? ids.last! : ids[roll(ids.count)], target = current.zones[roll(current.zones.count)].id
+                    if stacks.zone(of: id) != zone(target) {
+                        homes[id] = stacks.selectedWindow(in: zone(target)).flatMap { homes[$0] } ?? [current.id, target]
+                    }
+                    stacks.place(id, in: zone(target), frame: bounds)
+                case 3: let id = ids[roll(ids.count)]; stacks.select(id, in: stacks.zone(of: id)!)
+                default: stacks.remove(ids.remove(at: roll(ids.count)))
+                }
+                for zone in stacks.occupiedZones where stacks.selectedWindow(in: zone) == nil {
+                    stacks.mark(stacks.members(in: zone)[0].id, in: zone)
+                }
+                for _ in 0..<(1 + roll(3)) {
+                    let next = layout()
+                    change(&stacks, &none, current, next)
+                    current = next
+                }
+                for id in ids {
+                    precondition(homes[id]![0] != current.id || stacks.zone(of: id) == zone(homes[id]![1]), "round \(round), step \(step): \(current.name)")
+                    precondition(ids.allSatisfy { homes[$0] != homes[id] || stacks.zone(of: $0) == stacks.zone(of: id) }, "round \(round), step \(step): \(current.name)")
+                }
+                // Without a hand in between, a layout looks the same every time.
+                let left = seen(stacks)
+                change(&stacks, &none, current, layout(), layout(), current)
+                precondition(seen(stacks) == left, "round \(round), step \(step): \(current.name)")
+            }
+        }
     }
 
     static func checkZoneNavigation() {
@@ -663,12 +968,8 @@ struct CoreChecks {
         let bounds = CGRect(x: 0, y: 25, width: 1200, height: 800)
         let lowerZone = rows.frame(for: "lower", in: bounds)!
         let lowerWindow = StackFrames.windowFrame(zone: lowerZone, style: .tabBar, members: 2)
-        let inset: (String) -> CGFloat = { key in key == "lower" ? bar : 0 }
-        // The full zone frame no longer matches once the window sits below its strip.
-        precondition(rows.sharedEdge(at: CGPoint(x: lowerWindow.midX, y: lowerWindow.minY + 1), of: lowerZone,
-                                     in: bounds, topInset: inset) == nil)
         let edge = rows.sharedEdge(at: CGPoint(x: lowerWindow.midX, y: lowerWindow.minY + 1), of: lowerWindow,
-                                   in: bounds, topInset: inset)!
+                                   zone: ["lower"], in: bounds, inset: bar)!
         precondition(edge.leading && edge.inset == bar)
         // Dragging the window's top edge up 50 pt moves the divider up 50 pt.
         let grown = CGRect(x: lowerWindow.minX, y: lowerWindow.minY - 50, width: lowerWindow.width, height: lowerWindow.height + 50)
@@ -678,7 +979,23 @@ struct CoreChecks {
         precondition(abs(movedZone.minY - (lowerZone.minY - 50)) <= 1)
         // The pointer at the zone's own top edge (on the strip) is not the window's edge.
         precondition(rows.sharedEdge(at: CGPoint(x: lowerWindow.midX, y: lowerZone.minY - 1), of: lowerWindow,
-                                     in: bounds, topInset: inset) == nil)
+                                     zone: ["lower"], in: bounds, inset: bar) == nil)
+
+        // A window behind the one in front, while a line is dragged. Inside its room it is left alone, whatever its size.
+        let room = CGRect(x: 800, y: 100, width: 600, height: 900)
+        precondition(StackFrames.tucked(room, into: room, least: .zero) == nil)
+        precondition(StackFrames.tucked(CGRect(x: 900, y: 100, width: 500, height: 900), into: room, least: .zero) == nil)
+        // Its left side has to come in: that side goes a sixth further, and there is time until it sticks out again.
+        let tucked = StackFrames.tucked(CGRect(x: 790, y: 100, width: 610, height: 900), into: room, least: .zero)!
+        precondition(tucked == CGRect(x: 900, y: 100, width: 500, height: 900))
+        precondition(StackFrames.tucked(tucked, into: CGRect(x: 895, y: 100, width: 505, height: 900), least: .zero) == nil)
+        precondition(StackFrames.tucked(tucked, into: CGRect(x: 920, y: 100, width: 480, height: 900), least: .zero) == CGRect(x: 1000, y: 100, width: 400, height: 900))
+        // The bottom, and a corner.
+        precondition(StackFrames.tucked(CGRect(x: 800, y: 100, width: 600, height: 940), into: room, least: .zero) == CGRect(x: 800, y: 100, width: 600, height: 750))
+        precondition(StackFrames.tucked(CGRect(x: 780, y: 60, width: 620, height: 940), into: room, least: .zero) == CGRect(x: 900, y: 250, width: 500, height: 750))
+        // Not below the smallest size it is known to have.
+        precondition(StackFrames.tucked(CGRect(x: 790, y: 100, width: 610, height: 900), into: room, least: CGSize(width: 560, height: 0)) == CGRect(x: 840, y: 100, width: 560, height: 900))
+        precondition(StackFrames.tucked(CGRect(x: 790, y: 100, width: 610, height: 900), into: room, least: CGSize(width: 700, height: 0)) == room)
     }
 
     static func checkScreenLock() {
@@ -707,7 +1024,41 @@ struct CoreChecks {
         precondition(state.apply("com.apple.screenIsUnlocked") == nil)
     }
 
+    /// A divider dragged on the desktop, step by step: the window code has to be exactly where the app is after each, or the
+    /// app doesn't take the next one, and the tabs stay behind while the windows go on.
+    static func checkDraggedLayouts() {
+        let own = WindowLayout(id: "own", name: "Mine", root: .split(id: "a", axis: .columns, fraction: 0.4, first: .zone("x"),
+                                                                    second: .split(id: "b", axis: .rows, fraction: 0.5, first: .zone("y"), second: .zone("z"))))
+        for layout in WindowLayout.presets + [own] where layout.zones.count > 1 {
+            // Alone, beside a display with another layout or with the same one, and on a display that has none of its own.
+            var uses: [[String: String]] = [["one": layout.id], ["one": layout.id, "two": layout.id], ["one": layout.id, "two": "top-bottom", "three": layout.id]]
+            if layout.id == WorkspaceLibrary.unassignedID { uses += [[:], ["two": layout.id]] }
+            for assignments in uses {
+                var library = LayoutLibrary()
+                library.update(own, select: false)
+                let workspaces = WorkspaceLibrary(assignments: assignments)
+                var settled = workspaces.layouts(in: library), adjusted: [String: WindowLayout] = [:]
+                precondition(settled.layout(for: "one").id == layout.id)
+                var taken = 0
+                for step in 1...24 {
+                    let all = layout.geometry(in: CGRect(x: 0, y: 0, width: 1600, height: 1000)).dividers
+                    let fraction = 0.3 + 0.012 * Double(step % 17)
+                    guard let (next, changed) = settled.resizing(display: "one", divider: all[step / 6 % all.count].id, fraction: fraction) else { continue }
+                    // As the app takes it (`acceptLinkedLayout`).
+                    precondition(workspaces.layouts(in: library, adjusted: adjusted) == settled)
+                    adjusted["one"] = changed
+                    settled = next
+                    taken += 1
+                    precondition(workspaces.layouts(in: library, adjusted: adjusted) == settled, "\(layout.name), \(assignments), step \(step)")
+                }
+                precondition(taken > 15)
+                precondition(settled.layout(for: "two") == workspaces.layouts(in: library).layout(for: "two"))
+            }
+        }
+    }
+
     static func checkDisplayLayouts() {
+        checkDraggedLayouts()
         // The user's two displays: each keeps its own layout by UUID. With the external display unplugged,
         // the laptop still resolves to its own layout; the external display's assignment stays stored and
         // comes back with it. A display Multisway hasn't seen uses Equal Halves (no longer the selected layout).
@@ -727,26 +1078,36 @@ struct CoreChecks {
         precondition(frames.count == 2 && frames[0].minX == 0 && frames[0].maxX == frames[1].minX && frames[1].maxX == 1800)
         // Reconnecting changes nothing stored: the same UUID resolves to the same layout.
         precondition(WorkspaceLibrary(assignments: workspaces.assignments).layouts(in: library).layout(for: external).id == "wide-right")
-        checkMissingZoneShortcuts()
     }
 
-    /// Settings marks a zone shortcut whose number is beyond the zones of every connected display's layout.
-    /// The user's case: shortcuts for zones 1, 2 and 4, and only the laptop (Wide Left / Narrow Right, 2 zones).
-    static func checkMissingZoneShortcuts() {
-        let numbers = [1, 2, 4]
-        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: [2]) == [4])
-        // A display with a 4-zone layout connected: zone 4 snaps there, so nothing is marked.
-        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: [2, 4]).isEmpty)
-        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: [4]).isEmpty)
-        // A 3-zone layout: zone 3 would exist, zone 4 still doesn't. The boundary number itself is never missing.
-        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: [3, 2]) == [4])
-        precondition(WindowLayout.missingZoneNumbers([2, 3], zoneCounts: [2]) == [3])
-        // One full-screen zone: only zone 1 works.
-        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: [1]) == [2, 4])
-        // No display known (between a disconnect and recovery): mark nothing rather than everything.
-        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: []).isEmpty)
-        // With the real presets: Wide Left / Narrow Right has two zones.
-        precondition(WindowLayout.missingZoneNumbers(numbers, zoneCounts: [LayoutLibrary(selectedID: "wide-left").selected.zones.count]) == [4])
+    /// Which display the Layout menu and Settings start with.
+    static func checkMenuDisplay() {
+        let one = ["a"], two = ["a", "b"], three = ["a", "b", "c"]
+        precondition(MenuDisplay.inUse(window: "a", pointer: "a", among: one) == "a")
+        precondition(MenuDisplay.inUse(window: nil, pointer: nil, among: one) == "a")
+        precondition(MenuDisplay.inUse(window: "a", pointer: "a", among: []) == nil)
+        // The one with the window, or without a window the one with the pointer. One that is gone counts for neither.
+        precondition(MenuDisplay.inUse(window: "b", pointer: "a", among: two) == "b")
+        precondition(MenuDisplay.inUse(window: "c", pointer: "b", among: three) == "c")
+        precondition(MenuDisplay.inUse(window: nil, pointer: "b", among: three) == "b")
+        precondition(MenuDisplay.inUse(window: "gone", pointer: "b", among: three) == "b")
+        precondition(MenuDisplay.inUse(window: "gone", pointer: nil, among: three) == "a")
+
+        var menu = MenuDisplay()
+        func opened(_ window: String?, at time: Double, among displays: [String] = three) -> String? {
+            menu.open(window: window, pointer: "a", among: displays, at: time)
+            return menu.id
+        }
+        // The one in use, each time the menu opens.
+        precondition(opened("b", at: 0) == "b" && opened("c", at: 1) == "c" && opened(nil, at: 2) == "a")
+        // One picked by hand stays as long as the menu opens again within a minute, also when the app in front answers late.
+        menu.pick("b", at: 10)
+        precondition(menu.id == "b" && opened(nil, at: 12) == "b" && opened("c", at: 12.4) == "b")
+        precondition(opened("c", at: 70) == "b" && opened("c", at: 129) == "b")
+        precondition(opened("c", at: 190) == "c" && opened("a", at: 191) == "a")
+        // Unplugged: the one in use, also once it is back.
+        menu.pick("b", at: 200)
+        precondition(opened("c", at: 201, among: ["a", "c"]) == "c" && opened("a", at: 202) == "a")
     }
 
     /// The user's Mac on November 23: one 1800 × 1169 display, usable area y 39…1112, Narrow Left / Wide
@@ -907,18 +1268,29 @@ struct CoreChecks {
 
         // The tabs have the same room before and after them at every size (on an open pill the two buttons follow) and,
         // docked, on both sides. (A docked pill's tabs started at its left edge, with an empty strip on the right.)
-        for scale in [0.8, 0.9, 1, 1.35] as [CGFloat] {
-            for (expansion, touch) in [(0, 0), (0.5, 0), (1, 0), (0.5, 1), (1, 1)] as [(CGFloat, CGFloat)] {
+        for scale in [0.6, 0.8, 0.9, 1, 1.35] as [CGFloat] {
+            for (expansion, touch) in [(0, 0), (0.25, 0), (0.5, 0), (0.75, 0), (1, 0), (0.5, 1), (1, 1)] as [(CGFloat, CGFloat)] {
                 let metrics = TouchPill.metrics(scale: scale, expansion: expansion, touch: touch)
-                let ends = 2 * metrics.control + 8 * scale
                 for vertical in [false, true] {
+                    let ends = metrics.controls(vertical: vertical) + 8 * scale
                     let size = vertical ? CGSize(width: metrics.tab + 8 * scale, height: 3 * metrics.row + ends)
                         : CGSize(width: 3 * metrics.tab + ends, height: metrics.row)
                     let tabs = TouchPill.tabs(in: size, vertical: vertical, count: 3, metrics: metrics, scale: scale)
                     let along = vertical ? size.height : size.width, across = vertical ? size.width : size.height
                     precondition(abs(2 * tabs.side + tabs.across - across) < 0.001)
-                    precondition(abs(2 * tabs.start + 3 * tabs.step + 2 * metrics.control - along) < 0.001)
+                    precondition(abs(2 * tabs.start + 3 * tabs.step + metrics.controls(vertical: vertical) - along) < 0.001)
                     precondition(abs(tabs.across - (vertical ? metrics.tab : metrics.row)) < 0.001)
+                    // The style button and the one that hides the pill lie side by side after the last tab, at the end, or in
+                    // the middle of a row of their own. They never lie on a tab, on each other or outside the pill.
+                    let buttons = TouchPill.buttons(in: size, vertical: vertical, count: 3, metrics: metrics, scale: scale)
+                    precondition(buttons.style.size == buttons.hide.size && abs(buttons.hide.minX - buttons.style.maxX) < 0.001)
+                    precondition(CGRect(origin: .zero, size: size).insetBy(dx: -0.001, dy: -0.001).contains(buttons.style.union(buttons.hide)))
+                    let end = 2 * tabs.start + 3 * tabs.step
+                    precondition((vertical ? buttons.style.minY : buttons.style.minX) >= end - 0.001)
+                    precondition(vertical ? buttons.style.minY == buttons.hide.minY && abs(buttons.hide.minX - size.width / 2) < 0.001
+                        : abs(buttons.hide.maxX - size.width) < 0.001 && buttons.hide.height == size.height)
+                    // By touch each is a finger's size on the open pill.
+                    precondition(touch < 1 || expansion < 1 || min(buttons.hide.width, buttons.hide.height) >= TouchPill.target)
                 }
             }
         }
@@ -1024,6 +1396,131 @@ struct CoreChecks {
         precondition(gate.request(at: 13.7))
         precondition(!gate.request(at: 14))
         precondition(gate.request(at: 14.4))
+    }
+
+    /// What waits for an app: the newest of each window, those in front first, and nothing any more once someone else has the window.
+    static func checkAppWork() {
+        struct Window: AppWindow {
+            let pid: pid_t, number: Int
+        }
+        final class Notes: @unchecked Sendable {
+            private let lock = NSLock()
+            private var all: [String] = []
+            func add(_ note: String) { lock.withLock { all.append(note) } }
+            /// What has been noted since the last time, once there is so much of it.
+            func next(_ count: Int) -> [String] {
+                let end = Date().addingTimeInterval(5)
+                while lock.withLock({ all.count }) < count, Date() < end { usleep(500) }
+                usleep(20_000)
+                return lock.withLock { defer { all.removeAll() }; return all }
+            }
+        }
+        let notes = Notes(), free = DispatchSemaphore(value: 0), awake = DispatchSemaphore(value: 0)
+        // The first app answers when it is free, the third is too busy, the fourth has no such window, and the fifth sleeps for a while.
+        let work = AppWork<Window> { window in
+            switch window.pid {
+            case 1: free.wait(); return .frame(.zero)
+            case 3: notes.add("asked"); return window.number < 2 ? .frame(.zero) : .none
+            case 4: return .gone
+            case 5: return awake.wait(timeout: .now() + 0.005) == .success ? .frame(.zero) : .none
+            default: return .frame(CGRect(x: 1, y: 2, width: 3, height: 4))
+            }
+        }
+        func want(_ window: Window, _ name: String, behind: Bool = false) {
+            work.want(of: window, behind: behind) { _, _, _ in notes.add(name); return true }
+        }
+        let front = Window(pid: 1, number: 1), neighbour = Window(pid: 1, number: 2), behind = Window(pid: 1, number: 3)
+        let elsewhere = Window(pid: 2, number: 1)
+
+        // While an app is busy only the newest of each window is kept, and other apps go on.
+        want(front, "front 1")
+        want(behind, "behind 1", behind: true)
+        for step in 2...9 { want(front, "front \(step)"); want(behind, "behind \(step)", behind: true) }
+        want(neighbour, "neighbour")
+        work.want(of: elsewhere) { frame, _, _ in notes.add("elsewhere at \(Int(frame.minX))"); return true }
+        precondition(notes.next(1) == ["elsewhere at 1"] && work.has(front) && !work.has(elsewhere))
+        for _ in 0..<3 { free.signal() }
+        precondition(notes.next(3) == ["front 9", "neighbour", "behind 9"] && !work.has(front) && !work.has(behind))
+
+        // A window in front that wants one size after the other leaves the others their turn: each in front, then one behind.
+        @Sendable func again(_ left: Int) {
+            work.want(of: front) { _, _, isWanted in
+                notes.add("front")
+                if left > 1 { again(left - 1) }
+                // The next one doesn't break off what is under way.
+                precondition(isWanted())
+                return true
+            }
+        }
+        again(4)
+        want(neighbour, "neighbour")
+        want(behind, "behind", behind: true)
+        want(Window(pid: 1, number: 4), "last", behind: true)
+        for _ in 0..<7 { free.signal() }
+        precondition(notes.next(7) == ["front", "neighbour", "behind", "front", "last", "front", "front"])
+
+        // Whoever takes a window over waits for what is under way, and nothing comes after that.
+        let begun = DispatchSemaphore(value: 0), goOn = DispatchSemaphore(value: 0)
+        work.want(of: elsewhere) { _, _, isWanted in
+            notes.add("moved")
+            begun.signal()
+            goOn.wait()
+            if isWanted() { notes.add("resized") }
+            notes.add("over")
+            return true
+        }
+        begun.wait()
+        work.drop(elsewhere)
+        precondition(!work.has(elsewhere) && notes.next(1) == ["moved"])
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { goOn.signal() }
+        work.stop(elsewhere)
+        precondition(notes.next(1) == ["over"])
+        // Not begun yet: it never does.
+        want(front, "front")
+        want(neighbour, "neighbour")
+        work.drop(neighbour)
+        work.drop(front)
+        for _ in 0..<2 { free.signal() }
+        precondition(notes.next(1).isEmpty)
+
+        // An app that doesn't answer is asked again, as long as something is wanted. For a window that is gone nothing is.
+        let slow = Window(pid: 3, number: 2), gone = Window(pid: 4, number: 1)
+        want(slow, "slow")
+        want(gone, "gone")
+        precondition(notes.next(3).allSatisfy { $0 == "asked" } && work.has(slow) && !work.has(gone))
+        work.stop(slow)
+        _ = notes.next(0)
+        precondition(notes.next(0).isEmpty)
+        want(slow, "slow")
+        work.forget(3)
+        _ = notes.next(0)
+        precondition(notes.next(0).isEmpty && !work.has(slow))
+
+        // A window that isn't there yet is looked at again until it is. Its app has nothing to do for it meanwhile.
+        let late = Window(pid: 2, number: 2)
+        final class Looks: @unchecked Sendable { var left = 3 }
+        let looks = Looks()
+        work.want(of: late) { _, _, _ in
+            notes.add("look")
+            looks.left -= 1
+            return looks.left == 0
+        }
+        precondition(notes.next(3) == ["look", "look", "look"] && !work.has(late))
+        // Not once something else is wanted of it, or someone else has it.
+        for isTaken in [false, true] {
+            work.want(of: late) { _, _, _ in notes.add("look"); return false }
+            precondition(notes.next(1) == ["look"] && work.has(late) && !work.isAtWork(on: late))
+            if isTaken { work.stop(late) } else { want(late, "something else") }
+            usleep(80_000)
+            precondition(notes.next(0) == (isTaken ? [] : ["something else"]) && !work.has(late))
+        }
+
+        // A size read when an app wakes up says nothing about the time before. The next one does.
+        for name in ["woke up", "awake"] {
+            work.want(of: Window(pid: 5, number: 1)) { _, wasSilent, _ in notes.add("\(name) \(wasSilent)"); return true }
+            if name == "awake" { awake.signal() } else { usleep(30_000); awake.signal() }
+            precondition(notes.next(1) == ["\(name) \(name == "woke up")"])
+        }
     }
 
     static func checkDragSizeWatch() {
@@ -1197,6 +1694,262 @@ struct CoreChecks {
         // Not timed yet (fewer than three answers): the full wait.
         precondition(DragSizeWatch(size: CGSize(width: 600, height: 1043), at: 0).wait(at: 0) == DragSizeWatch.confirm)
     }
+
+    /// Windows that aren't at their new frame right away: slow ones, gliding ones, and ones that keep a size of their own.
+    static func checkLanding() {
+        let display = WindowDisplay(id: "a", bounds: CGRect(x: 0, y: 0, width: 1728, height: 1117), usableBounds: CGRect(x: 0, y: 39, width: 1728, height: 1021))
+        let zone = CGRect(x: 864, y: 39, width: 864, height: 1021), before = CGSize(width: 1000, height: 600)
+        /// Plays a window whose app answers with `frame(time, asked again at, moved to)` and returns how it ends, when, and what was asked of it.
+        func play(from size: CGSize = before, to goal: CGRect = landingTarget, zone: CGRect? = zone, resizable: Bool = true, isUnsure: Bool = false,
+                  wasInside: Bool = false, isKnownToKeep: Bool = false, mayLag: Bool = false, earlier: CGSize? = nil,
+                  _ frame: (_ time: Double, _ asked: [Double], _ moves: [CGPoint]) -> CGRect?) -> (end: Landing.Verdict, at: Double, asked: Int, moves: [CGPoint]) {
+            var landing = Landing(target: goal, zone: zone, display: zone == nil ? nil : display, before: size, isResizable: resizable, isUnsure: isUnsure,
+                                  wasInside: wasInside, isKnownToKeep: isKnownToKeep, mayLag: mayLag, at: 100)
+            var time = 100.04, asked: [Double] = [], moves: [CGPoint] = []
+            while true {
+                let seen = frame(time - 100, asked, moves)
+                let verdict = landing.look(seen, isEarlier: seen != nil && seen?.size == earlier, at: time)
+                switch verdict {
+                case .onItsWay(let next): precondition(next > 0 && next <= 0.25); time += next
+                case .unfinished: asked.append(time - 100); time += 0.08
+                case .misplaced(let place): moves.append(place); time += 0.08
+                case .landed, .keepsOwnSize, .givenUp: return (verdict, time - 100, asked.count, moves)
+                }
+                precondition(time < 120, "It never ends")
+            }
+        }
+        let target = Self.landingTarget, old = CGRect(origin: target.origin, size: before)
+        // There at once.
+        var end = play { _, _, _ in target }
+        precondition(end.end == .landed && end.at < 0.05 && end.asked == 0 && end.moves.isEmpty)
+        // Slow, up to a second and a half: it lands, nothing is learned from it, and it lands soon after it answers.
+        for late in [0.1, 0.4, 0.8, 1.5] {
+            end = play { time, _, moves in time < late ? CGRect(origin: moves.last ?? target.origin, size: before) : CGRect(origin: moves.last ?? target.origin, size: target.size) }
+            precondition(end.end == .landed && end.at < late + 0.5, "\(late) s late: \(end)")
+        }
+        // Slow, and asked for another size just before: that one comes first and stays for a while. It is no size of its own.
+        // (A window left 30 pt too short: the size before the tabs came was taken for one rounded up, and it was asked for less.)
+        for isUnsure in [false, true] {
+            end = play(isUnsure: isUnsure, earlier: CGSize(width: 864, height: 1051)) { time, _, _ in
+                CGRect(origin: target.origin, size: time < 0.5 ? before : time < 1 ? CGSize(width: 864, height: 1051) : target.size)
+            }
+            precondition(end.end == .landed && end.asked == 0 && end.at < 1.7, "\(end)")
+        }
+        // An app that sizes in steps answers with a size nobody asked for: that is its own, and it takes no time to see it.
+        end = play(earlier: CGSize(width: 864, height: 1051)) { _, _, _ in CGRect(x: target.minX, y: target.minY, width: 864, height: 1031) }
+        precondition(end.end == .keepsOwnSize && end.at < 0.5)
+        // Not answering for two seconds, then there.
+        end = play { time, _, _ in time < 2 ? nil : target }
+        precondition(end.end == .landed && end.asked == 0)
+        // Too busy to say what size it has, or to take the new one: the first size it shows is no answer. It is asked again, and
+        // then given time. (It was taken for its smallest size, after 0.2 s.)
+        var silent = Landing(target: target, zone: zone, display: display, before: nil, isUnsure: true, at: 100), t = 100.04, questions = 0
+        while true {
+            let verdict = silent.look(t < 100.7 ? nil : questions == 0 || t < 101.9 ? old : target, at: t)
+            if verdict == .landed { break }
+            precondition(verdict != .keepsOwnSize && t < 104)
+            if verdict == .unfinished { questions += 1; t += 0.08 } else if case .onItsWay(let next) = verdict { t += next } else { t += 0.08 }
+        }
+        precondition(silent.before == before && questions == 1)
+        // Never answering: let go of, with nothing concluded.
+        end = play { _, _, _ in nil }
+        precondition(end.end == .givenUp && end.at >= Landing.limit)
+        // Gliding there: nothing is asked while it moves.
+        end = play(isUnsure: true) { time, _, _ in
+            let t = min(1, time / 0.28)
+            return CGRect(x: target.minX, y: target.minY, width: before.width + (target.width - before.width) * t, height: before.height + (target.height - before.height) * t)
+        }
+        precondition(end.end == .landed && end.asked == 0 && end.moves.isEmpty)
+        // Gliding, it names the new frame at once. One that doesn't get there after all shows that when the glide is over.
+        var stays: CGPoint?
+        end = play(isUnsure: true) { time, asked, moves in
+            if time < 0.3 || asked.last.map({ time - $0 < 0.3 }) == true { return target }
+            stays = moves.last
+            return CGRect(origin: moves.last ?? target.origin, size: before)
+        }
+        precondition(end.end == .keepsOwnSize && stays == CGPoint(x: 728, y: 39) && end.at < 2.5, "\(end)")
+        // Gliding, and stopped half way (a move replaced the resize): asked once more, then there.
+        end = play(isUnsure: true) { time, asked, _ in asked.isEmpty ? CGRect(x: target.minX, y: target.minY, width: 940, height: 800) : target }
+        precondition(end.end == .landed && end.asked == 1)
+        // Replaced before it began: the size it had before.
+        end = play(isUnsure: true) { _, asked, _ in asked.isEmpty ? old : target }
+        precondition(end.end == .landed && end.asked == 1 && end.at > Landing.lineUp)
+        // A smallest size larger than the zone: lined up with the display's edge, then left at it. Quickly. Gliding, it is
+        // asked once more before that.
+        for isUnsure in [false, true] {
+            end = play(isUnsure: isUnsure) { _, _, moves in CGRect(origin: moves.last ?? target.origin, size: CGSize(width: 900, height: 1021)) }
+            precondition(end.end == .keepsOwnSize && end.asked == (isUnsure ? 1 : 0) && end.moves == [CGPoint(x: 828, y: 39)])
+            precondition(end.at < (isUnsure ? 1.2 : 0.7), "\(end)")
+        }
+        // Asked for another size shortly before, it may show what its app made of that first. It is in line as soon, but nothing is
+        // concluded from its size until the right one had its time to come.
+        for (mayLag, late) in [(false, 9.0), (true, 0.5), (true, 9)] {
+            var inLine = 0.0
+            end = play(mayLag: mayLag) { time, _, moves in
+                if !moves.isEmpty, inLine == 0 { inLine = time }
+                return CGRect(origin: moves.last ?? target.origin, size: time < late ? CGSize(width: 900, height: 1021) : target.size)
+            }
+            precondition(end.end == (late < 1 ? .landed : .keepsOwnSize) && end.moves.first == CGPoint(x: 828, y: 39) && inLine < 0.4, "\(inLine), \(end)")
+            precondition(end.end == .landed || end.at < (mayLag ? 1.2 : 0.7), "\(end)")
+        }
+        // The size it has already is its smallest: that takes patience, since a slow app looks the same. In line long before.
+        var linedUp = 0.0
+        end = play { time, _, moves in
+            if !moves.isEmpty, linedUp == 0 { linedUp = time }
+            return CGRect(origin: moves.last ?? target.origin, size: before)
+        }
+        precondition(end.end == .keepsOwnSize && end.moves == [CGPoint(x: 728, y: 39)] && end.at >= Landing.patience && end.at < 3.2)
+        // Asked once more on the way, and never moved out again.
+        precondition(linedUp < 0.35 && end.asked == 1, "\(linedUp), \(end)")
+        // A browser takes no new size while it reaches past the edge. On its way to a lower zone it does, so it goes inside, is
+        // asked again there, and then goes to its zone. Also when its app may be busy (`isUnsure`).
+        let lower = CGRect(x: 864, y: 549, width: 864, height: 511), inside = CGPoint(x: 728, y: 460)
+        for isUnsure in [false, true] {
+            var isSmall = false
+            end = play(to: lower, zone: lower, isUnsure: isUnsure) { _, asked, moves in
+                if moves.last == inside, asked.count > (isUnsure ? 1 : 0) { isSmall = true }
+                return CGRect(origin: moves.last ?? lower.origin, size: isSmall ? lower.size : before)
+            }
+            precondition(end.end == .landed && end.moves.suffix(2) == [inside, lower.origin] && end.at < (isUnsure ? 2.3 : 0.9), "\(end)")
+        }
+        // Some take half a second for it, and only if they are inside until then. The same when it was asked inside before but its
+        // app gave no answer (nobody knows whether it got that), and when the size of the zone it was in before comes first.
+        for (isUnsure, wasInside, earlier) in [(false, false, nil), (true, false, nil), (true, true, nil), (false, false, CGSize(width: 864, height: 1021))] as [(Bool, Bool, CGSize?)] {
+            var isSmall = false
+            end = play(to: lower, zone: lower, isUnsure: isUnsure, wasInside: wasInside, earlier: earlier) { time, asked, moves in
+                let size = isSmall ? lower.size : time < 0.1 ? before : earlier ?? before, corner = moves.last ?? lower.origin
+                if corner.y + size.height <= 1060, corner.x + size.width <= 1728, let last = asked.last, time - last > 0.5 { isSmall = true }
+                return CGRect(origin: corner, size: isSmall ? lower.size : size)
+            }
+            precondition(end.end == .landed && end.moves.last == lower.origin && end.moves.count <= 3 && end.at < 3, "\(isUnsure), \(wasInside), \(String(describing: earlier)): \(end)")
+        }
+        // It still has the size it was asked for just before, so it hasn't answered at all: inside at once all the same.
+        var wentInside = 0.0
+        end = play(to: lower, zone: lower, earlier: before) { time, asked, moves in
+            if !moves.isEmpty, wentInside == 0 { wentInside = time }
+            return CGRect(origin: moves.last ?? lower.origin, size: asked.isEmpty ? before : lower.size)
+        }
+        precondition(end.end == .landed && end.moves == [inside, lower.origin] && wentInside < 0.4, "\(wentInside), \(end)")
+        // One that doesn't get smaller there either goes back to the top of its zone, and is not moved again.
+        var back = 0.0
+        end = play(to: lower, zone: lower) { time, _, moves in
+            if moves.count == 2, back == 0 { back = time }
+            return CGRect(origin: moves.last ?? lower.origin, size: before)
+        }
+        precondition(end.end == .keepsOwnSize && end.moves == [inside, CGPoint(x: 728, y: 549)] && end.asked == 1 && back < 1.2 && end.at < 3.2, "\(back), \(end)")
+        // One that was asked inside before (a display change) isn't moved up again.
+        end = play(to: lower, zone: lower, wasInside: true) { _, _, moves in CGRect(origin: moves.last ?? lower.origin, size: before) }
+        precondition(end.end == .keepsOwnSize && end.moves == [CGPoint(x: 728, y: 549)] && end.asked == 1, "\(end)")
+        // Asked inside before, and its app needs a second and a half: it waits there, because out there it would miss its new size.
+        end = play(to: lower, zone: lower, wasInside: true) { time, _, moves in
+            CGRect(origin: moves.last ?? inside, size: time >= 1.5 && moves.isEmpty || moves.last == lower.origin ? lower.size : before)
+        }
+        precondition(end.end == .landed && end.moves == [lower.origin] && end.asked == 0 && end.at < 2, "\(end)")
+        // The size of the layout before comes first and makes it reach past, so it misses the new one: inside, and asked once more.
+        let short = CGSize(width: 864, height: 400), tall = CGSize(width: 864, height: 900)
+        end = play(from: short, to: lower, zone: lower, wasInside: true, earlier: tall) { time, asked, moves in
+            CGRect(origin: moves.last ?? lower.origin, size: asked.isEmpty ? time < 0.3 ? short : tall : lower.size)
+        }
+        precondition(end.end == .landed && end.moves == [CGPoint(x: 864, y: 160), lower.origin] && end.asked == 1, "\(end)")
+        // One that has kept this size before doesn't have to wait for that long.
+        back = 0
+        end = play(to: lower, zone: lower, wasInside: true, isKnownToKeep: true) { time, _, moves in
+            if !moves.isEmpty, back == 0 { back = time }
+            return CGRect(origin: moves.last ?? inside, size: before)
+        }
+        precondition(end.end == .keepsOwnSize && end.moves == [CGPoint(x: 728, y: 549)] && back < 0.8, "\(back), \(end)")
+        // Its app says at once that it can't be resized.
+        end = play(resizable: false) { _, _, moves in CGRect(origin: moves.last ?? target.origin, size: before) }
+        precondition(end.end == .keepsOwnSize && end.asked == 0 && end.at < 1)
+        // Sizes in steps (a terminal's rows): there, a little smaller.
+        end = play { _, _, _ in CGRect(x: target.minX, y: target.minY, width: 860, height: 1003) }
+        precondition(end.end == .landed && end.at < 0.8)
+        // It took the size but not the place: moved, and moved no more than a few times when it doesn't help.
+        end = play { _, _, moves in CGRect(origin: moves.isEmpty ? CGPoint(x: 300, y: 200) : target.origin, size: target.size) }
+        precondition(end.end == .landed && end.moves == [target.origin])
+        end = play { _, _, _ in CGRect(origin: CGPoint(x: 300, y: 200), size: target.size) }
+        precondition(end.end == .keepsOwnSize && end.moves.count == Landing.retries)
+        // Above the display, where macOS doesn't let it get as low as asked: moved first, and only then asked for its size.
+        end = play(from: CGSize(width: 702, height: 907), isUnsure: true) { _, asked, moves in
+            if moves.isEmpty { return CGRect(x: target.minX, y: -296, width: asked.isEmpty ? 702 : target.width, height: asked.isEmpty ? 907 : 350) }
+            return CGRect(origin: target.origin, size: asked.isEmpty ? CGSize(width: 702, height: 907) : target.size)
+        }
+        precondition(end.end == .landed && end.moves == [target.origin] && end.asked == 1)
+        // In no zone: to the place it was dropped at, also when that is half off the display.
+        end = play(zone: nil, isUnsure: true) { _, asked, moves in
+            CGRect(origin: moves.last ?? CGPoint(x: 1500, y: 600), size: asked.isEmpty ? before : CGSize(width: 700, height: 900))
+        }
+        precondition(end.end == .keepsOwnSize && end.moves == [target.origin] && end.asked == 2)
+    }
+
+    /// A slow app answers with a size from earlier in a drag. That is still an answer, and nothing else is.
+    static func checkAskedSizes() {
+        var asked = AskedSizes(at: 100)
+        precondition(asked.size == nil && !asked.covers(CGSize(width: 700, height: 900), at: 100, tolerance: 32))
+        // Two seconds of a divider going back and forth between 400 and 1000, thirty times a second.
+        for step in 0...60 {
+            asked.note(CGSize(width: 700 + 300 * cos(Double(step) * 0.3), height: 900), at: 100 + Double(step) / 30)
+        }
+        precondition(asked.ranges.count <= 9 && asked.time == 102)
+        for width in [CGFloat(380), 410, 709, 990, 1025] { precondition(asked.covers(CGSize(width: width, height: 890), at: 102.5, tolerance: 32)) }
+        // Another tool's half of the screen, or a maximized window, was never asked for.
+        precondition(!asked.covers(CGSize(width: 709, height: 450), at: 102.5, tolerance: 32))
+        precondition(!asked.covers(CGSize(width: 300, height: 900), at: 102.5, tolerance: 32))
+        precondition(!asked.covers(CGSize(width: 1400, height: 900), at: 102.5, tolerance: 32))
+        // Only for a few seconds. The last size stays known.
+        asked.note(CGSize(width: 1000, height: 900), at: 104)
+        precondition(asked.covers(CGSize(width: 709, height: 900), at: 106, tolerance: 32))
+        precondition(!asked.covers(CGSize(width: 709, height: 900), at: 109.5, tolerance: 32))
+        precondition(asked.size == CGSize(width: 1000, height: 900))
+        // One still on its way comes after the size the window has. Not for long, and not because it was moved since.
+        precondition(asked.isAnswering(besides: CGSize(width: 709, height: 900), at: 104.5) && !asked.isAnswering(besides: CGSize(width: 1001, height: 900), at: 104.5))
+        // An answer to an earlier question: one of the sizes asked for, and not the last.
+        var two = AskedSizes(at: 200)
+        two.note(CGSize(width: 700, height: 907), at: 200)
+        two.note(CGSize(width: 700, height: 877), at: 200.6)
+        let last = CGSize(width: 700, height: 877)
+        precondition(two.isEarlier(CGSize(width: 700, height: 907), than: last, at: 201) && !two.isEarlier(last, than: last, at: 201))
+        precondition(!two.isEarlier(CGSize(width: 700, height: 885), than: last, at: 201) && !two.isEarlier(CGSize(width: 700, height: 907), than: last, at: 206))
+        precondition(two.includes(last, at: 201) && !two.includes(CGSize(width: 700, height: 885), at: 201))
+        two.settled()
+        precondition(!two.includes(CGSize(width: 700, height: 907), at: 201) && two.includes(last, at: 201) && two.size == last)
+        // There and back: the size it has got may be the first answer, so the one in between can still come. What was before both can't.
+        let wide = CGSize(width: 1020, height: 1000), narrow = CGSize(width: 567, height: 1000), half = CGSize(width: 850, height: 1000)
+        var there = AskedSizes(at: 400)
+        for (step, size) in [wide, half, narrow, half].enumerated() { there.note(size, isStep: false, at: 400 + Double(step) / 10) }
+        there.arrived()
+        precondition(!there.includes(wide, at: 401) && there.includes(narrow, at: 401) && there.includes(half, at: 401) && there.size == half)
+        precondition(there.isBehind(at: narrow, now: 401) && !there.isBehind(at: half, now: 401) && !there.isBehind(at: wide, now: 401) && !there.isBehind(at: narrow, now: 406))
+        // An app never makes a size much smaller. This is what it made of the narrow one, and not for one that was asked for nothing else.
+        let least = CGSize(width: 700, height: 1000)
+        precondition(there.isEarlier(least, than: half, at: 401) && !there.isEarlier(least, than: half, at: 406))
+        precondition(!there.isEarlier(CGSize(width: 900, height: 1000), than: half, at: 401) && !there.isEarlier(CGSize(width: 840, height: 990), than: half, at: 401))
+        // The sizes of a drag are many, and the user can choose one of them, also when the drag goes slowly. They hide none of the others.
+        for (time, width) in [(400.35, 700.0), (400.4, 760), (400.45, 820), (401, 640)] { there.note(CGSize(width: width, height: 1000), at: time) }
+        there.note(half, isStep: false, at: 401.5)
+        for width in [760.0, 640] {
+            precondition(there.includes(CGSize(width: width, height: 1000), at: 402) && !there.isBehind(at: CGSize(width: width, height: 1000), now: 402))
+        }
+        precondition(there.isBehind(at: narrow, now: 402) && there.hasOthers(than: half, at: 402))
+        there.arrived()
+        precondition(there.hasOthers(than: half, at: 402) && !there.hasOthers(than: half, at: 407))
+        var only = AskedSizes(at: 400)
+        only.note(half, at: 400)
+        precondition(!only.isEarlier(least, than: half, at: 401))
+        // Two layouts chosen right after each other. A size between theirs was never asked for: that is the window's own answer.
+        for isStep in [false, true] {
+            var quick = AskedSizes(at: 300)
+            quick.note(CGSize(width: 1020, height: 1000), isStep: isStep, at: 300)
+            quick.note(CGSize(width: 567, height: 500), isStep: isStep, at: 300.05)
+            precondition(quick.includes(CGSize(width: 1020, height: 1000), at: 300.1) && quick.includes(CGSize(width: 700, height: 600), at: 300.1) == isStep)
+        }
+        // A move is no size.
+        asked.note(nil, at: 120)
+        precondition(!asked.isAnswering(besides: CGSize(width: 709, height: 900), at: 120))
+        precondition(asked.time == 120 && asked.size == CGSize(width: 1000, height: 900) && !asked.covers(CGSize(width: 1000, height: 900), at: 120, tolerance: 32))
+    }
+
+    static let landingTarget = CGRect(x: 864, y: 39, width: 864, height: 1021)
 
     static func checkShownMembers() {
         // One count for the tab bar and the room it takes: members that show as tabs.
@@ -1564,6 +2317,11 @@ struct CoreChecks {
         precondition(StackFrames.stagingOrigin(observed: below, target: below, usable: usable) == nil)
         precondition(StackFrames.stagingOrigin(observed: below, target: full, usable: usable) == nil)
         precondition(StackFrames.stagingOrigin(observed: full, target: terminal, usable: usable) == nil)
+        // A window that is larger than the room it has gets its size inside all the same, then it goes down.
+        let tall = CGRect(x: 900, y: 577, width: 900, height: 600)
+        precondition(StackFrames.insideOrigin(from: full.size, to: tall, usable: usable) == CGPoint(x: 607, y: 39))
+        precondition(StackFrames.insideOrigin(from: CGSize(width: 600, height: 500), to: tall, usable: usable) == CGPoint(x: 900, y: 512))
+        precondition(StackFrames.insideOrigin(from: CGSize(width: 600, height: 500), to: below, usable: usable) == below.origin)
         let hidden = CGRect(x: 0, y: 39, width: 1800, height: 1130)
         precondition(StackFrames.stagingOrigin(observed: CGRect(x: 0, y: 69, width: 607, height: 1043),
                                                target: CGRect(x: 0, y: 69, width: 607, height: 1100), usable: hidden) == nil)
@@ -1616,6 +2374,22 @@ struct CoreChecks {
         precondition(TabLiftGesture.pillSource(along: 35, length: 536, onEntry: true, minimumGrip: TouchPill.target) == .grip)
         precondition(TabLiftGesture.pillSource(along: 36, length: 536, onEntry: true, minimumGrip: TouchPill.target) == .entry)
         precondition(TabLiftGesture.pillSource(along: 20, length: 536, onEntry: true) == .entry)
+        // On an open pill it leaves the first app at least three quarters of its room, so that one can be pulled out too: an
+        // upright pill's rows are hardly higher than a finger is wide.
+        for (step, open, grip) in [(CGFloat(30), false, CGFloat(36)), (44, false, 36), (44, true, 11), (34, true, 8.5), (176, true, 36), (60, true, 15)] {
+            precondition(TouchPill.endGrip(step: step, open: open) == grip)
+        }
+        for vertical in [false, true] { for count in [2, 5, 10] { for scale: CGFloat in [0.6, 1, 1.35] { for touch: CGFloat in [0, 1] {
+            let metrics = TouchPill.metrics(scale: scale, expansion: 1, touch: touch)
+            let size = vertical ? CGSize(width: metrics.tab + 8 * scale, height: min(700, CGFloat(count) * metrics.row + metrics.controls(vertical: true) + 8 * scale))
+                : CGSize(width: min(700, CGFloat(count) * metrics.tab + metrics.controls(vertical: false) + 8 * scale), height: metrics.row)
+            let tabs = TouchPill.tabs(in: size, vertical: vertical, count: count, metrics: metrics, scale: scale)
+            for index in 0..<count {
+                let middle = tabs.start + tabs.step * (CGFloat(index) + 0.5)
+                precondition(TabLiftGesture.pillSource(along: middle, length: vertical ? size.height : size.width, onEntry: true,
+                                                       minimumGrip: TouchPill.endGrip(step: tabs.step, open: true)) == .entry)
+            }
+        } } } }
         var endGrip = TabLiftGesture(source: TabLiftGesture.pillSource(along: 3, length: 400, onEntry: true), press: press)
         precondition(endGrip.update(pointer: CGPoint(x: 1100, y: 100)) == .movingPill)
 
@@ -1661,16 +2435,52 @@ struct CoreChecks {
         precondition(gripHome.update(pointer: press) == .movingPill)
         precondition(gripHome.release == .pillMoved)
 
-        // Where the drop goes: another zone (or a span) yes; no zone, or the window's own zone, cancels.
+        // Where the drop goes. Another zone (or a span, or another display's zone) takes it, however near the tabs.
         let source = ZoneID(display: "a", key: "left")
-        let other = ZoneID(display: "a", key: "right")
-        let span = ZoneID(display: "a", keys: ["left", "right"])
-        precondition(TabLiftGesture.destination(other, source: source) == other)
-        precondition(TabLiftGesture.destination(span, source: source) == span)
-        precondition(TabLiftGesture.destination(source, source: source) == nil)
-        precondition(TabLiftGesture.destination(nil, source: source) == nil)
-        precondition(TabLiftGesture.destination(ZoneID(display: "b", key: "left"), source: source)
-                     == ZoneID(display: "b", key: "left"))
+        func drop(_ target: ZoneID?, home: Bool = false, loose: Bool = true, line: Bool = false, command: Bool = false) -> TabLiftGesture.Drop<ZoneID> {
+            TabLiftGesture.drop(over: target, ownsTarget: target == source, isHome: home, isLoose: loose, isOnLine: line, isSpanning: command)
+        }
+        for target in [ZoneID(display: "a", key: "right"), ZoneID(display: "a", keys: ["left", "right"]), ZoneID(display: "b", key: "left")] {
+            for loose in [false, true] { for command in [false, true] { precondition(drop(target, loose: loose, command: command) == .zone(target)) } }
+        }
+        // Its own zone: it floats once it is pulled away from its tabs, and goes back near them.
+        precondition(drop(source) == .floating && drop(source, loose: false) == .home)
+        // Back over its tabs, or where there is no zone, nothing happens.
+        for target in [source, ZoneID(display: "a", key: "right"), nil] { precondition(drop(target, home: true, line: true) == .home) }
+        precondition(drop(nil) == .home)
+        // On a line between zones it floats, whichever zone that is in. In its own zone only away from its tabs, as everywhere:
+        // a pill can lie right beside a line.
+        for target in [source, ZoneID(display: "a", key: "right")] { precondition(drop(target, line: true) == .floating) }
+        precondition(drop(ZoneID(display: "a", key: "right"), loose: false, line: true) == .floating)
+        precondition(drop(source, loose: false, line: true) == .home)
+        // Not while ⌘ picks several zones.
+        precondition(drop(source, command: true) == .home)
+        precondition(drop(ZoneID(display: "a", key: "right"), line: true, command: true) == .zone(ZoneID(display: "a", key: "right")))
+
+        // How far that is, measured from the tab bar or pill in every direction: 24 pt, 36 for a finger. Once loose it takes
+        // 8 pt less to stay so.
+        let lifted = TabLiftGesture(source: .entry, press: press, home: bar)
+        for (point, distance) in [(CGPoint(x: 1100, y: 52), 0.0), (CGPoint(x: 1300, y: 94), 24), (CGPoint(x: 1300, y: 10), 30), (CGPoint(x: 960, y: 55), 40),
+                                  (CGPoint(x: 1630, y: 110), 50)] {
+            precondition(abs(lifted.distanceFromHome(point) - distance) < 0.001)
+        }
+        precondition(TabLiftGesture(source: .entry, press: press).distanceFromHome(CGPoint(x: 1100, y: 100)) == 24)
+        for (distance, was, finger, loose) in [(23.9, false, false, false), (24, false, false, true), (16, true, false, true), (15.9, true, false, false),
+                                               (35.9, false, true, false), (36, false, true, true), (28, true, true, true), (27.9, true, true, false)] {
+            precondition(TabLiftGesture.isLoose(distance: distance, wasLoose: was, byFinger: finger) == loose)
+        }
+        // From the middle of a tab that is a pull of 39 pt straight down. Whatever a hand does around a click inside 24 pt of
+        // the press never even lifts it.
+        var generator = SystemRandomNumberGenerator()
+        for _ in 0..<2_000 {
+            let start = CGPoint(x: .random(in: bar.minX...bar.maxX, using: &generator), y: .random(in: bar.minY...bar.maxY, using: &generator))
+            var click = TabLiftGesture(source: .entry, press: start, home: bar)
+            for _ in 0..<20 {
+                let angle = CGFloat.random(in: 0...(2 * .pi), using: &generator), reach = CGFloat.random(in: 0..<23.9, using: &generator)
+                precondition(click.update(pointer: CGPoint(x: start.x + reach * cos(angle), y: start.y + reach * sin(angle))) == .pending)
+            }
+            precondition(click.release == .click)
+        }
 
         // Close to a line between zones, a drop frees the window. Four Quarters on a 1600×1000 area at (0, 25).
         let usable = CGRect(x: 0, y: 25, width: 1600, height: 1000)
@@ -1710,13 +2520,23 @@ struct CoreChecks {
         precondition(!TabLiftGesture.isNearZoneBoundary(CGPoint(x: 78, y: 250), zones: narrow, usable: area, band: 24))
         precondition(TabLiftGesture.isNearZoneBoundary(CGPoint(x: 120, y: 250), zones: narrow, usable: area, band: 24))
 
-        // Where a freed window goes: centred on the drop, kept on the display, never bigger than it.
-        precondition(TabLiftGesture.freeFrame(size: CGSize(width: 600, height: 400), at: CGPoint(x: 800, y: 525), in: usable)
-                     == CGRect(x: 500, y: 325, width: 600, height: 400))
-        precondition(TabLiftGesture.freeFrame(size: CGSize(width: 600, height: 400), at: CGPoint(x: 1590, y: 30), in: usable)
-                     == CGRect(x: 1000, y: 25, width: 600, height: 400))
-        precondition(TabLiftGesture.freeFrame(size: CGSize(width: 2000, height: 1200), at: CGPoint(x: 800, y: 525), in: usable)
-                     == usable)
+        // Where a window floats: centred on the drop, kept on the display, never bigger than it.
+        func floating(_ width: CGFloat, _ height: CGFloat, _ x: CGFloat, _ y: CGFloat, leaving zone: CGRect? = quarters[0]) -> CGRect {
+            TabLiftGesture.floatingFrame(size: CGSize(width: width, height: height), at: CGPoint(x: x, y: y), leaving: zone, in: usable)
+        }
+        precondition(floating(600, 400, 800, 525) == CGRect(x: 500, y: 325, width: 600, height: 400))
+        precondition(floating(600, 400, 1590, 30) == CGRect(x: 1000, y: 25, width: 600, height: 400))
+        precondition(floating(2000, 1200, 800, 525, leaving: nil) == usable)
+        // One that only knows its zone's size gets three quarters of it, or it would lie where it was and join again. In Tab
+        // bar style that size is a strip shorter, and an app that sizes in steps is a little shorter still.
+        for (width, height) in [(CGFloat(800), CGFloat(500)), (800, 470), (780, 450)] {
+            let frame = floating(width, height, 400, 270)
+            precondition(frame.size == CGSize(width: 600, height: 375))
+            for zone in quarters + [usable] { for style in StackStyle.allCases { precondition(!StackFrames.matchesZone(frame, zone: zone, style: style)) } }
+        }
+        // A narrow or low window of its own stays as it is, also one larger than its zone in one direction.
+        precondition(floating(800, 300, 400, 270).size == CGSize(width: 800, height: 300))
+        precondition(floating(500, 900, 400, 270).size == CGSize(width: 500, height: 900))
     }
 
     /// The two old app lists merge into one, exactly: the user's own lists as of December 2026.
@@ -1809,7 +2629,7 @@ struct CoreChecks {
 
     /// The user's case on December 3: Split Below in the left zone (0,39 703x1073 → upper "left" 0,39 703x536 and
     /// lower "new" 0,575 703x537), the split-off window dragged by its title bar back up into the upper half (which
-    /// frees it), then Merge with Lower Zone. That window lies in the merged zone and rejoins its stack.
+    /// frees it), then Merge Zones. That window lies in the merged zone and rejoins its stack.
     static func checkMergeRejoin() {
         let merged = CGRect(x: 0, y: 39, width: 703, height: 1073)
         let draggedBack = CGRect(x: 0, y: 137, width: 703, height: 537)
@@ -1832,7 +2652,7 @@ struct CoreChecks {
                                               mergedFrame: merged, age: 1))
     }
 
-    /// The user's case on December 3: a click on "Merge with Lower Zone" in a tab's menu, over a test window.
+    /// The user's case on December 3: a click on Merge Zones in a tab's menu, over a test window.
     /// The click chose the menu item; taking it for a title-bar press on the window below started a drag, and
     /// the merge's windows stayed where they were while it lasted.
     static func checkPressTarget() {
@@ -2097,12 +2917,6 @@ struct CoreChecks {
         guard case .success(let split) = halves.splitting("right", side: .below, newKey: "n", splitID: "s", in: bounds)
         else { preconditionFailure() }
         precondition(split.combining(divider: "s")!.layout == halves)
-        // Shortcuts: ⌃⌥1–3 on Wide Left / Two Right. Combining the right pair keeps 1 and 2 on their zones;
-        // 3's zone is gone and the number now lies beyond this layout's zones, so it stays for larger layouts.
-        let shortcuts = [1: "a", 2: "b", 3: "c"]
-        precondition(WindowLayout.renumberedShortcuts(shortcuts, from: three, to: right.layout) == [1: "a", 2: "b", 3: "c"])
-        precondition(WindowLayout.renumberedShortcuts([1: "a", 2: "b"], from: halves, to: pair.layout) == [1: "a", 2: "b"])
-
         // Stacks: the left zone's windows first, then the others; the window that was in front stays selected.
         var stacks = WindowStacks()
         let left = ZoneID(display: "d", key: "left"), upper = ZoneID(display: "d", key: "right"),
@@ -2157,40 +2971,10 @@ struct CoreChecks {
                                     in: CGRect(x: 0, y: 0, width: 6000, height: 4000)) == .failure(.tooManyZones))
 
         // Merging: the new zone's partner is "left"; merging gives the original layout back.
-        precondition(split.mergePartner(of: "new")?.key == "left" && split.mergePartner(of: "new")?.direction == "Left")
-        precondition(split.mergePartner(of: "left")?.direction == "Right")
-        precondition(layout.mergePartner(of: "right")?.key == "lower-right" && layout.mergePartner(of: "right")?.direction == "Lower")
-        precondition(layout.mergePartner(of: "lower-right")?.direction == "Upper")
-        precondition(layout.mergePartner(of: "left") == nil)   // its neighbour is two zones
-        for key in ["new", "left"] {
-            let merged = split.mergingPartner(of: key)!
-            precondition(merged.kept == "left" && merged.removed == "new" && merged.layout == layout)
-        }
-
-        // Shortcuts are stored by zone number and move with their zones.
-        let shortcuts = [1: "a", 2: "b", 3: "c", 5: "e"]
-        let afterSplit = WindowLayout.renumberedShortcuts(shortcuts, from: layout, to: split)
-        precondition(afterSplit == [1: "a", 3: "b", 4: "c", 5: "e"])
-        precondition(WindowLayout.renumberedShortcuts(afterSplit, from: split, to: layout) == shortcuts)
-        // A shortcut on a zone that merges away is dropped when its number would now snap to another zone;
-        // one beyond the layout keeps its number unless a moved shortcut needs it.
-        precondition(WindowLayout.renumberedShortcuts([2: "n", 4: "c"], from: split, to: layout) == [3: "c"])
-        precondition(WindowLayout.renumberedShortcuts([3: "c", 4: "x"], from: layout, to: split) == [4: "c"])
-        // Round trip on a two-zone layout with ⌃⌥1–3 set: 3 belongs to larger layouts, lands on the new
-        // zone after the split, and comes back unchanged after the merge.
-        let halves = WindowLayout.halves
-        guard case .success(let three) = halves.splitting("right", side: .right, newKey: "n", splitID: "s",
-                                                          in: CGRect(x: 0, y: 0, width: 3008, height: 1604))
-        else { preconditionFailure() }
-        let set = [1: "a", 2: "b", 3: "c"]
-        let moved = WindowLayout.renumberedShortcuts(set, from: halves, to: three)
-        precondition(moved == set)
-        precondition(WindowLayout.renumberedShortcuts(moved, from: three, to: three.mergingPartner(of: "n")!.layout) == set)
-        // Splitting the left zone of the halves moves ⌃⌥2 to the right zone's new number.
-        guard case .success(let leftSplit) = halves.splitting("left", side: .right, newKey: "n", splitID: "s",
-                                                              in: CGRect(x: 0, y: 0, width: 3008, height: 1604))
-        else { preconditionFailure() }
-        precondition(WindowLayout.renumberedShortcuts([1: "a", 2: "b"], from: halves, to: leftSplit) == [1: "a", 3: "b"])
+        precondition(split.root.pairSplit(of: "new") == "s" && split.root.pairSplit(of: "left") == "s")
+        precondition(layout.root.pairSplit(of: "left") == nil)   // its neighbour is two zones
+        let merged = split.combining(divider: "s")!
+        precondition(merged.kept == "left" && merged.removed == ["new"] && merged.layout == layout)
     }
 
     static func checkTabStrip() {
@@ -2386,6 +3170,11 @@ struct CoreChecks {
     static func checkPointerResize() {
         let frame = CGRect(x: 100, y: 100, width: 600, height: 300)
         // Thirds decide the edges; the middle resizes from the bottom-right corner.
+        // One that keeps a size of its own stays at the edges that weren't dragged.
+        precondition(PointerResize(start: CGPoint(x: 110, y: 110), frame: frame).frame(of: CGSize(width: 300, height: 200))
+            == CGRect(x: frame.maxX - 300, y: frame.maxY - 200, width: 300, height: 200))
+        precondition(PointerResize(start: CGPoint(x: 690, y: 390), frame: frame).frame(of: CGSize(width: 300, height: 200))
+            == CGRect(x: frame.minX, y: frame.minY, width: 300, height: 200))
         precondition(PointerResize(start: CGPoint(x: 110, y: 110), frame: frame).edges == [.left, .top])
         precondition(PointerResize(start: CGPoint(x: 690, y: 390), frame: frame).edges == [.right, .bottom])
         precondition(PointerResize(start: CGPoint(x: 400, y: 120), frame: frame).edges == [.top])
@@ -2406,40 +3195,59 @@ struct CoreChecks {
     }
 
     static func checkPillPosition() {
-        // A zone's pill area (insets already applied), y up as in AppKit; the pill's top is at bounds.maxY.
-        let bounds = CGRect(x: 636, y: 6, width: 1158, height: 1093)
-        let size = CGSize(width: 115, height: 27)
-        func frame(_ placement: StackPillPlacement, in area: CGRect = bounds) -> CGRect {
-            StackPillPlacement.frame(size: size, near: placement.center(in: area), dock: placement.dock, in: area)
+        // y up, as in AppKit: the top of a zone is its maxY. A flat pill of `flat`, and an upright one of `upright`.
+        let zone = CGRect(x: 629, y: 0, width: 1172, height: 1107), room = StackPillPlacement.room(in: zone)
+        let flat = CGSize(width: 115, height: 27), upright = CGSize(width: 38, height: 130)
+        func frame(_ placement: StackPillPlacement, in zone: CGRect = zone, moving: CGPoint? = nil) -> CGRect {
+            placement.frame(size: placement.dock == nil ? flat : upright, dock: placement.dock, moving: moving,
+                            in: StackPillPlacement.room(in: zone))
         }
-        let left = frame(StackPillPlacement(position: .left))
-        let center = frame(StackPillPlacement(position: .center))
-        let right = frame(StackPillPlacement(position: .right))
-        precondition(left.minX == bounds.minX && left.maxY == bounds.maxY)
-        precondition(center.midX == bounds.midX && center.maxY == bounds.maxY)
-        precondition(right.maxX == bounds.maxX && right.maxY == bounds.maxY)
-        precondition(StackPillPlacement().position == .center)
+        // In the middle of the top, or upright halfway down a side, 7 pt away from it.
+        precondition(StackPillPlacement().position == .center && StackPillPlacement().dock == nil)
+        let center = frame(StackPillPlacement()), left = frame(StackPillPlacement(position: .left)), right = frame(StackPillPlacement(position: .right))
+        precondition(center.size == flat && center.midX == zone.midX && center.maxY == zone.maxY - 7)
+        precondition(left.size == upright && left.minX == zone.minX + 7 && left.midY == zone.midY)
+        precondition(right.size == upright && right.maxX == zone.maxX - 7 && right.midY == zone.midY)
 
-        // A zone narrower than the pill: every position fills the zone from its left edge, never past it.
-        let narrow = CGRect(x: 100, y: 6, width: 80, height: 500)
-        for position in StackPillPlacement.Position.allCases {
-            let f = frame(StackPillPlacement(position: position), in: narrow)
-            precondition(f.minX == narrow.minX && f.width == narrow.width && f.maxY == narrow.maxY)
+        // Any offset, in any zone: that far from the top or the side, as long as there is room, and never outside the zone.
+        for zone in [zone, CGRect(x: -900, y: 300, width: 220, height: 160), CGRect(x: 40, y: 40, width: 60, height: 60), CGRect(x: 0, y: 0, width: 3440, height: 120)] {
+            for offset in stride(from: StackPillPlacement.offsets.lowerBound, through: StackPillPlacement.offsets.upperBound, by: 1) {
+                for position in StackPillPlacement.Position.allCases {
+                    let pill = frame(StackPillPlacement(position: position, offset: offset), in: zone)
+                    precondition(zone.contains(pill), "\(position) \(offset) \(pill) \(zone)")
+                    let away = position == .center ? zone.maxY - pill.maxY : position == .left ? pill.minX - zone.minX : zone.maxX - pill.maxX
+                    let most = position == .center ? zone.height - pill.height : zone.width - pill.width
+                    precondition(abs(away - min(offset, most - StackPillPlacement.border)) < 0.001 || away == offset, "\(position) \(offset) \(away)")
+                    precondition(position == .center ? abs(pill.midX - zone.midX) < 0.001 : abs(pill.midY - zone.midY) < 0.001)
+                }
+            }
         }
-        // Just wider than the pill: left and right stay inside.
-        let snug = CGRect(x: 100, y: 6, width: 130, height: 500)
-        precondition(frame(StackPillPlacement(position: .left), in: snug).minX == 100)
-        precondition(frame(StackPillPlacement(position: .right), in: snug).maxX == 230)
 
-        // A drag wins until the setting changes; the same setting again keeps it.
-        var placement = StackPillPlacement(position: .center)
-        placement.remember(CGPoint(x: bounds.minX + 300, y: bounds.minY + 400), in: bounds)
+        // Dragged along the top it stays where it was let go, whatever the offset. At a side, only its distance follows.
+        var placement = StackPillPlacement(offset: 40)
+        let spot = CGPoint(x: room.minX + 300, y: room.minY + 400)
+        precondition(frame(placement, moving: spot).midX == spot.x && frame(placement, moving: spot).midY == spot.y)
+        placement.remember(spot, in: room)
+        precondition(abs(frame(placement).midX - spot.x) < 0.001 && abs(frame(placement).midY - spot.y) < 0.001)
+        let dragged = frame(placement)
+        placement.offset = 12
+        precondition(frame(placement) == dragged)
         placement.dock = .left
-        let dragged = placement.anchor
-        precondition(placement.apply(.center) == false && placement.anchor == dragged && placement.dock == .left)
-        precondition(placement.apply(.right) == true)
-        precondition(placement.anchor == CGPoint(x: 1, y: 1) && placement.dock == nil && placement.position == .right)
-        precondition(frame(placement).maxX == bounds.maxX)
+        precondition(frame(placement).minX == zone.minX + 12 && abs(frame(placement).midY - spot.y) < 0.001)
+        placement.offset = 60
+        precondition(frame(placement).minX == zone.minX + 60 && abs(frame(placement).midY - spot.y) < 0.001)
+        // The same setting again keeps it, another one moves it there. The offset stays.
+        precondition(placement.apply(.center) == false && placement.dock == .left && placement.isDragged)
+        precondition(placement.apply(.right) == true && placement.dock == .right && !placement.isDragged && placement.position == .right)
+        precondition(frame(placement).maxX == zone.maxX - 60 && frame(placement).midY == zone.midY)
+        precondition(placement.apply(.center) == true && placement.dock == nil && frame(placement).maxY == zone.maxY - 60)
+        // A larger pill (it opens under the pointer) stays at the same edge.
+        for (position, size) in [(StackPillPlacement.Position.center, CGSize(width: 480, height: 34)), (.left, CGSize(width: 138, height: 160)), (.right, CGSize(width: 138, height: 160))] {
+            let small = frame(StackPillPlacement(position: position, offset: 25)), large = StackPillPlacement(position: position, offset: 25).frame(size: size, dock: position.side, in: room)
+            precondition(position == .center ? large.maxY == small.maxY && large.midX == small.midX : large.midY == small.midY)
+            precondition(position != .left || large.minX == small.minX)
+            precondition(position != .right || large.maxX == small.maxX)
+        }
     }
 
     static func checkStackPill() {
@@ -2453,14 +3261,14 @@ struct CoreChecks {
         let bounds = CGRect(x: -480, y: 40, width: 480, height: 650)
         let size = CGSize(width: 150, height: 96)
         var placement = StackPillPlacement()
-        let top = StackPillPlacement.frame(size: size, near: placement.center(in: bounds), in: bounds)
+        let top = placement.frame(size: size, in: bounds)
         precondition(top.midX == bounds.midX && top.maxY == bounds.maxY)
         let target = CGPoint(x: -155, y: 314)
         placement.remember(target, in: bounds)
         let center = placement.center(in: bounds)
         precondition(abs(center.x - target.x) < 0.001 && abs(center.y - target.y) < 0.001)
-        let left = StackPillPlacement.frame(size: size, near: center, dock: .left, in: bounds)
-        let right = StackPillPlacement.frame(size: size, near: center, dock: .right, in: bounds)
+        let left = placement.frame(size: size, dock: .left, in: bounds)
+        let right = placement.frame(size: size, dock: .right, in: bounds)
         precondition(left.minX == bounds.minX && right.maxX == bounds.maxX)
         precondition(left.midY == right.midY && abs(left.midY - target.y) < 0.001)
         var captured = false
@@ -2476,7 +3284,7 @@ struct CoreChecks {
         let nearVerticalCenter = CGPoint(x: bounds.minX, y: bounds.midY + 8)
         precondition(StackPillPlacement.magnetizeCenter(nearVerticalCenter, in: bounds, dock: .left, captured: &captured)
                      == CGPoint(x: bounds.minX, y: bounds.midY) && captured)
-        let oversized = StackPillPlacement.frame(size: CGSize(width: 700, height: 900), near: center, in: bounds)
+        let oversized = placement.frame(size: CGSize(width: 700, height: 900), in: bounds)
         precondition(oversized == bounds)
         let nearby = CGPoint(x: right.minX - 10, y: right.midY)
         precondition(!StackPillPlacement.hoverBounds(right, expanded: false).contains(nearby))
@@ -2526,8 +3334,7 @@ struct CoreChecks {
         stacks.place(neighbor, in: single, frame: layout.region(single, in: bounds)!.frame)
         precondition(stacks.members(in: right.id).map(\.id) == [first, second])
         precondition(stacks.members(in: single).map(\.id) == [neighbor])
-        precondition(WindowLayout.halves.destination(for: right.id, on: other.id, from: layout)
-                     == ZoneID(display: other.id, key: "right"))
+        precondition(goal(of: right.id.keys, from: layout, to: .halves) == ["right"])
     }
 
     static func checkDrag() {
@@ -2552,6 +3359,19 @@ struct CoreChecks {
         precondition(!drag.hasMoved(window: unzoomed, pointer: CGPoint(x: 440, y: 195)))
         let corner = TitleBarDrag(start: CGPoint(x: frame.minX + 3, y: frame.minY + 2), frame: frame)
         precondition(!corner.hasMoved(window: unzoomed, pointer: CGPoint(x: 202, y: 172)))
+        // A slow app gives it another size on the way: it still counts as dragged, but not where it was, and not by its top edge.
+        let wider = CGSize(width: 700, height: 700)
+        precondition(drag.hasMoved(window: CGRect(origin: CGPoint(x: 0, y: 125), size: wider), pointer: CGPoint(x: 150, y: 150)))
+        precondition(!drag.hasMoved(window: CGRect(origin: frame.origin, size: wider), pointer: CGPoint(x: 150, y: 150)))
+        // A press that slips a little on a window that stands still, and a pull at its corner or its upper edge, are no drag.
+        precondition(!drag.hasMoved(window: CGRect(origin: frame.origin, size: wider), pointer: CGPoint(x: drag.start.x + 7, y: drag.start.y + 2)))
+        let nearCorner = TitleBarDrag(start: CGPoint(x: frame.minX + 14, y: frame.minY + 10), frame: frame)
+        precondition(!nearCorner.hasMoved(window: CGRect(x: frame.minX + 15, y: frame.minY + 18, width: frame.width - 15, height: frame.height - 18),
+                                          pointer: CGPoint(x: frame.minX + 29, y: frame.minY + 28)))
+        precondition(!TitleBarDrag(start: CGPoint(x: -150, y: 46), frame: frame)
+            .hasMoved(window: CGRect(x: -300, y: 9, width: 400, height: 730), pointer: CGPoint(x: -150, y: 16)))
+        let topEdge = TitleBarDrag(start: CGPoint(x: -150, y: 41), frame: frame)
+        precondition(!topEdge.hasMoved(window: CGRect(x: -300, y: 9, width: 400, height: 730), pointer: CGPoint(x: -150, y: 11)))
         let restored = drag.restoredFrame(size: CGSize(width: 600, height: 500),
                                           at: CGPoint(x: 150, y: 150), in: usable)
         precondition(restored == CGRect(x: -75, y: 125, width: 600, height: 500))
@@ -2604,10 +3424,13 @@ struct CoreChecks {
         for layout in [WindowLayout.halves, .wideRight] {
             let region = layout.region(screen, in: usable)!
             precondition(region.frame == usable && region.id == screen)
-            // A layout change keeps it (reflow's destination), and display recovery moves it to the same key.
-            precondition(layout.destination(for: screen, on: display, from: .halves) == screen)
-            precondition(layout.destination(for: screen, on: "D2", from: layout) == .screen("D2"))
         }
+        // A layout change leaves it alone.
+        var kept = WindowStacks(), away: [WindowID: ZoneID] = [:]
+        let maximized = WindowID()
+        kept.place(maximized, in: screen, frame: usable)
+        kept.change(on: display, from: .halves, to: .fullScreen, of: display, returns: &away)
+        precondition(kept.zone(of: maximized) == screen)
 
         // Frame matching: the usable area, give or take a few points, or the space below the tab bar strip.
         precondition(MaximizedStacks.fillsScreen(usable, usable: usable))

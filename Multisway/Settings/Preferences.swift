@@ -7,7 +7,7 @@ import SwiftUI
 enum StackAppearance {
     static let sizeKey = "stackPillSize"
     static let opacityKey = "stackPillOpacity"
-    static let sizeRange = 0.8...1.35
+    static let sizeRange = 0.6...1.35
     static let opacityRange = 0.0...1.0
     static let defaultOpacity = 0.85
     /// The tab bar has its own opacity (`tabBarOpacityKey`). Before it had, the tab bar was this much more
@@ -76,17 +76,27 @@ enum StackBackground: String, CaseIterable {
         }
     }
 
-    /// How strongly the background colour covers it at an Opacity setting (0...1). At 0 glass and blur are bare. At 1
-    /// glass is strongly tinted but still clearly glass, and the blur is as dense as a menu. Only the plain one becomes
-    /// solid, and it keeps a trace of colour at 0. `underGlass`: the colour lies under the glass, which takes some of it
-    /// away again, so there is more of it.
+    /// How strongly the background colour covers it at an Opacity setting (0...1). At 0 the blur is bare, and glass has a
+    /// little colour where it is clear, for titles over a window of the other kind (white ones over a white page). At 1 glass is strongly
+    /// tinted but still clearly glass, and the blur is as dense as a menu. Only the plain one becomes solid, and it keeps a
+    /// trace of colour at 0. `underGlass`: the colour lies under the glass, which takes some of it away again, so there is
+    /// more of it.
     func tint(opacity: Double, underGlass: Bool) -> Double {
         switch self {
-        case .glass: underGlass ? 0.88 * opacity * (2 - opacity) : 0.76 * opacity
+        case .glass: (underGlass ? 0.88 * opacity * (2 - opacity) : 0.76 * opacity) + 0.25 * Self.clarity(opacity: opacity)
         case .frosted: 0.92 * opacity
         case .plain: 0.2 + 0.8 * opacity
         }
     }
+
+    /// How much of Liquid Glass is macOS's clear kind at an Opacity setting (0...1): most of it at 0, and none from half on,
+    /// where it is regular glass alone. All clear, the text of a window behind would be as sharp as the titles.
+    static func clarity(opacity: Double) -> Double {
+        let share = min(max(opacity / 0.5, 0), 1)
+        return clearest * (1 - share * share * (3 - 2 * share))
+    }
+
+    static let clearest = 0.7
 }
 
 enum AppAppearance: String, CaseIterable {
@@ -178,12 +188,23 @@ enum CloseButtonsPreference {
     }
 }
 
-/// Where a pill sits along the top of its zone until it is dragged. Changing it moves every pill there.
+/// Where a pill sits in its zone until it is dragged: at the top, or upright at a side. Changing it moves every pill there.
 enum PillPositionPreference {
     static let key = "pillPosition"
 
     static var current: StackPillPlacement.Position {
         UserDefaults.standard.string(forKey: key).flatMap(StackPillPlacement.Position.init(rawValue:)) ?? .center
+    }
+}
+
+/// How far a pill keeps from the top of its zone, or from the side it stands at, in points.
+enum PillOffsetPreference {
+    static let key = "pillOffset"
+    static let range = Double(StackPillPlacement.offsets.lowerBound)...Double(StackPillPlacement.offsets.upperBound)
+    static let standard = Double(StackPillPlacement.border)
+
+    static var current: CGFloat {
+        CGFloat(StackAppearance.limit(UserDefaults.standard.object(forKey: key) as? Double ?? standard, to: range))
     }
 }
 
@@ -204,6 +225,9 @@ extension StackPillPlacement.Position {
         case .right: "Right"
         }
     }
+
+    /// As the pill's place in its zone: the middle of its top, or upright at a side.
+    var placeLabel: String { self == .center ? "Top" : label }
 
     var alignment: Alignment {
         switch self {
@@ -242,12 +266,11 @@ enum RestoreSizePreference {
     }
 }
 
-/// Shows a pill over every stack that is on top in its zone, not only the stack being used.
-/// Costs a light check of the window list a little more than once a second while it is on.
+/// Shows a pill over every stack that is on top in its zone, not only over the one being used. On by default.
 enum AlwaysShowPillsPreference {
     static let key = "showPillsForUnfocusedStacks"
 
-    static var enabled: Bool { UserDefaults.standard.bool(forKey: key) }
+    static var enabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
 }
 
 /// Pill (a floating pill near the top of the zone) or Tab bar (a strip of tabs along the top of the

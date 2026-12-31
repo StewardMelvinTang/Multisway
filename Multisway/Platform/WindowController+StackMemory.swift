@@ -20,6 +20,11 @@ extension WindowController {
         stackSaveScheduled = true
         queue.asyncAfter(deadline: .now() + 1.5) {
             self.stackSaveScheduled = false
+            // It asks every stacked window. While one is resized the apps are busy, and the drag would wait for each of them.
+            if ProcessInfo.processInfo.systemUptime - self.lastLinkedResize < 0.5 || self.pointerResize != nil {
+                self.scheduleStackSave()
+                return
+            }
             self.saveStacks()
         }
     }
@@ -63,7 +68,7 @@ extension WindowController {
             for member in members {
                 guard let window = self.windows[member.id] else { continue }
                 _ = AXUIElementSetMessagingTimeout(window.element, 0.05)
-                let frame = readFrame(of: window, timeout: 0.05) ?? member.frame
+                let frame = appWork.has(key(window)) ? member.frame : readFrame(of: window, timeout: 0.05) ?? member.frame
                 candidates.append(onScreen.filter { $0.pid == window.pid && $0.frame.matchesWindowFrame(frame) }.map(\.number))
                 slots.append((result.count, saved.count))
                 if member.id == selected { selectedIndex = saved.count }
@@ -213,12 +218,17 @@ extension WindowController {
                     restored.insert(f)
                     continue
                 }
-                var frame = open.frame
+                var frame = open.frame, isSlow = false
                 if !StackFrames.isPlaced(open.frame, zone: region.frame) {
-                    // Placed once; an app that sizes in steps lands at the zone's corner at its own size.
-                    let placed = place(window, from: open.frame, at: target, rollback: false) ?? readFrame(of: window)
-                    guard let placed, StackFrames.isPlaced(placed, zone: region.frame) else { continue }
-                    frame = placed
+                    // Placed once. An app that sizes in steps lands at the zone's corner at its own size, and one that is slow
+                    // (many are, right after login) gets there later.
+                    if let placed = place(window, from: open.frame, at: target) ?? readFrame(of: window),
+                       StackFrames.isPlaced(placed, zone: region.frame) {
+                        frame = placed
+                    } else {
+                        guard displaysAreCurrent, canMove(window) else { continue }
+                        isSlow = true
+                    }
                 }
                 if windows[id] == nil {
                     windows[id] = window
@@ -226,6 +236,9 @@ extension WindowController {
                 }
                 stacks.place(id, in: zone, frame: frame, restoreSize: savedWindow.restoreSize)
                 pendingRecovery.remove(id)
+                if isSlow {
+                    follow(id, to: target, room: target, from: open.frame.size, in: zone, zoneFrame: region.frame, on: display, minimumOnly: true)
+                }
                 order.append(id)
                 if stack.selected == flat[f].index { selected = id }
                 restored.insert(f)

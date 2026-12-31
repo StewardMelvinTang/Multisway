@@ -2,7 +2,7 @@ import AppKit
 import Carbon
 import SwiftUI
 
-// Status menu construction: window actions, Layout menu and menu-item symbols.
+// The menu bar menu, its Layout menu and the symbols of menu items.
 extension MultiswayApp {
     /// Template image for a menu item: a custom glyph from Assets.xcassets (`ms.*`) or an SF Symbol.
     static func menuSymbol(_ name: String) -> NSImage? {
@@ -13,12 +13,93 @@ extension MultiswayApp {
         return image
     }
 
-    @discardableResult
-    func addMenuItem(_ title: String, _ action: Selector?, key: String = "") -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+    /// The menu from top to bottom. Built anew each time it opens, because it begins with the window in use.
+    func rebuildMenu() {
+        menu.removeAllItems()
+        let displays = WindowDisplay.connected
+        let display = displays.first { $0.id == menuWindow?.display } ?? displays.first
+
+        // Grey without a window, so the menu keeps its shape and still shows the shortcuts.
+        menu.addItem(.sectionHeader(title: "Snap This Window"))
+        var commands = display.map { zoneItems(on: $0.id, withShortcuts: true) } ?? []
+        commands.append(commandItem(.maximize, image: LayoutThumbnail.image(of: WindowLayout.fullScreen.zones[0])))
+        let others = displays.filter { $0.id != display?.id }
+        if !others.isEmpty {
+            let zones = NSMenu()
+            zones.appearance = menu.appearance
+            for other in others {
+                zones.addItem(.sectionHeader(title: WindowDisplay.name(of: other.id)))
+                for item in zoneItems(on: other.id, withShortcuts: false) {
+                    item.keepImage()
+                    zones.addItem(item)
+                }
+            }
+            commands.append(menuItem("Other Display", image: LayoutThumbnail.image(ofSymbol: "display"), submenu: zones))
+        }
+        for item in commands {
+            item.keepImage()
+            item.isEnabled = menuWindow != nil
+            menu.addItem(item)
+        }
+
+        if menuWindow?.isStacked == true {
+            menu.addItem(.separator())
+            menu.addItem(.sectionHeader(title: "Stack"))
+            menu.addItem(commandItem(.next, image: Self.menuSymbol("ms.stack.switch")))
+            menu.addItem(commandItem(.previous, image: Self.menuSymbol("ms.stack.switch")))
+            menu.addItem(commandItem(.restore, image: Self.menuSymbol("rectangle.portrait.and.arrow.right")))
+        }
+
+        menu.addItem(.separator())
+        menu.addItem(menuItem("Layout", image: Self.menuSymbol("rectangle.split.3x1"), submenu: layoutMenu))
+        menu.addItem(menuItem("Workspaces", image: Self.menuSymbol("rectangle.stack.badge.person.crop"), submenu: workspaceMenu))
+        menu.addItem(.separator())
+        // While macOS doesn't allow Multisway to arrange windows, a line says so and leads to the Permissions page.
+        // Otherwise it says why the last command did nothing.
+        let access = WindowAccess.current
+        if let message = access == .all ? lastWindowMessage : PermissionText.current.menuTitle(access) {
+            let line = menuItem(message, #selector(showPermissions))
+            line.isEnabled = access != .all
+            menu.addItem(line)
+        }
+        if SoftwareUpdate.shared.hasFoundUpdate {
+            let update = menuItem("Update Available…", #selector(SoftwareUpdate.checkForUpdates(_:)))
+            update.target = SoftwareUpdate.shared
+            update.isEnabled = SoftwareUpdate.shared.canCheckForUpdates
+            menu.addItem(update)
+        }
+        let settings = menuItem("Settings…", #selector(showSettings)), quit = menuItem("Quit Multisway", #selector(quit))
+        settings.keyEquivalent = ","
+        quit.keyEquivalent = "q"
+        menu.addItem(settings)
+        menu.addItem(quit)
+    }
+
+    private func menuItem(_ title: String, _ action: Selector? = nil, image: NSImage? = nil, submenu: NSMenu? = nil) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
         item.target = self
-        menu.addItem(item)
+        item.image = image
+        item.submenu = submenu
         return item
+    }
+
+    private func commandItem(_ action: HotKeyAction, image: NSImage?) -> NSMenuItem {
+        let item = menuItem(action.title, #selector(windowAction(_:)), image: image)
+        item.tag = Int(action.id)
+        show(settings.working(action), beside: item)
+        return item
+    }
+
+    /// The zones of a display's layout by name, each with a picture of where it is. A shortcut means the zone on the
+    /// display the window is on, so the zones of other displays have none.
+    private func zoneItems(on display: String, withShortcuts: Bool) -> [NSMenuItem] {
+        let layout = displayLayouts.layout(for: display)
+        return layout.zones.enumerated().map { index, zone in
+            let item = menuItem(zone.title, #selector(snapToZone(_:)), image: LayoutThumbnail.image(of: zone))
+            item.representedObject = ZoneID(display: display, key: zone.id)
+            if withShortcuts { show(settings.working(.snapZone(index + 1)), beside: item) }
+            return item
+        }
     }
 
     @objc func windowAction(_ item: NSMenuItem) {
@@ -26,129 +107,44 @@ extension MultiswayApp {
         handle(action, fromMenu: true)
     }
 
-    func buildMoveMenu() -> NSMenu {
-        let move = NSMenu(title: "Move Window")
-        let symbols: [HotKeyAction: String] = [
-            .move(.left): "arrow.left", .move(.right): "arrow.right", .move(.up): "arrow.up", .move(.down): "arrow.down",
-            .maximize: "arrow.up.left.and.arrow.down.right", .restore: "arrow.down.right.and.arrow.up.left",
+    @objc func snapToZone(_ item: NSMenuItem) {
+        guard let zone = item.representedObject as? ZoneID else { return }
+        perform(.sendTo(zone), fromMenu: true)
+    }
+
+    /// Shows a global shortcut beside its item (only for printable keys, which menus can display).
+    private func show(_ combo: KeyCombo?, beside item: NSMenuItem) {
+        guard let combo else { return }
+        // Arrows, Return and Delete have their own key-equivalent characters.
+        let special: [UInt32: String] = [
+            UInt32(kVK_LeftArrow): String(UnicodeScalar(NSLeftArrowFunctionKey)!),
+            UInt32(kVK_RightArrow): String(UnicodeScalar(NSRightArrowFunctionKey)!),
+            UInt32(kVK_UpArrow): String(UnicodeScalar(NSUpArrowFunctionKey)!),
+            UInt32(kVK_DownArrow): String(UnicodeScalar(NSDownArrowFunctionKey)!),
+            UInt32(kVK_Return): "\r", UInt32(kVK_Delete): "\u{8}",
         ]
-        for action in [HotKeyAction.move(.left), .move(.right), .move(.up), .move(.down)] {
-            let item = NSMenuItem(title: action.title, action: #selector(windowAction(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = Int(action.id)
-            item.image = symbols[action].flatMap(Self.menuSymbol)
-            move.addItem(item)
+        let key: String
+        if let named = special[combo.keyCode] {
+            key = named
+        } else if let last = combo.displayString.last.map(String.init), last.count == 1,
+                  last.unicodeScalars.allSatisfy({ $0.isASCII && $0.properties.isAlphabetic || CharacterSet.decimalDigits.contains($0) }) {
+            key = last.lowercased()
+        } else {
+            return
         }
-        move.addItem(.separator())
-        for action in [HotKeyAction.maximize, .restore] {
-            let item = NSMenuItem(title: action.title, action: #selector(windowAction(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = Int(action.id)
-            item.image = symbols[action].flatMap(Self.menuSymbol)
-            move.addItem(item)
-        }
-        return move
-    }
-
-    /// Lists every zone that holds windows, so the focused window can join one of them.
-    func rebuildSendToStackMenu() {
-        sendToStackMenu.removeAllItems()
-        sendToStackMenu.appearance = menu.appearance
-        let several = WindowDisplay.connected.count > 1
-        let names = Dictionary(uniqueKeysWithValues: WindowDisplay.connected.map { ($0.id, WindowDisplay.name(of: $0.id)) })
-        for (index, summary) in stackSummaries.enumerated() where names[summary.zone.display] != nil {
-            let place = several ? "\(summary.title) · \(names[summary.zone.display] ?? "")" : summary.title
-            let count = summary.count == 1 ? "1 window" : "\(summary.count) windows"
-            let item = NSMenuItem(title: "\(place) — \(count)", action: #selector(sendToStack(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = index
-            sendToStackMenu.addItem(item)
-        }
-        if sendToStackMenu.items.isEmpty {
-            let empty = NSMenuItem(title: "No windows are snapped yet", action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            sendToStackMenu.addItem(empty)
-        }
-    }
-
-    @objc func sendToStack(_ item: NSMenuItem) {
-        guard stackSummaries.indices.contains(item.tag) else { return }
-        perform(.sendTo(stackSummaries[item.tag].zone), fromMenu: true)
-    }
-
-    /// Shows each item's global shortcut beside it (only for printable keys, which menus can display).
-    func refreshShortcutHints() {
-        func apply(_ combo: KeyCombo?, to item: NSMenuItem) {
-            item.keyEquivalent = ""
-            item.keyEquivalentModifierMask = []
-            guard let combo else { return }
-            // Arrows, Return and Delete have their own key-equivalent characters.
-            let special: [UInt32: String] = [
-                UInt32(kVK_LeftArrow): String(UnicodeScalar(NSLeftArrowFunctionKey)!),
-                UInt32(kVK_RightArrow): String(UnicodeScalar(NSRightArrowFunctionKey)!),
-                UInt32(kVK_UpArrow): String(UnicodeScalar(NSUpArrowFunctionKey)!),
-                UInt32(kVK_DownArrow): String(UnicodeScalar(NSDownArrowFunctionKey)!),
-                UInt32(kVK_Return): "\r", UInt32(kVK_Delete): "\u{8}",
-            ]
-            let key: String
-            if let named = special[combo.keyCode] {
-                key = named
-            } else if let last = combo.displayString.last.map(String.init), last.count == 1,
-                      last.unicodeScalars.allSatisfy({ $0.isASCII && $0.properties.isAlphabetic || CharacterSet.decimalDigits.contains($0) }) {
-                key = last.lowercased()
-            } else {
-                return
-            }
-            var mask: NSEvent.ModifierFlags = []
-            if combo.modifiers & UInt32(Carbon.controlKey) != 0 { mask.insert(.control) }
-            if combo.modifiers & UInt32(Carbon.optionKey) != 0 { mask.insert(.option) }
-            if combo.modifiers & UInt32(Carbon.shiftKey) != 0 { mask.insert(.shift) }
-            if combo.modifiers & UInt32(Carbon.cmdKey) != 0 { mask.insert(.command) }
-            item.keyEquivalent = key
-            item.keyEquivalentModifierMask = mask
-        }
-        func visit(_ items: [NSMenuItem]) {
-            for item in items {
-                if item.action == #selector(windowAction(_:)) {
-                    apply(HotKeyAction(id: UInt32(item.tag)).flatMap(settings.combo(for:)), to: item)
-                }
-                if let submenu = item.submenu, submenu !== layoutMenu, submenu !== workspaceMenu { visit(submenu.items) }
-            }
-        }
-        visit(menu.items)
-        for item in snapItems {
-            apply(settings.combo(for: .snapZone(item.tag + 1)), to: item)
-        }
+        var mask: NSEvent.ModifierFlags = []
+        if combo.modifiers & UInt32(Carbon.controlKey) != 0 { mask.insert(.control) }
+        if combo.modifiers & UInt32(Carbon.optionKey) != 0 { mask.insert(.option) }
+        if combo.modifiers & UInt32(Carbon.shiftKey) != 0 { mask.insert(.shift) }
+        if combo.modifiers & UInt32(Carbon.cmdKey) != 0 { mask.insert(.command) }
+        item.keyEquivalent = key
+        item.keyEquivalentModifierMask = mask
+        // It is this key on every keyboard. By itself AppKit shows another one where a number takes Shift.
+        item.allowsAutomaticKeyEquivalentLocalization = false
     }
 
     func rebuildLayoutMenus() {
-        for item in snapItems { menu.removeItem(item) }
-        let assigned = displayLayouts
-        let displays = WindowDisplay.connected
-        let layoutsOnScreen = displays.map { assigned.layout(for: $0.id) }
-        let selected = selectedLayout
-        let zones = selected.zones
-        let uniform = layoutsOnScreen.allSatisfy { $0.id == selected.id && $0.zones.map(\.title) == zones.map(\.title) }
-        let count = layoutsOnScreen.map { $0.zones.count }.max() ?? zones.count
-        snapItems = (0..<count).map { index in
-            let title: String
-            if uniform, zones.indices.contains(index) {
-                let zone = zones[index]
-                if zones.count == 1 {
-                    title = "Snap to Full Zone"
-                } else {
-                    title = zones.count == 2 && ["Left", "Right"].contains(zone.title)
-                        ? "Snap \(zone.title)" : "Snap to Zone \(index + 1) · \(zone.title)"
-                }
-            } else {
-                title = "Snap to Zone \(index + 1)"
-            }
-            let item = NSMenuItem(title: title, action: #selector(snapToZone(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = index
-            menu.insertItem(item, at: index)
-            return item
-        }
+        let displays = WindowDisplay.connected, shown = layoutMenuDisplay, selected = layout(on: shown)
         layoutMenu.removeAllItems()
         if displays.count > 1 {
             let item = NSMenuItem(title: "Display", action: nil, keyEquivalent: "")
@@ -159,7 +155,7 @@ extension MultiswayApp {
                 let choice = NSMenuItem(title: "\(index + 1). \(label)", action: #selector(chooseDisplay(_:)), keyEquivalent: "")
                 choice.target = self
                 choice.representedObject = display.id
-                choice.state = display.id == layoutDisplay ? .on : .off
+                choice.state = display.id == shown ? .on : .off
                 displayMenu.addItem(choice)
             }
             item.submenu = displayMenu
@@ -173,6 +169,7 @@ extension MultiswayApp {
             item.representedObject = layout.id
             item.state = layout.id == selected.id ? .on : .off
             item.image = LayoutThumbnail.image(for: layout.id == selected.id ? selected : layout)
+            item.keepImage()
             layoutMenu.addItem(item)
         }
         for layout in all where LayoutLibrary.isPreset(layout.id) { add(layout) }
@@ -183,14 +180,28 @@ extension MultiswayApp {
             custom.forEach(add)
         }
         settingsModel.layouts = all
-        settingsModel.currentLayoutID = selected.id
+        settingsModel.currentLayoutID = selectedLayout.id
         settingsModel.displays = displayChoices
         settingsModel.displayID = layoutDisplay ?? ""
-        settingsModel.screenLayouts = layoutsOnScreen.map { ScreenLayout(name: $0.name, zoneCount: $0.zones.count) }
+        settingsModel.zoneNames = displays.map { displayLayouts.layout(for: $0.id).zones.map(\.title) }
         layoutMenu.addItem(.separator())
-        let edit = NSMenuItem(title: "Edit Layouts…", action: #selector(showLayoutEditor), keyEquivalent: "")
+        // What was changed on the desktop goes when a layout is chosen, unless it is kept as one.
+        if !all.contains(selected) {
+            let save = NSMenuItem(title: "Save as New Layout…", action: #selector(saveAsNewLayout), keyEquivalent: "")
+            save.target = self
+            save.image = Self.menuSymbol("square.and.arrow.down")
+            layoutMenu.addItem(save)
+        }
+        let edit = NSMenuItem(title: "Edit Layout…", action: #selector(editMenuLayout), keyEquivalent: "")
         edit.target = self
         edit.image = Self.menuSymbol("rectangle.3.group")
         layoutMenu.addItem(edit)
+    }
+}
+
+private extension NSMenuItem {
+    /// Since macOS 27 a menu hides most pictures. This one stays, because it says more than the name beside it.
+    func keepImage() {
+        if #available(macOS 27, *) { preferredImageVisibility = .visible }
     }
 }

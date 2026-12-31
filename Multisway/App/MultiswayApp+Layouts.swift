@@ -6,15 +6,34 @@ import SwiftUI
 extension MultiswayApp {
     static let layoutLog = Logger(subsystem: "com.multisway.app", category: "Layouts")
 
-    @objc func snapToZone(_ item: NSMenuItem) {
-        perform(.snapSlot(item.tag), fromMenu: true)
+    /// The display in use, for Settings when it opens. An app that takes longer than a moment to say where its window is isn't waited for.
+    func displayInUse() -> String? {
+        let displays = WindowDisplay.connected
+        guard displays.count > 1 else { return displays.first?.id }
+        let window = windows.captureMenuTarget(UUID(), pid: externalPID, displays: displays) { _ in }
+        return MenuDisplay.inUse(window: window?.display, pointer: pointerDisplay, among: displays.map(\.id))
     }
 
+    private var pointerDisplay: String? {
+        WindowDisplay.connected.first { $0.bounds.contains(WindowDisplay.pointer) }?.id
+    }
+
+    /// The menu opens, or an app that took a while has said by now where its window is. Settings and the layout editor stay as they are.
+    func updateLayoutMenuDisplay() {
+        let before = layoutMenuDisplay
+        menuDisplay.open(window: menuWindow?.display, pointer: pointerDisplay, among: WindowDisplay.connected.map(\.id),
+                         at: ProcessInfo.processInfo.systemUptime)
+        if layoutMenuDisplay != before { rebuildLayoutMenus() }
+    }
+
+    /// A display picked in the Layout menu.
     @objc func chooseDisplay(_ item: NSMenuItem) {
-        selectLayoutDisplay(item.representedObject as? String)
+        guard let id = item.representedObject as? String else { return }
+        menuDisplay.pick(id, at: ProcessInfo.processInfo.systemUptime)
+        rebuildLayoutMenus()
     }
 
-    /// Chooses which display the Layout menu, Settings and the layout editor act on.
+    /// Chooses which display Settings and the layout editor act on.
     func selectLayoutDisplay(_ id: String?) {
         layoutDisplayID = id
         rebuildLayoutMenus()
@@ -27,7 +46,7 @@ extension MultiswayApp {
 
     @objc func changeLayout(_ item: NSMenuItem) {
         guard let id = item.representedObject as? String else { return }
-        chooseLayout(id)
+        chooseLayout(id, on: layoutMenuDisplay)
     }
 
     func applyLayout() {
@@ -39,15 +58,13 @@ extension MultiswayApp {
         if AccessibilityPermission.isGranted { perform(.layout) }
     }
 
-    /// After a divider drag (a desktop grip or a window's own edge): save the layouts, and re-place the
-    /// windows of other displays that use the dragged layout.
+    /// After a divider drag (a desktop grip or a window's own edge): save the layouts.
     func finishLayoutDrag() {
         // Windows the drag couldn't resize (slow, out of rotation, waiting) are fitted to the new zones.
         windows.fitDragCatchUp()
-        if layoutSavePending { persistLayouts() }
-        if layoutReflowPending {
-            layoutReflowPending = false
-            if AccessibilityPermission.isGranted { perform(.layout) }
+        if layoutSavePending {
+            persistLayouts()
+            rebuildLayoutMenus()
         }
     }
 
@@ -59,7 +76,7 @@ extension MultiswayApp {
             UserDefaults.standard.set(data, forKey: layoutKey)
             layoutSavePending = false
         }
-        if let data = try? JSONEncoder().encode(adjustedPresets) {
+        if let data = try? JSONEncoder().encode(adjustedLayouts) {
             UserDefaults.standard.set(data, forKey: adjustedKey)
         }
     }
@@ -67,12 +84,17 @@ extension MultiswayApp {
     /// Applies everything the layout editor changed: edited or new layouts, deletions, the layout
     /// chosen for `display`, and the per-zone shortcuts.
     func applyEditor(_ result: LayoutEditorResult, display: String) {
-        let touched = Set(result.changed.map(\.id)).union(result.deleted)
+        var changed = result.changed
+        // A change made on the desktop before is in what the editor showed, so Save keeps it too.
+        if result.selected == layout(on: display).id, adjustedLayouts[display] != nil, !changed.contains(where: { $0.id == result.selected }) {
+            changed.append(layout(on: display))
+        }
+        let touched = Set(changed.map(\.id)).union(result.deleted)
         for id in result.deleted { layouts.remove(id) }
-        for layout in result.changed where layout.isValid { layouts.update(layout, select: false) }
-        // Live per-display adjustments of a preset are superseded by its new definition.
-        for (id, adjusted) in adjustedPresets where touched.contains(adjusted.id) { adjustedPresets[id] = nil }
-        if result.selected != selectedLayout.id { adjustedPresets[display] = nil }
+        for layout in changed where layout.isValid { layouts.update(layout, select: false) }
+        // What the editor saved counts on every display.
+        for (id, adjusted) in adjustedLayouts where touched.contains(adjusted.id) { adjustedLayouts[id] = nil }
+        if result.selected != layout(on: display).id { adjustedLayouts[display] = nil }
         for (id, layout) in workspaces.assignments where result.deleted.contains(layout) {
             workspaces.assignments[id] = nil
         }
@@ -83,16 +105,37 @@ extension MultiswayApp {
         applyLayout()
     }
 
-    /// Assigns an existing layout to the display being edited (used by Settings and onboarding).
-    func chooseLayout(_ id: String) {
-        guard let display = layoutDisplay, layouts.layouts.contains(where: { $0.id == id }) else { return }
-        guard id != selectedLayout.id || adjustedPresets[display] != nil else { return }
-        adjustedPresets[display] = nil
+    /// Gives a display (the one Settings shows, unless another is named) a layout as it was saved, also its own one again after a
+    /// change on the desktop.
+    func chooseLayout(_ id: String, on display: String? = nil) {
+        guard let display = display ?? layoutDisplay, layouts.layouts.contains(where: { $0.id == id }) else { return }
+        guard id != layout(on: display).id || adjustedLayouts[display] != nil else { return }
+        adjustedLayouts[display] = nil
         workspaces.assignments[display] = id
         applyLayout()
     }
 
-    @objc func showLayoutEditor() {
+    /// Save as New Layout… in the menu: keeps the layout as it was changed on the desktop, under a name of its own.
+    @objc func saveAsNewLayout() {
+        guard let display = layoutMenuDisplay else { return }
+        askForName("Save as New Layout", explanation: "Keeps the zones as they are on this display now.", placeholder: "Layout Name",
+                   isFree: { [weak self] in self?.layouts.nameAvailable($0) == true }) { [weak self] name in
+            guard let self else { return }
+            let layout = WindowLayout(id: UUID().uuidString, name: name, root: self.displayLayouts.layout(for: display).root)
+            self.layouts.update(layout, select: false)
+            self.adjustedLayouts[display] = nil
+            self.workspaces.assignments[display] = layout.id
+            self.applyLayout()
+        }
+    }
+
+    /// Edit Layout… in the menu bar: for the display the menu is about. An editor that is open comes to the front as it is.
+    @objc func editMenuLayout() {
+        if layoutEditor == nil { selectLayoutDisplay(layoutMenuDisplay) }
+        showLayoutEditor()
+    }
+
+    func showLayoutEditor() {
         if let layoutEditor {
             layoutEditor.makeKeyAndOrderFront(nil)
             return
@@ -112,7 +155,7 @@ extension MultiswayApp {
         drag.cancel()
         pointerMove.cancel()
         pointerResize.cancel()
-        let templates = layouts.layouts.map { $0.id == adjustedPresets[id]?.id ? selectedLayout : $0 }
+        let templates = layouts.layouts.map { $0.id == adjustedLayouts[id]?.id ? selectedLayout : $0 }
         let usable = WindowDisplay.appKitFrame(display.usableBounds)
         let canvas = CGRect(x: usable.minX - screen.frame.minX, y: screen.frame.maxY - usable.maxY,
                             width: usable.width, height: usable.height)
@@ -170,18 +213,13 @@ extension MultiswayApp {
 
     func acceptLinkedLayout(previous: DisplayLayouts, proposed: DisplayLayouts, display: String,
                                     changed: WindowLayout) {
-        guard displayLayouts == previous else { return }
-        // A divider dragged on the desktop changes the layout itself, as the zone editor would: a
-        // built-in layout becomes customized (Reset to Default in the editor brings the original back).
-        // It is saved when the drag ends (`finishLayoutDrag`) and survives a relaunch.
-        layouts.update(changed, select: false)
-        adjustedPresets[display] = nil
-        layoutSavePending = true
-        // Another display using the same layout has new zones too; its windows follow when the drag ends.
-        let current = displayLayouts
-        if WindowDisplay.connected.contains(where: { $0.id != display && current.layout(for: $0.id).id == changed.id }) {
-            layoutReflowPending = true
+        guard displayLayouts.layout(for: display) == previous.layout(for: display) else {
+            Self.layoutLog.notice("A step of a divider drag wasn't taken: the display has another layout by now")
+            return
         }
+        adjustedLayouts[display] = changed
+        // Saved when the drag ends (`finishLayoutDrag`).
+        layoutSavePending = true
         // The tab bars and pills follow the zones during the drag; the refresh when it ends (blocked while a
         // divider is dragged) reads the stacks again.
         stackBar.follow(displayLayouts, displays: WindowDisplay.connected)
@@ -190,11 +228,11 @@ extension MultiswayApp {
     }
 }
 
-// Split a window out of its stack, and merge back (right-click on a tab). The split is a real layout
-// change, as a divider drag is: the window's zone keeps its key for the left or upper half, the new
-// half gets a new key, the layout is saved at once, and zone shortcuts move with their zones.
+// Split a window out of its stack, and merge back (right-click on a tab). Like a divider drag, this changes the
+// layout of that display (`adjustedLayouts`): the window's zone keeps its key for the left or upper half, and the
+// new half gets a new key.
 extension MultiswayApp {
-    /// The right-click menu of a tab: Split Right, Split Below, Merge with … Zone.
+    /// The right-click menu of a tab: Split Right, Split Below, Merge Zones.
     func showTabMenu(for id: WindowID, in zone: ZoneID, view: NSView, at point: NSPoint) {
         // Asked for twice before the first answer came: only the last one opens.
         let request = UUID()
@@ -213,10 +251,9 @@ extension MultiswayApp {
                 item.toolTip = availability.problems[side]
                 menu.addItem(item)
             }
-            if let direction = availability.merge {
+            if availability.canMerge {
                 menu.addItem(.separator())
-                let item = NSMenuItem(title: "Merge with \(direction) Zone", action: #selector(self.tabMenuMerge(_:)),
-                                      keyEquivalent: "")
+                let item = NSMenuItem(title: "Merge Zones", action: #selector(self.tabMenuMerge(_:)), keyEquivalent: "")
                 item.target = self
                 item.representedObject = TabMenuChoice(id: id, zone: zone, side: nil)
                 item.image = Self.menuSymbol("rectangle")
@@ -229,7 +266,7 @@ extension MultiswayApp {
             close.image = Self.menuSymbol("xmark")
             menu.addItem(close)
             menu.addItem(.separator())
-            let edit = NSMenuItem(title: "Edit Zones…", action: #selector(self.editZonesFromMenu(_:)), keyEquivalent: "")
+            let edit = NSMenuItem(title: "Edit Layout…", action: #selector(self.editZonesFromMenu(_:)), keyEquivalent: "")
             edit.target = self
             edit.representedObject = zone.display
             edit.image = Self.menuSymbol("rectangle.split.3x1")
@@ -261,8 +298,8 @@ extension MultiswayApp {
         }
     }
 
-    /// Edit Zones… in a tab's or a divider's menu: the layout editor for that display's layout, as the
-    /// menu bar's Edit Layouts… opens it.
+    /// Edit Layout… in a tab's or a divider's menu: the layout editor for that display's layout, as the
+    /// menu bar's opens it.
     @objc func editZonesFromMenu(_ item: NSMenuItem) {
         guard let display = item.representedObject as? String else { return }
         // Let the menu finish closing before the editor takes the screen.
@@ -294,14 +331,14 @@ extension MultiswayApp {
             lastWindowMessage = problem.reason
             NSSound.beep()
         case .success(let split):
-            commitLayoutChange(from: current, to: split, display: zone.display)
+            commitLayoutChange(to: split, display: zone.display)
             windows.splitOut(id, from: zone, into: ZoneID(display: zone.display, key: newKey), layout: displayLayouts,
                              displays: WindowDisplay.connected)
         }
     }
 
-    /// Merges the zone with the other half of its split (Merge on a tab): the same as combining the
-    /// zones of the divider between them.
+    /// Merges the zone with the other half of its split (Merge Zones on a tab): the same as on the divider
+    /// between them.
     func mergeZone(_ zone: ZoneID) {
         guard zone.keys.count == 1, let key = zone.keys.first,
               let divider = displayLayouts.layout(for: zone.display).root.pairSplit(of: key) else {
@@ -311,9 +348,8 @@ extension MultiswayApp {
         combineZones(display: zone.display, divider: divider)
     }
 
-    /// Combines every zone on both sides of a divider into one (right-click on its grip, or Merge on a
-    /// tab). The layout changes like a divider drag (a built-in layout becomes customized), zone shortcuts
-    /// move with their zones, and the windows of all those zones become one stack in the remaining zone.
+    /// Combines every zone on both sides of a divider into one (Merge Zones on its grip or on a
+    /// tab). The windows of all those zones become one stack in the remaining zone.
     func combineZones(display: String, divider: String) {
         let current = displayLayouts.layout(for: display)
         let busy = [dividers.isDragging ? "a divider is being dragged" : nil,
@@ -323,30 +359,28 @@ extension MultiswayApp {
             Self.layoutLog.notice("Merge: divider \(divider.prefix(8), privacy: .public) not combined: \(busy.isEmpty ? "no such divider in this display's layout" : busy.joined(separator: ", "), privacy: .public)")
             return
         }
-        commitLayoutChange(from: current, to: combined.layout, display: display)
+        commitLayoutChange(to: combined.layout, display: display)
         guard AccessibilityPermission.isGranted else { return }
         windows.combineZones([combined.kept] + combined.removed, on: display, layout: displayLayouts,
                              displays: WindowDisplay.connected)
     }
 
-    /// The right-click menu of a divider's grip: Combine Zones (or Combine 3 Zones when one side holds two).
+    /// The right-click menu of a divider's grip: Merge Zones.
     func showDividerMenu(display: String, divider: String, view: NSView, at point: NSPoint) {
-        guard let combined = displayLayouts.layout(for: display).combining(divider: divider) else { return }
-        let count = combined.removed.count + 1
+        guard displayLayouts.layout(for: display).combining(divider: divider) != nil else { return }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let item = NSMenuItem(title: count == 2 ? "Combine Zones" : "Combine \(count) Zones",
-                              action: #selector(dividerMenuCombine(_:)), keyEquivalent: "")
+        let item = NSMenuItem(title: "Merge Zones", action: #selector(dividerMenuCombine(_:)), keyEquivalent: "")
         item.target = self
         item.representedObject = [display, divider]
         item.image = Self.menuSymbol("rectangle")
         let busy = dividers.isDragging || pointerMove.isMoving || pointerResize.isResizing
         item.isEnabled = !busy
         item.toolTip = busy ? "Finish moving or resizing first." :
-            "Merges the zones on both sides of this divider into one; their windows share one stack."
+            "The zones on both sides become one, and their windows one stack."
         menu.addItem(item)
         menu.addItem(.separator())
-        let edit = NSMenuItem(title: "Edit Zones…", action: #selector(editZonesFromMenu(_:)), keyEquivalent: "")
+        let edit = NSMenuItem(title: "Edit Layout…", action: #selector(editZonesFromMenu(_:)), keyEquivalent: "")
         edit.target = self
         edit.representedObject = display
         edit.image = Self.menuSymbol("rectangle.split.3x1")
@@ -368,24 +402,10 @@ extension MultiswayApp {
         combineZones(display: parts[0], divider: parts[1])
     }
 
-    /// Writes a layout changed from the tabs into the library (a built-in layout becomes customized),
-    /// moves the zone shortcuts along with their zones, and saves.
-    private func commitLayoutChange(from old: WindowLayout, to new: WindowLayout, display: String) {
+    private func commitLayoutChange(to new: WindowLayout, display: String) {
         dividers.hide()
         preview.clear()
-        layouts.update(new, select: false)
-        adjustedPresets[display] = nil
-        let shortcuts = WindowLayout.renumberedShortcuts(settings.zones, from: old, to: new)
-        #if DEBUG
-        if DebugSnapshots.persistenceDisabled {
-            // A scripted test reports the shortcut move instead of saving it.
-            print("SHORTCUTS \(shortcuts.keys.sorted()) from \(settings.zones.keys.sorted())"); fflush(stdout)
-            persistLayouts()
-            rebuildLayoutMenus()
-            return
-        }
-        #endif
-        settings.replaceZones(shortcuts)
+        adjustedLayouts[display] = new
         persistLayouts()
         rebuildLayoutMenus()
     }

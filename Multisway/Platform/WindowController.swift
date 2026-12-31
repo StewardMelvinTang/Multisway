@@ -85,7 +85,7 @@ extension WindowDisplay {
 
 /// A window's identity for `LastNormalFrames`: its process and Accessibility element (compared with `CFEqual`),
 /// never its title.
-struct WindowKey: Hashable, @unchecked Sendable {
+struct WindowKey: AppWindow, @unchecked Sendable {
     let pid: pid_t
     let element: AXUIElement
 
@@ -103,11 +103,12 @@ struct StackChoice: Identifiable, Equatable, Sendable {
     let pid: pid_t
 }
 
-/// A stack as the menu lists it, without reading any window titles.
-struct StackSummary: Equatable, Sendable {
-    let zone: ZoneID
-    let title: String
-    let count: Int
+/// What the menu shows of the window its commands are for.
+struct MenuWindow: Equatable, Sendable {
+    /// The display it is on. Nil while its app hasn't said.
+    var display: String?
+    /// It shares its zone with other windows.
+    var isStacked = false
 }
 
 struct StackSnapshot: Equatable, Sendable {
@@ -177,6 +178,8 @@ final class WindowController: @unchecked Sendable {
         let number: CGWindowID
         let pid: pid_t
         let gesture: TitleBarDrag
+        /// Where the button came up. Nil while it is down, and for a drag that was cancelled.
+        var released: CGPoint?
     }
 
     enum NativeDrag {
@@ -186,12 +189,18 @@ final class WindowController: @unchecked Sendable {
     struct EdgeResize {
         let token: UUID
         let revision: Int
-        let id: WindowID
+        let motionRevision: Int
+        /// Where the edge was pressed.
+        let start: CGPoint
+        var id: WindowID
         let zone: ZoneID
         let edge: WindowLayout.SharedEdge
         let original: CGRect
         let number: CGWindowID
         let layoutID: String
+        /// False while it is only likely that `id` is the window grabbed: several of its app lay at that frame.
+        var isCertain: Bool
+        var questions = 0
         var lastAttempt: CGRect?
         var hasResized = false
     }
@@ -239,9 +248,9 @@ final class WindowController: @unchecked Sendable {
     var sizeLimits: [WindowID: SizeLimit] = [:]
     /// Windows the user just dragged (title bar, move keys): only these can leave a stack by moving.
     var movedByUser: Set<WindowID> = []
-    /// When each member was last fitted to its zone by a refit, so a window that stays off its frame (an
-    /// app with a minimum taller than the zone) is asked again only after `refitCooldown`.
-    var lastRefit: [WindowID: TimeInterval] = [:]
+    /// When each member last kept a size of its own, and what its zone had for it then: a window that stays off its frame
+    /// (an app with a minimum taller than the zone) is asked for the same again only after `refitCooldown`.
+    var lastRefit: [WindowID: (time: TimeInterval, room: CGRect)] = [:]
     /// A zone frame a window didn't take after `placeConfirmed`'s wait, and the frame it kept: it isn't
     /// asked again (by a refit, or before it is chosen) until one of the two changes.
     var refusals: [WindowID: (target: CGRect, kept: CGRect)] = [:]
@@ -250,16 +259,19 @@ final class WindowController: @unchecked Sendable {
     /// When a window was last fitted again because it reached past the usable area (an app that reverts
     /// its size does that again and again): at most `overflowRetries` times in `refitCooldown`.
     var overflowRefits: [WindowID: [TimeInterval]] = [:]
-    /// A display recovery's reflow stopped part way for a newer display change: some members took frames
-    /// for displays that are gone while `settledDisplays` still holds the ones before. The next recovery
-    /// places every window instead of only those whose display changed.
+    /// A reflow stopped part way, for a newer display change or a newer layout: some members took their new frames
+    /// and others didn't, and `settledDisplays` may still hold the displays before. The next one places every window
+    /// instead of only those whose display changed.
     var reflowInterrupted = false
     /// Where a window was before Multisway first moved it, for Restore.
     var restoreFrames: [WindowID: CGRect] = [:]
     /// Unsnapped windows that were maximized, with the frame to return to (most recent last).
     var maximizeReturns: [(window: Window, frame: CGRect)] = []
-    /// Members of a whole-screen stack that were maximized out of a zone, with that zone: Maximize / Return to
-    /// Zone (⌃⌥↩) takes them back there, and un-maximizing one back onto its zone rejoins that zone's stack.
+    /// Windows Multisway maximized that don't fill the screen exactly, because their apps size in steps (a terminal's rows): the
+    /// frame each one got, and the usable area that was for.
+    var nearlyFull: [WindowKey: (frame: CGRect, usable: CGRect)] = [:]
+    /// Members of a whole-screen stack that were maximized out of a zone, with that zone: ⌃⌥↩ takes them back
+    /// there, and un-maximizing one back onto its zone rejoins that zone's stack.
     var zoneReturns: [WindowID: ZoneID] = [:]
     /// The app in front, watched for windows that get maximized (Stack maximized windows), even when it has no
     /// stacked window: its observer stays while it is in front.
@@ -279,8 +291,6 @@ final class WindowController: @unchecked Sendable {
     /// Windows the user dragged out of a zone (most recent last), with that zone and when: a merge that takes
     /// in that zone brings one still lying inside the merged zone back into its stack (`StackFrames.rejoinsMerge`).
     var draggedOut: [(window: Window, zone: ZoneID, at: TimeInterval)] = []
-    /// Lets the app list stacks in its menu without asking the worker queue. Set once at launch.
-    var stacksSummary: (@MainActor @Sendable ([StackSummary]) -> Void)?
     /// Each stack's selected window, sent as soon as it changes so the tabs' highlight moves at once,
     /// before the slower refresh that reads window titles. Set once at launch.
     var selectionsChanged: (@MainActor @Sendable ([ZoneID: WindowID]) -> Void)?
@@ -314,9 +324,8 @@ final class WindowController: @unchecked Sendable {
     var stackStyle = StackStylePreference.current
     /// Member count per zone at the last `notifyStackChanged`, to notice a zone going 1 ↔ 2 windows.
     var stackCounts: [ZoneID: Int] = [:]
-    /// Zones whose windows should be re-placed for the current style and member count.
-    var refitZones: Set<ZoneID> = []
-    var refitScheduled = false
+    /// The zones whose windows are to be fitted to them, when that is, and for which state of the displays (`scheduleRefit`).
+    var refits: [ZoneID: (due: DispatchTime, revision: Int)] = [:]
     /// Saved stacks whose windows weren't open yet at launch, looked for until `pendingSavedUntil`.
     var pendingSaved: [SavedStack] = []
     var pendingSavedUntil = 0.0
@@ -331,11 +340,30 @@ final class WindowController: @unchecked Sendable {
     var screenLocked = false
     /// A resize from anywhere in progress (hold keys + right-button drag).
     var pointerResize: PointerResizeTarget?
-    /// Frames written and read back by the last step of a drag, so the next step need not read them again.
-    var verifiedFrames: [WindowID: (frame: CGRect, time: TimeInterval)] = [:]
-    /// Multisway's last write to each window's frame, and the last size it asked for: a smaller frame soon
-    /// after, or at that size, is the window's answer, not something else making it smaller.
-    var ownWrites: [WindowID: (time: TimeInterval, size: CGSize?)] = [:]
+    /// What has to wait for an app, each app's on a queue of its own.
+    let appWork = AppWork<WindowKey> { window in
+        let began = ProcessInfo.processInfo.systemUptime, patience = 0.25
+        return switch WindowController.frame(of: window.element, timeout: Float(patience)) {
+        case .frame(let frame): .frame(frame)
+        // Waited for in vain: its app is busy.
+        case .unavailable where ProcessInfo.processInfo.systemUptime - began >= patience * 0.9: .none
+        case .unavailable, .closed, .parked: .gone
+        }
+    }
+    /// The frame each window was to get last through that (`resize`, `send`), as long as nobody else has moved it or looked where it is since.
+    var askedFrames: [WindowKey: CGRect] = [:]
+    /// The titles the tabs showed last, for windows whose app is at work and would keep everyone waiting for an answer.
+    var titles: [WindowID: String] = [:]
+    /// When Multisway last moved or resized each window, and the sizes it asked for lately: a smaller frame soon
+    /// after, or at one of those sizes, is the window's answer, not something else making it smaller. Noted by the queue that moves
+    /// or resizes the window, right before its app gets to know (`sendSize`).
+    let ownWrites = OSAllocatedUnfairLock(initialState: [WindowKey: AskedSizes]())
+    /// Members seen clearly smaller than their zone, at which size and since when (`staysSmall`).
+    var shrunk: [WindowID: (size: CGSize, since: TimeInterval)] = [:]
+    /// Windows that weren't at their new frame right after they were asked for it (`follow`).
+    var following: [WindowKey: FollowedWindow] = [:] { didSet { noteLayoutPace() } }
+    /// The apps whose windows were moved lately: whether they would glide, and don't for now (`stopGliding`).
+    let gliding = OSAllocatedUnfairLock(initialState: GlidingApps())
     /// Stacked windows that are minimized, whose app is hidden, or that closed: while they also wait to be
     /// placed again (`pendingRecovery`), they show no tab and leave no room for the strip (`shownMembers`).
     /// A window that is only slow, or reads as closed while the screen is locked, is not in here.
@@ -343,8 +371,12 @@ final class WindowController: @unchecked Sendable {
     /// Members a divider drag left for later: hidden ones, and shown ones that hadn't grown yet. The next
     /// refit (when the drag ends) fits them wherever they are, not only when they are still in their zone.
     var dragCatchUp: Set<WindowID> = []
-    /// The window in front of each zone during a divider drag, watched for a size it won't go below.
+    /// The window in front of each zone during a divider drag, watched for a size it won't go below, and the smallest sizes that has shown.
     var dragWatches: [WindowID: DragSizeWatch] = [:]
+    var dragMinimums: [WindowID: CGSize] = [:]
+    /// For the log: how the drag of a line goes, and how the layout chosen last does.
+    var dragPace = DragPace()
+    var layoutPace: LayoutPace?
     /// The windows in front during the last divider drag, checked once when it ends; and that divider.
     var dragFront: Set<WindowID> = []
     /// Each one's watch as the drag left it: the check when the drag ends goes on from what the drag saw (a
@@ -357,6 +389,13 @@ final class WindowController: @unchecked Sendable {
     /// Counts divider drag steps as they are asked for, before they reach `queue`: the fitting after a drag
     /// (`refitStacks`) stops waiting for a slow window as soon as this changes, so a new drag never waits behind it.
     let dragStepRequests = OSAllocatedUnfairLock(initialState: 0)
+    /// Counts layouts as they are chosen, before they reach `queue`: only the newest one places windows (`reflow`).
+    let layoutRequests = OSAllocatedUnfairLock(initialState: 0)
+    struct LayoutRequest {
+        let number: Int
+        /// When the user chose it, for the log.
+        let time: TimeInterval
+    }
     /// Called when the divider is moved back after a drag so a window fits: the app takes the layout and saves it.
     var dividerSettled: (@MainActor @Sendable (DisplayLayouts, DisplayLayouts, String, WindowLayout) -> Void)?
     /// How many times the fit after a drag has waited for a slow window.
@@ -393,15 +432,12 @@ final class WindowController: @unchecked Sendable {
         scheduleRefitForCountChanges()
         scheduleStackSave()
         let seams = resizeSeams()
-        let summaries = stackSummaries()
-        let publish = stacksSummary
         let selections = currentSelections()
         let publishSelections = selectionsChanged
         DispatchQueue.main.async {
             publishSelections?(selections)
             self.seamsChanged(seams)
             self.stackChanged()
-            publish?(summaries)
         }
     }
 
@@ -430,8 +466,8 @@ final class WindowController: @unchecked Sendable {
     /// (`considerSiblingFocus`). `settled`: that has been waited for, or doesn't apply.
     @discardableResult
     func selectFocusedWindow(_ window: Window, source: String, settled: Bool = false) -> Bool {
-        guard let id = id(for: window), let zone = stacks.zone(of: id), stacks.member(id)?.isResized == false,
-              stacks.selectedWindow(in: zone) != id else { return false }
+        guard let id = id(for: window), let zone = stacks.zone(of: id), stacks.member(id)?.isResized == false else { return false }
+        guard stacks.selectedWindow(in: zone) != id else { stacks.use(id); return false }
         let now = ProcessInfo.processInfo.systemUptime
         if !settled, let intent = focusIntent(for: window.pid, at: now) {
             switch intent.verdict(pid: window.pid, window: id, frame: stacks.member(id)?.frame, at: now) {
@@ -533,20 +569,6 @@ final class WindowController: @unchecked Sendable {
         }
     }
 
-    /// Every zone that holds at least one window, with its title and member count. No Accessibility calls.
-    func stackSummaries() -> [StackSummary] {
-        stacks.occupiedZones.compactMap { zone in
-            let count = stacks.members(in: zone).count
-            guard count > 0 else { return nil }
-            let title = settledLayouts.flatMap { layouts in
-                settledDisplays.first { $0.id == zone.display }.flatMap {
-                    layouts.layout(for: zone.display).region(zone, in: $0.usableBounds)?.title
-                }
-            } ?? "Zone"
-            return StackSummary(zone: zone, title: title, count: count)
-        }
-    }
-
     func resizeSeams() -> [ZoneResizeSeam] {
         guard displaysAreReady, let settledLayouts else { return [] }
         return settledDisplays.flatMap { display -> [ZoneResizeSeam] in
@@ -605,9 +627,17 @@ final class WindowController: @unchecked Sendable {
         }
     }
 
+    /// Reads the stacks for the tab bars. Right after a layout was chosen the windows in front aren't where their stacks have them, and a stack that
+    /// isn't found on the screen would lose its tab bar for a moment.
+    private func readStacks(_ read: @escaping @Sendable () -> Void) {
+        queue.async {
+            if self.frontsAreUnderWay { self.queue.asyncAfter(deadline: .now() + 0.02) { self.readStacks(read) } } else { read() }
+        }
+    }
+
     func activeStack(pid: pid_t?, layout: DisplayLayouts, displays: [WindowDisplay],
                      completion: @escaping @MainActor @Sendable (StackSnapshot?) -> Void) {
-        queue.async {
+        readStacks {
             var snapshot: StackSnapshot?
             if self.displaysAreReady, let pid, self.windows.values.contains(where: { $0.pid == pid }),
                self.permissionAvailable(),
@@ -629,7 +659,7 @@ final class WindowController: @unchecked Sendable {
     /// - Parameter onScreenOnly: leave out stacks none of whose windows is on screen.
     func visibleStacks(layout: DisplayLayouts, displays: [WindowDisplay], onScreenOnly: Bool = false,
                        completion: @escaping @MainActor @Sendable ([StackSnapshot]) -> Void) {
-        queue.async {
+        readStacks {
             var snapshots: [StackSnapshot] = []
             if self.displaysAreReady, self.permissionAvailable() {
                 let shown = onScreenOnly ? self.onScreenStackZones(layout: layout, displays: displays) : nil
@@ -649,7 +679,7 @@ final class WindowController: @unchecked Sendable {
     /// The zones whose stack has a window on screen (on this Space, not minimized or hidden). Reads only
     /// the window list (no Accessibility calls).
     func stacksOnScreen(completion: @escaping @MainActor @Sendable (Set<ZoneID>) -> Void) {
-        queue.async {
+        readStacks {
             var zones: Set<ZoneID> = []
             if self.displaysAreReady, let layout = self.settledLayouts {
                 zones = self.onScreenStackZones(layout: layout, displays: self.settledDisplays)
@@ -688,14 +718,21 @@ final class WindowController: @unchecked Sendable {
                 now < guardian.until && windows[matching.first?.id ?? WindowID()]?.pid == guardian.pid
                     && matching.first?.id != guardian.focused
             } ?? false
-            if matching.count == 1, stacks.selectedWindow(in: zone) != matching[0].id, !comingForward,
+            // The selection isn't at its place yet, so it isn't recognized here. It is in front all the same. When it isn't seen at all
+            // and the one in front is of the same app, that may be the selection itself.
+            let selected = stacks.selectedWindow(in: zone)
+            let isMoving = selected.flatMap { windows[$0] }.map { window in
+                following[key(window)] != nil || window.pid == front.pid && members.contains { $0.id == selected }
+                    && !onScreen.contains { isMember($0).contains { $0.id == selected } }
+            } ?? false
+            if matching.count == 1, stacks.selectedWindow(in: zone) != matching[0].id, !comingForward, !isMoving,
                settling[zone] == nil, dragTarget == nil, nativeDrag == nil {
                 log.notice("Exposure: the front window of \(zone.keys.joined(separator: "+"), privacy: .public) is pid \(front.pid, privacy: .public)'s; marking it selected")
                 if let previous = stacks.selectedWindow(in: zone) {
                     exposureAdoptions[zone] = StackCover.Adoption(previous: previous, adopted: matching[0].id, pid: front.pid,
                                                                   at: ProcessInfo.processInfo.systemUptime)
                 }
-                stacks.select(matching[0].id, in: zone)
+                stacks.mark(matching[0].id, in: zone)
                 selectionMoved = true
             }
         }
@@ -705,7 +742,7 @@ final class WindowController: @unchecked Sendable {
     /// For each stack, the window its tabs are ordered just above (`StackCover.tabAnchor`). Reads only the
     /// window list.
     func tabAnchors(completion: @escaping @MainActor @Sendable ([ZoneID: StackCover.TabAnchor]) -> Void) {
-        queue.async {
+        readStacks {
             let anchors = self.tabAnchors()
             DispatchQueue.main.async { completion(anchors) }
         }
@@ -731,10 +768,28 @@ final class WindowController: @unchecked Sendable {
         return anchors
     }
 
-    func captureMenuTarget(_ token: UUID, pid: pid_t?) {
+    /// Keeps the focused window for the commands of the menu that is about to open, and tells the menu about it (nil: there
+    /// is none). An app that takes longer than a moment to answer doesn't hold the menu up: `completion` gets the answer too.
+    func captureMenuTarget(_ token: UUID, pid: pid_t?, displays: [WindowDisplay],
+                           completion: @escaping @MainActor @Sendable (MenuWindow?) -> Void) -> MenuWindow? {
+        let answer = OSAllocatedUnfairLock<MenuWindow?>(initialState: MenuWindow()), answered = DispatchSemaphore(value: 0)
         queue.async {
-            self.menuTarget = (token, self.permissionAvailable() ? self.focusedWindow(pid: pid) : nil)
+            let focused = self.permissionAvailable() ? self.focusedWindow(pid: pid) : nil
+            self.menuTarget = (token, focused)
+            let window = focused.map { self.menuWindow($0, displays: displays) }
+            answer.withLock { $0 = window }
+            answered.signal()
+            MainLoop.run { completion(window) }
         }
+        _ = answered.wait(timeout: .now() + .milliseconds(100))
+        return answer.withLock { $0 }
+    }
+
+    private func menuWindow(_ window: Window, displays: [WindowDisplay]) -> MenuWindow {
+        var shown = MenuWindow()
+        if case .frame(let frame) = frame(of: window) { shown.display = display(for: frame, in: displays)?.id }
+        if let id = id(for: window), let zone = stacks.zone(of: id) { shown.isStacked = shownMembers(in: zone, including: id).count >= 2 }
+        return shown
     }
 
     func perform(_ command: WindowCommand, pid: pid_t?, menuToken: UUID?,
@@ -744,6 +799,9 @@ final class WindowController: @unchecked Sendable {
             return ($0.revision, $0.inputRevision)
         }
         let started = DispatchTime.now()
+        let request: LayoutRequest? = if case .layout = command {
+            LayoutRequest(number: layoutRequests.withLock { $0 += 1; return $0 }, time: ProcessInfo.processInfo.systemUptime)
+        } else { nil }
         queue.async {
             self.focusGeneration += 1
             self.commandDisplayRevision = revision
@@ -760,7 +818,7 @@ final class WindowController: @unchecked Sendable {
 
             if case .layout = command {
                 self.recoveryGeneration += 1
-                self.reflow(layout, displays: displays, all: true)
+                self.reflow(layout, displays: displays, all: true, request: request)
                 self.retryRecovery(layout, displays: displays, revision: revision)
                 return
             }
@@ -808,7 +866,12 @@ final class WindowController: @unchecked Sendable {
                 return
             }
             _ = self.reconcile(id)
-            // A member out of rotation (somewhere else for now) can be chosen: it comes back to its zone.
+            // A member out of rotation (somewhere else for now) can be chosen: it comes back to its zone, also when that has changed
+            // meanwhile. Not one that is minimized or whose app is hidden (`unshown`).
+            if self.pendingRecovery.contains(id), !self.unshown.contains(id), self.stacks.member(id)?.isResized == true,
+               self.stacks.zone(of: id) == zone, let observed = self.windows[id].flatMap({ self.readFrame(of: $0, timeout: 0.25) }) {
+                self.bringBackToZone(id, from: observed)
+            }
             guard self.stacks.zone(of: id) == zone, !self.pendingRecovery.contains(id),
                   let window = self.windows[id],
                   self.attribute(window.element, kAXMinimizedAttribute, as: Bool.self) != true else {

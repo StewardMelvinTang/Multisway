@@ -39,6 +39,29 @@ struct ZoneID: Hashable, Sendable {
     }
 }
 
+/// A zone, or an area over several, and where it was on the screen (out of 1000 × 1000), in the layout of that time.
+struct ZonePlace: Hashable, Comparable, Sendable {
+    let keys: [String]
+    let frame: CGRect
+
+    /// How far it is on the way from the top left to the bottom right.
+    var position: CGFloat { frame.minX + frame.minY }
+
+    /// How much of the screen it shares with `other`, in percent. Rounded, because halves and thirds never come out even.
+    func share(of other: CGRect) -> CGFloat {
+        let shared = frame.intersection(other)
+        return shared.isNull ? 0 : (shared.width * shared.height / 10_000).rounded()
+    }
+
+    func hash(into hasher: inout Hasher) { hasher.combine(keys) }
+
+    /// By position. Places at the same one always have the same order too.
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        (lhs.position, lhs.frame.minX, lhs.frame.width, lhs.frame.height, lhs.keys.joined())
+            < (rhs.position, rhs.frame.minX, rhs.frame.width, rhs.frame.height, rhs.keys.joined())
+    }
+}
+
 struct SnapRegion: Equatable, Sendable {
     let id: ZoneID
     let frame: CGRect
@@ -107,8 +130,8 @@ indirect enum ZoneNode: Equatable, Codable, Sendable {
             return sides.count == 2 ? between : sides.first.map { $0 ? first : last }
         }
         let names = places.map { place in
-            let words = [word(place, .rows, "Upper", "Middle", "Lower"), word(place, .columns, "Left", "Center", "Right")]
-            return words.allSatisfy { $0 == nil } ? "Full" : words.compactMap { $0 }.joined(separator: " ")
+            let words = [word(place, .rows, "Top", "Middle", "Bottom"), word(place, .columns, "Left", "Center", "Right")]
+            return words.allSatisfy { $0 == nil } ? "Whole Screen" : words.compactMap { $0 }.joined(separator: " ")
         }
         guard Set(names).count < names.count else { return names }
         // Several lie between others, for example in four columns. Their order tells them apart.
@@ -122,7 +145,7 @@ indirect enum ZoneNode: Equatable, Codable, Sendable {
             guard alike.count <= 3, Set(axes).count == 1 else { return "\(name) \(number + 1)" }
             let isFirst = number == 0, isLast = number == alike.count - 1
             guard isFirst || isLast else { return name }
-            return axes[0] == .columns ? "\(name) \(isFirst ? "Left" : "Right")" : "\(isFirst ? "Upper" : "Lower") \(name)"
+            return axes[0] == .columns ? "\(name) \(isFirst ? "Left" : "Right")" : "\(isFirst ? "Top" : "Bottom") \(name)"
         }
     }
 
@@ -179,6 +202,19 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
         let leading: Bool
         /// How far the window's top edge sits below its zone's top edge (the tab bar strip).
         var inset: CGFloat = 0
+
+        /// How far this edge of a window moved while the opposite one stayed. Nil when the window was moved as a whole.
+        func pulled(from original: CGRect, to observed: CGRect) -> CGFloat? {
+            let columns = divider.axis == .columns
+            let first = columns ? observed.minX - original.minX : observed.minY - original.minY
+            let last = columns ? observed.maxX - original.maxX : observed.maxY - original.maxY
+            return abs(leading ? last : first) <= 2 ? (leading ? first : last) : nil
+        }
+
+        /// How far the pointer went in the direction this edge can go.
+        func travel(from start: CGPoint, to pointer: CGPoint) -> CGFloat {
+            divider.axis == .columns ? pointer.x - start.x : pointer.y - start.y
+        }
 
         func fraction(afterResizeFrom original: CGRect, to observed: CGRect) -> Double? {
             let columns = divider.axis == .columns
@@ -388,64 +424,91 @@ struct WindowLayout: Equatable, Codable, Identifiable, Sendable {
         }
     }
 
-    /// - Parameter topInset: how far a window sits below the top of the zone with this key (the tab
-    ///   bar strip); the window's frame is matched, and its top edge grabbed, that far down.
-    func sharedEdge(at point: CGPoint, of frame: CGRect, in bounds: CGRect,
-                    topInset: (String) -> CGFloat = { _ in 0 }) -> SharedEdge? {
-        sharedEdge(at: point, of: frame, in: bounds, spans: [], topInset: { topInset($0[0]) })
-    }
-
-    /// - Parameters:
-    ///   - spans: the zone groups that windows span (two or more keys each). A window that fills one of
-    ///     them can be resized along the dividers its outer edges lie on, like a window in one zone.
-    ///   - topInset: how far a window sits below the top of the zone or span with these keys.
-    func sharedEdge(at point: CGPoint, of frame: CGRect, in bounds: CGRect, spans: [[String]],
-                    topInset: ([String]) -> CGFloat) -> SharedEdge? {
+    /// The divider that goes with the edge grabbed at `point`, for a window at `frame` that belongs to the zones `keys` (one,
+    /// or those it spans). The window's own edge counts, wherever it is: one that was resized without its divider takes
+    /// the divider along from there.
+    /// - Parameter inset: how far a window sits below the top of that zone (the tab bar strip).
+    func sharedEdge(at point: CGPoint, of frame: CGRect, zone keys: [String], in bounds: CGRect, inset: CGFloat = 0) -> SharedEdge? {
         let reach: CGFloat = 8
-        let geometry = geometry(in: bounds)
-        let areas = geometry.zones.map { (keys: [$0.id], frame: $0.frame) } + spans.compactMap { keys in
-            region(ZoneID(display: "", keys: keys), in: bounds).map { (keys: keys, frame: $0.frame) }
+        guard let zone = region(ZoneID(display: "", keys: keys), in: bounds)?.frame else { return nil }
+        func distance(_ edge: SharedEdge) -> CGFloat {
+            let columns = edge.divider.axis == .columns
+            let own = edge.leading ? (columns ? frame.minX : frame.minY) : (columns ? frame.maxX : frame.maxY)
+            return abs((columns ? point.x : point.y) - own)
         }
-        guard let zone = areas.first(where: { area in
-            let inset = topInset(area.keys)
-            return CGRect(x: area.frame.minX, y: area.frame.minY + inset, width: area.frame.width,
-                          height: area.frame.height - inset).matchesWindowFrame(frame)
-                || frame.approximates(CGRect(x: area.frame.minX, y: area.frame.minY + inset, width: area.frame.width,
-                                             height: area.frame.height - inset))
-        }) else { return nil }
-        let inset = topInset(zone.keys)
-        return geometry.dividers.compactMap { divider -> SharedEdge? in
+        return dividers(ending: zone, in: bounds).compactMap { divider, leading -> SharedEdge? in
             let columns = divider.axis == .columns
             let along = columns ? point.y : point.x
-            let across = columns ? point.x : point.y
-            let low = columns ? zone.frame.minY + inset : zone.frame.minX
-            let high = columns ? zone.frame.maxY : zone.frame.maxX
-            let leading = columns ? zone.frame.minX : zone.frame.minY
-            let trailing = columns ? zone.frame.maxX : zone.frame.maxY
-            let span = columns ? divider.bounds.minY...divider.bounds.maxY : divider.bounds.minX...divider.bounds.maxX
-            // The window's own edge: the top one is `inset` below a row divider above the zone.
-            let edge = !columns && divider.coordinate == leading ? divider.coordinate + inset : divider.coordinate
-            guard along > low + reach, along < high - reach, span.contains(along),
-                  abs(across - edge) <= reach,
-                  divider.coordinate == leading || divider.coordinate == trailing else { return nil }
-            let isLeading = divider.coordinate == leading
-            return SharedEdge(divider: divider, leading: isLeading, inset: isLeading && !columns ? inset : 0)
-        }.min { first, second in
-            func distance(_ edge: SharedEdge) -> CGFloat {
-                abs((edge.divider.axis == .columns ? point.x : point.y) - edge.divider.coordinate - edge.inset)
-            }
-            return distance(first) < distance(second)
+            guard along > (columns ? frame.minY : frame.minX) + reach, along < (columns ? frame.maxY : frame.maxX) - reach else { return nil }
+            // A window across several zones can end on two dividers in a row: the one beside the pointer.
+            let place = columns ? min(max(along, zone.minY), zone.maxY) : min(max(along, zone.minX), zone.maxX)
+            guard (columns ? divider.bounds.minY...divider.bounds.maxY : divider.bounds.minX...divider.bounds.maxX).contains(place) else { return nil }
+            let edge = SharedEdge(divider: divider, leading: leading, inset: leading && !columns ? inset : 0)
+            return distance(edge) <= reach ? edge : nil
+        }.min { distance($0) < distance($1) }
+    }
+
+    /// The dividers that go along with a window of the zones `keys` resized from `before` to `after`, and where to: those its
+    /// zone ends on at an edge that moved. None when both opposite edges moved (then it was moved, not resized).
+    /// - Parameter pull: the pull at the window's own edge or corner. Only the edges it took along count.
+    func dividersResized(zone keys: [String], from before: CGRect, to after: CGRect, pull: EdgePull? = nil, in bounds: CGRect,
+                         inset: CGFloat = 0) -> [(divider: String, fraction: Double)] {
+        guard let zone = region(ZoneID(display: "", keys: keys), in: bounds)?.frame else { return [] }
+        return dividers(ending: zone, in: bounds).compactMap { divider, leading in
+            let columns = divider.axis == .columns
+            let first = columns ? after.minX - before.minX : after.minY - before.minY
+            let last = columns ? after.maxX - before.maxX : after.maxY - before.maxY
+            guard abs(leading ? first : last) > 2, abs(leading ? last : first) <= 2 else { return nil }
+            if let pull, !pull.took(leading ? (columns ? .left : .top) : (columns ? .right : .bottom), from: before, to: after) { return nil }
+            let coordinate = leading ? (columns ? after.minX : after.minY - inset) : (columns ? after.maxX : after.maxY)
+            let origin = columns ? divider.bounds.minX : divider.bounds.minY
+            return (divider.id, (coordinate - origin + 0.001) / (columns ? divider.bounds.width : divider.bounds.height))
         }
     }
 
-    func destination(for source: ZoneID, on display: String, from oldLayout: Self?) -> ZoneID {
-        let matching = ZoneID(display: display, keys: source.keys)
-        if region(matching, in: Self.labelBounds) != nil { return matching }
-        if let old = oldLayout?.region(source, in: Self.labelBounds)?.frame,
-           let replacement = zone(at: CGPoint(x: old.midX, y: old.midY), in: Self.labelBounds) {
-            return ZoneID(display: display, key: replacement.id)
+    /// The dividers `zone` ends on, and whether it begins there (`leading`: its left or upper edge).
+    private func dividers(ending zone: CGRect, in bounds: CGRect) -> [(divider: Divider, leading: Bool)] {
+        geometry(in: bounds).dividers.flatMap { divider -> [(divider: Divider, leading: Bool)] in
+            let columns = divider.axis == .columns
+            // Another part of the layout can have a divider at the same height.
+            let beside = columns ? divider.bounds.minY < zone.maxY && divider.bounds.maxY > zone.minY
+                                 : divider.bounds.minX < zone.maxX && divider.bounds.maxX > zone.minX
+            guard beside else { return [] }
+            return [(columns ? zone.minX : zone.minY, true), (columns ? zone.maxX : zone.maxY, false)]
+                .filter { $0.0 == divider.coordinate }.map { (divider, $0.1) }
         }
-        return ZoneID(display: display, key: zones[0].id)
+    }
+
+    /// A zone of this layout, or an area over several, as a place on the screen.
+    func place(of zone: ZoneID) -> ZonePlace? {
+        region(zone, in: Self.labelBounds).map { ZonePlace(keys: zone.keys, frame: $0.frame) }
+    }
+
+    /// Where windows go when this layout takes over, for each of the places they come from.
+    /// - A zone that this layout has too stays that zone. (Built-in layouts share their zones: "left" is left in all of them.)
+    /// - Other windows go to the zone that takes up most of their old place. Of zones that take up the same, it is the one as far
+    ///   on the way from the top left to the bottom right: left becomes top, and right becomes bottom.
+    /// - Two that lay side by side don't share a zone while another one is empty that one of them reaches into.
+    func zones(for places: some Sequence<ZonePlace>) -> [ZonePlace: [String]] {
+        let zones = zones, own = Set(zones.map(\.id))
+        let places = Set(places).sorted()
+        func distance(_ place: ZonePlace, _ zone: Zone) -> CGFloat { abs(place.position - ZonePlace(keys: [zone.id], frame: zone.frame).position) }
+        var result: [ZonePlace: [String]] = [:]
+        for place in places {
+            let best = zones.min { (-place.share(of: $0.frame), distance(place, $0)) < (-place.share(of: $1.frame), distance(place, $1)) }
+            result[place] = own.isSuperset(of: place.keys) ? place.keys : [best!.id]
+        }
+        // One at a time, the shortest way first. The one further on moves, and the other keeps the zone.
+        while true {
+            let taken = Set(result.values.joined())
+            let moves = places.reversed().filter { place in
+                place.keys != result[place] && places.contains { result[$0] == result[place] && $0.share(of: place.frame) == 0 }
+            }.flatMap { place in
+                zones.filter { !taken.contains($0.id) && place.share(of: $0.frame) > 0 }.map { (place: place, zone: $0) }
+            }
+            guard let move = moves.min(by: { distance($0.place, $0.zone) < distance($1.place, $1.zone) }) else { return result }
+            result[move.place] = [move.zone.id]
+        }
     }
 
     var isValid: Bool {
@@ -544,6 +607,10 @@ struct LayoutLibrary: Codable, Sendable {
 
     func isCustomized(_ id: String) -> Bool { overrides[id] != nil }
 
+    func nameAvailable(_ name: String) -> Bool {
+        !name.isEmpty && !layouts.contains { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }
+    }
+
     mutating func update(_ layout: WindowLayout, select: Bool = true) {
         if let preset = WindowLayout.presets.first(where: { $0.id == layout.id }) {
             overrides[layout.id] = layout == preset ? nil : layout
@@ -596,28 +663,41 @@ struct StackPillPlacement {
         return abs(remaining) <= 0.001 ? target : target + remaining
     }
 
-    /// Where a pill sits along the top of its zone until it is dragged (Settings → Window Stacks → Pill →
-    /// Position). Its top gap and side insets are the zone's (`StackPill.pillTopInset`, `pillSideInset`).
+    /// Where a pill sits in its zone until it is dragged (Settings → Window Stacks → Pill → Position): in the middle of
+    /// the top, or upright (docked) halfway down the left or the right side.
     enum Position: String, CaseIterable, Sendable {
         case left, center, right
 
-        var anchorX: CGFloat {
+        var side: ZoneSide? {
             switch self {
-            case .left: 0
-            case .center: 0.5
-            case .right: 1
+            case .left: .left
+            case .center: nil
+            case .right: .right
             }
         }
     }
 
+    /// The narrow border of its zone a pill is never dragged into. What is left is the room it has (`room`).
+    static let border: CGFloat = 7
+    /// The Offset setting: how far a pill keeps from the top of its zone, or from the side it is docked to.
+    static let offsets: ClosedRange<CGFloat> = 0...100
+
+    static func room(in zone: CGRect) -> CGRect { zone.insetBy(dx: border, dy: border) }
+
     /// The setting this placement started from. A drag (`remember`) and a dock win until it changes.
     private(set) var position: Position
-    var anchor: CGPoint
+    var offset: CGFloat
+    /// The pill's middle, as a share of the room it has.
+    private(set) var anchor: CGPoint
+    /// The user has moved it along the top, or away from there.
+    private(set) var isDragged = false
     var dock: ZoneSide?
 
-    init(position: Position = .center) {
+    init(position: Position = .center, offset: CGFloat = border) {
         self.position = position
-        anchor = CGPoint(x: position.anchorX, y: 1)
+        self.offset = offset
+        dock = position.side
+        anchor = CGPoint(x: 0.5, y: position.side == nil ? 1 : 0.5)
     }
 
     /// The Position setting changed: the pill goes to the new spot, forgetting where it was dragged and
@@ -625,29 +705,34 @@ struct StackPillPlacement {
     @discardableResult
     mutating func apply(_ position: Position) -> Bool {
         guard position != self.position else { return false }
-        self = StackPillPlacement(position: position)
+        self = StackPillPlacement(position: position, offset: offset)
         return true
     }
 
-    func center(in bounds: CGRect) -> CGPoint {
-        CGPoint(x: bounds.minX + anchor.x * bounds.width,
-                y: bounds.minY + anchor.y * bounds.height)
+    func center(in room: CGRect) -> CGPoint {
+        CGPoint(x: room.minX + anchor.x * room.width, y: room.minY + anchor.y * room.height)
     }
 
-    mutating func remember(_ center: CGPoint, in bounds: CGRect) {
-        anchor = CGPoint(x: min(max((center.x - bounds.minX) / bounds.width, 0), 1),
-                         y: min(max((center.y - bounds.minY) / bounds.height, 0), 1))
+    mutating func remember(_ center: CGPoint, in room: CGRect) {
+        isDragged = true
+        anchor = CGPoint(x: min(max((center.x - room.minX) / room.width, 0), 1),
+                         y: min(max((center.y - room.minY) / room.height, 0), 1))
     }
 
-    static func frame(size: CGSize, near center: CGPoint, dock: ZoneSide? = nil,
-                      in bounds: CGRect) -> CGRect {
-        let size = CGSize(width: min(size.width, bounds.width), height: min(size.height, bounds.height))
-        let x = switch dock {
-        case .left: bounds.minX
-        case .right: bounds.maxX - size.width
-        case nil: min(max(center.x - size.width / 2, bounds.minX), bounds.maxX - size.width)
+    /// The frame of the pill at `size` in its zone (AppKit coordinates, y up): docked to `side`, or flat. It is never outside
+    /// the zone, whatever the offset.
+    /// - Parameter moving: where its middle is while it is dragged.
+    func frame(size: CGSize, dock side: ZoneSide? = nil, moving: CGPoint? = nil, in room: CGRect) -> CGRect {
+        let size = CGSize(width: min(size.width, room.width), height: min(size.height, room.height))
+        let center = moving ?? center(in: room), further = offset - Self.border
+        let x = switch side {
+        case .left: min(room.minX + further, room.maxX - size.width)
+        case .right: max(room.maxX - size.width - further, room.minX)
+        case nil: min(max(center.x - size.width / 2, room.minX), room.maxX - size.width)
         }
-        let y = min(max(center.y - size.height / 2, bounds.minY), bounds.maxY - size.height)
+        // Along the top, until it is dragged.
+        let y = side == nil && moving == nil && !isDragged ? max(room.maxY - size.height - further, room.minY)
+            : min(max(center.y - size.height / 2, room.minY), room.maxY - size.height)
         return CGRect(x: x, y: y, width: size.width, height: size.height)
     }
 
@@ -682,21 +767,45 @@ struct DisplayLayouts: Equatable, Sendable {
         assigned[display] ?? fallback
     }
 
+    /// One divider of the layout on `display` moved to `fraction`: the layouts after that, and the changed one. The window
+    /// code and the app go from one step of a drag to the next by this, so both have to come to the same.
     func resizing(display: String, divider: String, fraction: Double) -> (DisplayLayouts, WindowLayout)? {
         let original = layout(for: display)
         var changed = original
         changed.root = original.root.resizing(divider, to: fraction)
         guard changed != original, changed.isValid else { return nil }
         var result = self
-        if WindowLayout.presets.contains(where: { $0.id == changed.id }) {
-            result.assigned[display] = changed
-        } else {
-            if result.fallback.id == changed.id { result.fallback = changed }
-            result.assigned = result.assigned.mapValues { $0.id == changed.id ? changed : $0 }
-        }
+        result.assigned[display] = changed
         return (result, changed)
     }
+}
 
+/// The display the Layout menu is about: the one in use, each time the menu opens. Picking another one there closes the menu, so that one
+/// stays as long as the menu opens again within a minute.
+struct MenuDisplay {
+    static let stays = 60.0
+
+    private(set) var id: String?
+    private var pickedAt: Double?
+
+    mutating func pick(_ id: String, at time: Double) {
+        self.id = id
+        pickedAt = time
+    }
+
+    mutating func open(window: String?, pointer: String?, among displays: [String], at time: Double) {
+        if let id, let pickedAt, displays.contains(id), time - pickedAt < Self.stays {
+            self.pickedAt = time
+        } else {
+            pickedAt = nil
+            id = Self.inUse(window: window, pointer: pointer, among: displays)
+        }
+    }
+
+    /// The one the window in front is on. Without a window, or while its app hasn't said, the one the pointer is on.
+    static func inUse(window: String?, pointer: String?, among displays: [String]) -> String? {
+        [window, pointer].compactMap { $0 }.first(where: displays.contains) ?? displays.first
+    }
 }
 
 struct WorkspaceProfile: Codable, Identifiable, Equatable, Sendable {
@@ -790,14 +899,6 @@ extension ZoneNode {
             return self
         }
     }
-
-    /// The single zone that shares a split with zone `key`, if the other side of that split is one zone.
-    func sibling(of key: String) -> (key: String, axis: SplitAxis, keyIsFirst: Bool)? {
-        guard case .split(_, let axis, _, let first, let second) = self else { return nil }
-        if case .zone(let a) = first, a == key, case .zone(let b) = second { return (b, axis, true) }
-        if case .zone(let b) = second, b == key, case .zone(let a) = first { return (a, axis, false) }
-        return first.sibling(of: key) ?? second.sibling(of: key)
-    }
 }
 
 extension WindowLayout {
@@ -828,63 +929,6 @@ extension WindowLayout {
         split.root = root.splitting(key, axis: side.axis, newKey: newKey, splitID: splitID)
         guard split.isValid else { return .failure(.tooSmall) }
         return .success(split)
-    }
-
-    /// The zone that zone `key` can merge with (the other half of the split holding it), and how to
-    /// name it from `key`'s side: "Right", "Lower", "Left" or "Upper".
-    func mergePartner(of key: String) -> (key: String, direction: String)? {
-        guard let sibling = root.sibling(of: key) else { return nil }
-        let direction = switch (sibling.axis, sibling.keyIsFirst) {
-        case (.columns, true): "Right"
-        case (.columns, false): "Left"
-        case (.rows, true): "Lower"
-        case (.rows, false): "Upper"
-        }
-        return (sibling.key, direction)
-    }
-
-    /// The layout with zone `key` and its partner merged back into one zone. The first (left or upper)
-    /// of the two keeps its key, so after Split → Merge the original zone is back with its own key.
-    func mergingPartner(of key: String) -> (layout: WindowLayout, kept: String, removed: String)? {
-        guard let sibling = root.sibling(of: key) else { return nil }
-        let kept = sibling.keyIsFirst ? key : sibling.key
-        let removed = sibling.keyIsFirst ? sibling.key : key
-        guard let root = root.merging(kept, removed) else { return nil }
-        var merged = self
-        merged.root = root
-        return merged.isValid ? (merged, kept, removed) : nil
-    }
-
-    /// Zone shortcuts are stored by zone number (1, 2, …, in layout order), shared by all layouts. When
-    /// zones are added or removed, moves each shortcut to its zone's new number so it keeps snapping to
-    /// the same zone. A number beyond the old layout's zones belongs to larger layouts and stays as it is
-    /// when free. The number of a zone that is gone stays only when it lies beyond the new layout's zones;
-    /// otherwise it would now snap to another zone, so it is dropped.
-    static func renumberedShortcuts<Value>(_ shortcuts: [Int: Value], from old: WindowLayout,
-                                           to new: WindowLayout) -> [Int: Value] {
-        let oldKeys = old.root.leaves
-        let newNumbers = Dictionary(uniqueKeysWithValues: new.root.leaves.enumerated().map { ($1, $0 + 1) })
-        var result: [Int: Value] = [:]
-        for (number, value) in shortcuts where oldKeys.indices.contains(number - 1) {
-            if let moved = newNumbers[oldKeys[number - 1]] { result[moved] = value }
-        }
-        let count = new.root.leaves.count
-        for (number, value) in shortcuts where result[number] == nil {
-            if !oldKeys.indices.contains(number - 1) {
-                result[number] = value           // beyond the old layout: belongs to larger layouts
-            } else if newNumbers[oldKeys[number - 1]] == nil, number > count {
-                result[number] = value           // its zone merged away, and the number points nowhere now
-            }
-        }
-        return result
-    }
-
-    /// The zone shortcut numbers that snap nowhere now: each lies beyond the zones of every connected
-    /// display's layout (`zoneCounts`, one per display). They are kept, since a layout with more zones
-    /// brings them back. With no display known, none is missing.
-    static func missingZoneNumbers(_ numbers: some Sequence<Int>, zoneCounts: [Int]) -> Set<Int> {
-        guard let largest = zoneCounts.max() else { return [] }
-        return Set(numbers.filter { $0 > largest })
     }
 }
 
