@@ -157,6 +157,11 @@ extension WindowController {
             notifyStackChanged()
             return
         }
+        // A window the user has clicked since the first request keeps the focus, whichever app it belongs to.
+        if attempt > 0, wasClickedAway {
+            endSwitch(to: id, generation: generation)
+            return
+        }
         guard attempt < 3 else {
             report("The app didn’t focus the selected window.")
             log.notice("Switch: pid \(window.pid, privacy: .public) didn't focus the chosen window in \(zone.keys.joined(separator: "+").prefix(8), privacy: .public)")
@@ -248,6 +253,14 @@ extension WindowController {
         #else
         false
         #endif
+    }
+
+    /// Whether the user has clicked a window since the switch under way began: then they work in that one. A look at the focus can come
+    /// seconds after the switch, when the window queue waits for a window that is too large for its zone.
+    var wasClickedAway: Bool {
+        // `focusIntent` has ended the switch for such a click already.
+        guard let switchIntent else { return true }
+        return ClickRecorder.last.map { $0.window != nil && switchIntent.isSuperseded(byClickAt: $0.time) } ?? false
     }
 
     /// The switch to `id` is over without a confirmed focus (the user moved on, or its app wouldn't focus it):
