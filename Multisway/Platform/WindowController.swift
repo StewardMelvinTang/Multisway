@@ -725,7 +725,8 @@ final class WindowController: @unchecked Sendable {
                 following[key(window)] != nil || window.pid == front.pid && members.contains { $0.id == selected }
                     && !onScreen.contains { isMember($0).contains { $0.id == selected } }
             } ?? false
-            if matching.count == 1, stacks.selectedWindow(in: zone) != matching[0].id, !comingForward, !isMoving,
+            // Neither takes the mark from the selection. Once that one has left the stack, what one sees is marked.
+            if matching.count == 1, selected != matching[0].id, selected == nil || !comingForward && !isMoving,
                settling[zone] == nil, dragTarget == nil, nativeDrag == nil {
                 log.notice("Exposure: the front window of \(zone.keys.joined(separator: "+"), privacy: .public) is pid \(front.pid, privacy: .public)'s; marking it selected")
                 if let previous = stacks.selectedWindow(in: zone) {
