@@ -569,6 +569,16 @@ struct ZoneResizeSeam: Equatable, Sendable {
     }
 }
 
+/// A stored layout, or nil if it can't be read: a later version may have stored something that this one doesn't know. So it
+/// doesn't take the others along.
+struct StoredLayout: Decodable {
+    let layout: WindowLayout?
+
+    init(from decoder: Decoder) {
+        layout = try? WindowLayout(from: decoder)
+    }
+}
+
 struct LayoutLibrary: Codable, Sendable {
     var saved: [WindowLayout] = []
     /// Customized built-in presets, keyed by preset ID. The built-in definition stays available for "Reset".
@@ -584,8 +594,8 @@ struct LayoutLibrary: Codable, Sendable {
     // Decoded by hand so libraries saved before `overrides` existed still load.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        saved = try container.decodeIfPresent([WindowLayout].self, forKey: .saved) ?? []
-        overrides = try container.decodeIfPresent([String: WindowLayout].self, forKey: .overrides) ?? [:]
+        saved = try container.decodeIfPresent([StoredLayout].self, forKey: .saved)?.compactMap(\.layout) ?? []
+        overrides = try container.decodeIfPresent([String: StoredLayout].self, forKey: .overrides)?.compactMapValues(\.layout) ?? [:]
         selectedID = try container.decodeIfPresent(String.self, forKey: .selectedID) ?? WindowLayout.halves.id
     }
 

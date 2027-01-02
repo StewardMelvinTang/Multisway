@@ -514,6 +514,15 @@ struct CoreChecks {
         precondition(loaded.selected == edited)
         precondition(loaded.layouts.map { $0.id } == WindowLayout.presets.map { $0.id } + [edited.id])
         precondition(LayoutLibrary.restore(from: nil, legacyName: WindowLayout.wideRight.name).selected == .wideRight)
+        // One that can't be read, because a later version has stored something new in it, doesn't take the others along.
+        library.update(custom, select: false)
+        var stored = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(library)) as! [String: Any]
+        let unknown: [String: Any] = ["id": "new", "name": "From later", "root": ["grid": ["rows": 2]]]
+        stored["saved"] = [unknown] + (stored["saved"] as! [Any])
+        stored["overrides"] = (stored["overrides"] as! [String: Any]).merging([WindowLayout.wideRight.id: unknown]) { $1 }
+        let readable = LayoutLibrary.restore(from: try! JSONSerialization.data(withJSONObject: stored))
+        precondition(readable.saved == [edited] && readable.overrides == [custom.id: custom] && readable.selected == edited)
+        library.update(.halves, select: false)
         // The welcome screen draws every built-in layout as three columns with two parts each.
         for layout in WindowLayout.presets {
             let shape = LayoutShape(layout), cells = zip(shape.cells, shape.numbers).filter { $0.1 != nil }
