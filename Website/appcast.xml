@@ -1,8 +1,32 @@
-<?xml version="1.0" standalone="yes"?><!-- sparkle-sign-warning:
+<?xml version="1.0" standalone="yes"?>
+<!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
---><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+-->
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
     <channel>
         <title>Multisway</title>
+        <item>
+            <title>1.0.1</title>
+            <pubDate>Sun, 03 Jan 2027 03:53:30 +0800</pubDate>
+            <link>https://multisway.com</link>
+            <sparkle:version>129</sparkle:version>
+            <sparkle:shortVersionString>1.0.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[## Multisway 1.0.1
+
+Bug fixes for stacks, tabs and layouts. Your settings and saved layouts stay as they are.
+
+### Fixed
+- After you moved a tab to another zone, your typing could go to the wrong window.
+- After you restarted Multisway and changed the layout, the wrong tab could be highlighted.
+- After you moved a window to another zone with the keyboard, its old stack could have no highlighted tab.
+- When you resized a window by right-dragging just after moving a line between zones, it could jump back to its old size.
+- One saved layout that couldn't be read could make all your saved layouts disappear.
+
+Multisway needs a Mac with Apple silicon and macOS 14 or later.
+]]></description>
+            <enclosure url="https://github.com/StewardMelvinTang/Multisway/releases/download/v1.0.1/Multisway.dmg" length="5612609" type="application/octet-stream" sparkle:edSignature="sXDGcbEAexsa0Lejp6t6REOtIYQXbSSCeddkgyoAxnc2NaPh533aboWFX6Gze0ajvQF4V/yJiPtN5CaO9HnNBw=="/>
+        </item>
         <item>
             <title>1.0.0</title>
             <pubDate>Fri, 01 Jan 2027 07:07:30 +0800</pubDate>
@@ -42,10 +66,11 @@ The first public release of Multisway, a free and open-source window manager for
 
 Multisway needs a Mac with Apple silicon and macOS 14 or later.
 ]]></description>
-            <enclosure url="https://github.com/StewardMelvinTang/Multisway/releases/download/v1.0.0/Multisway.dmg" length="5597601" type="application/octet-stream" sparkle:edSignature="sx8g1uqW7xZTMFEYWk+I3iKtS8MKfOdRTYkqAK8mG12PteqC1EqBxgAN+s6BroZB9KyD16UAgzwvZPUFugLfAA=="></enclosure>
+            <enclosure url="https://github.com/StewardMelvinTang/Multisway/releases/download/v1.0.0/Multisway.dmg" length="5597601" type="application/octet-stream" sparkle:edSignature="sx8g1uqW7xZTMFEYWk+I3iKtS8MKfOdRTYkqAK8mG12PteqC1EqBxgAN+s6BroZB9KyD16UAgzwvZPUFugLfAA=="/>
         </item>
     </channel>
-</rss><!-- sparkle-signatures:
-edSignature: q+Ee1BLOlGpYyb7FkZaq1nrlYjVf96cPYjG4+Fh18v4GqscT6bpgu93YY9w3EP5KGXnoOctJUZruoKvcaZ2zDQ==
-length: 2631
+</rss>
+<!-- sparkle-signatures:
+edSignature: +Y6F1Q3Un86CWHejiIUDPFDIQGzuRxL8Hs18gP+ACjEJu/e8hNfWpHCb2SZ4vJBPBOoqbHUIswnvV8ZHYIqEAw==
+length: 4032
 -->
