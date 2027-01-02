@@ -514,6 +514,15 @@ struct CoreChecks {
         precondition(loaded.selected == edited)
         precondition(loaded.layouts.map { $0.id } == WindowLayout.presets.map { $0.id } + [edited.id])
         precondition(LayoutLibrary.restore(from: nil, legacyName: WindowLayout.wideRight.name).selected == .wideRight)
+        // One that can't be read, because a later version has stored something new in it, doesn't take the others along.
+        library.update(custom, select: false)
+        var stored = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(library)) as! [String: Any]
+        let unknown: [String: Any] = ["id": "new", "name": "From later", "root": ["grid": ["rows": 2]]]
+        stored["saved"] = [unknown] + (stored["saved"] as! [Any])
+        stored["overrides"] = (stored["overrides"] as! [String: Any]).merging([WindowLayout.wideRight.id: unknown]) { $1 }
+        let readable = LayoutLibrary.restore(from: try! JSONSerialization.data(withJSONObject: stored))
+        precondition(readable.saved == [edited] && readable.overrides == [custom.id: custom] && readable.selected == edited)
+        library.update(.halves, select: false)
         // The welcome screen draws every built-in layout as three columns with two parts each.
         for layout in WindowLayout.presets {
             let shape = LayoutShape(layout), cells = zip(shape.cells, shape.numbers).filter { $0.1 != nil }
@@ -1398,7 +1407,20 @@ struct CoreChecks {
         precondition(gate.request(at: 14.4))
     }
 
+    /// Whether something becomes so. It only takes the whole time when it doesn't.
+    private static func soon(_ isSo: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(30)
+        while !isSo() {
+            if Date() > end { return false }
+            usleep(500)
+        }
+        return true
+    }
+
     /// What waits for an app: the newest of each window, those in front first, and nothing any more once someone else has the window.
+    ///
+    /// It runs on several threads, and a busy machine can hold up any of them for as long as it likes. So what has to come is waited for
+    /// (`next`, `soon`). A fixed time is only there to give something the chance to come that mustn't.
     static func checkAppWork() {
         struct Window: AppWindow {
             let pid: pid_t, number: Int
@@ -1407,22 +1429,28 @@ struct CoreChecks {
             private let lock = NSLock()
             private var all: [String] = []
             func add(_ note: String) { lock.withLock { all.append(note) } }
-            /// What has been noted since the last time, once there is so much of it.
+            /// What has been noted since the last time.
+            func now() -> [String] { lock.withLock { defer { all.removeAll() }; return all } }
+            /// The same, once there is so much of it.
             func next(_ count: Int) -> [String] {
-                let end = Date().addingTimeInterval(5)
-                while lock.withLock({ all.count }) < count, Date() < end { usleep(500) }
-                usleep(20_000)
-                return lock.withLock { defer { all.removeAll() }; return all }
+                _ = CoreChecks.soon { self.lock.withLock { self.all.count } >= count }
+                return now()
             }
         }
-        let notes = Notes(), free = DispatchSemaphore(value: 0), awake = DispatchSemaphore(value: 0)
-        // The first app answers when it is free, the third is too busy, the fourth has no such window, and the fifth sleeps for a while.
+        let notes = Notes(), free = DispatchSemaphore(value: 0), awake = DispatchSemaphore(value: 0), askedInVain = DispatchSemaphore(value: 0)
+        let quits = DispatchSemaphore(value: 0)
+        // The first app answers when it is free, the third is too busy, the fourth has no such window, the fifth sleeps for a while, and the
+        // sixth quits before it answers.
         let work = AppWork<Window> { window in
             switch window.pid {
             case 1: free.wait(); return .frame(.zero)
             case 3: notes.add("asked"); return window.number < 2 ? .frame(.zero) : .none
             case 4: return .gone
-            case 5: return awake.wait(timeout: .now() + 0.005) == .success ? .frame(.zero) : .none
+            case 5:
+                if awake.wait(timeout: .now() + 0.005) == .success { return .frame(.zero) }
+                askedInVain.signal()
+                return .none
+            case 6: quits.wait(); return .frame(.zero)
             default: return .frame(CGRect(x: 1, y: 2, width: 3, height: 4))
             }
         }
@@ -1438,9 +1466,9 @@ struct CoreChecks {
         for step in 2...9 { want(front, "front \(step)"); want(behind, "behind \(step)", behind: true) }
         want(neighbour, "neighbour")
         work.want(of: elsewhere) { frame, _, _ in notes.add("elsewhere at \(Int(frame.minX))"); return true }
-        precondition(notes.next(1) == ["elsewhere at 1"] && work.has(front) && !work.has(elsewhere))
+        precondition(notes.next(1) == ["elsewhere at 1"] && work.has(front) && soon { !work.has(elsewhere) })
         for _ in 0..<3 { free.signal() }
-        precondition(notes.next(3) == ["front 9", "neighbour", "behind 9"] && !work.has(front) && !work.has(behind))
+        precondition(notes.next(3) == ["front 9", "neighbour", "behind 9"] && !work.has(front) && soon { !work.has(behind) })
 
         // A window in front that wants one size after the other leaves the others their turn: each in front, then one behind.
         @Sendable func again(_ left: Int) {
@@ -1474,27 +1502,35 @@ struct CoreChecks {
         precondition(!work.has(elsewhere) && notes.next(1) == ["moved"])
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { goOn.signal() }
         work.stop(elsewhere)
-        precondition(notes.next(1) == ["over"])
-        // Not begun yet: it never does.
+        precondition(notes.now() == ["over"])
+        // What is dropped before it has begun never begins. If it did, it would come before the one behind.
         want(front, "front")
         want(neighbour, "neighbour")
         work.drop(neighbour)
         work.drop(front)
-        for _ in 0..<2 { free.signal() }
-        precondition(notes.next(1).isEmpty)
+        want(behind, "behind", behind: true)
+        for _ in 0..<3 { free.signal() }
+        precondition(notes.next(1) == ["behind"])
 
         // An app that doesn't answer is asked again, as long as something is wanted. For a window that is gone nothing is.
         let slow = Window(pid: 3, number: 2), gone = Window(pid: 4, number: 1)
         want(slow, "slow")
         want(gone, "gone")
-        precondition(notes.next(3).allSatisfy { $0 == "asked" } && work.has(slow) && !work.has(gone))
+        let asked = notes.next(3)
+        precondition(asked.count >= 3 && asked.allSatisfy { $0 == "asked" } && work.has(slow) && soon { !work.has(gone) })
         work.stop(slow)
-        _ = notes.next(0)
-        precondition(notes.next(0).isEmpty)
-        want(slow, "slow")
-        work.forget(3)
-        _ = notes.next(0)
-        precondition(notes.next(0).isEmpty && !work.has(slow))
+        _ = notes.now()
+        // The stopped one is gone: the app is asked once for the window beside it, and that one has its turn. Otherwise it would be asked
+        // for the stopped one in between.
+        want(Window(pid: 3, number: 1), "its neighbour")
+        precondition(notes.next(2) == ["asked", "its neighbour"])
+        // Nothing waits any more for an app that has quit.
+        let last = [Window(pid: 6, number: 1), Window(pid: 6, number: 2)]
+        for window in last { want(window, "too late") }
+        work.forget(6)
+        for _ in 0..<3 { quits.signal() }
+        usleep(20_000)
+        precondition(notes.now().isEmpty && !last.contains(where: work.has))
 
         // A window that isn't there yet is looked at again until it is. Its app has nothing to do for it meanwhile.
         let late = Window(pid: 2, number: 2)
@@ -1505,20 +1541,36 @@ struct CoreChecks {
             looks.left -= 1
             return looks.left == 0
         }
-        precondition(notes.next(3) == ["look", "look", "look"] && !work.has(late))
+        precondition(soon { !work.has(late) } && notes.now() == ["look", "look", "look"])
         // Not once something else is wanted of it, or someone else has it.
         for isTaken in [false, true] {
-            work.want(of: late) { _, _, _ in notes.add("look"); return false }
-            precondition(notes.next(1) == ["look"] && work.has(late) && !work.isAtWork(on: late))
-            if isTaken { work.stop(late) } else { want(late, "something else") }
+            work.want(of: late) { _, _, _ in
+                notes.add("look")
+                // Its app's next turn, so right after this look.
+                work.want(of: elsewhere) { _, _, _ in
+                    notes.add(work.has(late) && !work.isAtWork(on: late) ? "free" : "busy")
+                    return true
+                }
+                return false
+            }
+            precondition(Array(notes.next(2).prefix(2)) == ["look", "free"])
+            if isTaken {
+                work.stop(late)
+                _ = notes.now()
+            } else {
+                // One more look may have been under way.
+                want(late, "something else")
+                precondition(soon { !work.has(late) } && notes.now().contains("something else"))
+            }
             usleep(80_000)
-            precondition(notes.next(0) == (isTaken ? [] : ["something else"]) && !work.has(late))
+            precondition(soon { !work.has(elsewhere) } && !notes.now().contains("look") && !work.has(late))
         }
 
         // A size read when an app wakes up says nothing about the time before. The next one does.
         for name in ["woke up", "awake"] {
+            if name == "awake" { awake.signal() }
             work.want(of: Window(pid: 5, number: 1)) { _, wasSilent, _ in notes.add("\(name) \(wasSilent)"); return true }
-            if name == "awake" { awake.signal() } else { usleep(30_000); awake.signal() }
+            if name == "woke up" { askedInVain.wait(); awake.signal() }
             precondition(notes.next(1) == ["\(name) \(name == "woke up")"])
         }
     }

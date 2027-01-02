@@ -2,7 +2,7 @@
 
 // The version people see. Sparkle compares the build number, which is the number of commits on main. A release
 // passes it on the command line (Scripts/release.sh). Every other build has 1.
-MARKETING_VERSION = 1.0.0
+MARKETING_VERSION = 1.0.1
 CURRENT_PROJECT_VERSION = 1
 
 // Updates through Sparkle (docs/GUIDE.md, "Releasing"). Only a release looks for them: Scripts/release.sh sets

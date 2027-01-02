@@ -157,6 +157,11 @@ extension WindowController {
             notifyStackChanged()
             return
         }
+        // A window the user has clicked since the first request keeps the focus, whichever app it belongs to.
+        if attempt > 0, wasClickedAway {
+            endSwitch(to: id, generation: generation)
+            return
+        }
         guard attempt < 3 else {
             report("The app didn’t focus the selected window.")
             log.notice("Switch: pid \(window.pid, privacy: .public) didn't focus the chosen window in \(zone.keys.joined(separator: "+").prefix(8), privacy: .public)")
@@ -248,6 +253,14 @@ extension WindowController {
         #else
         false
         #endif
+    }
+
+    /// Whether the user has clicked a window since the switch under way began: then they work in that one. A look at the focus can come
+    /// seconds after the switch, when the window queue waits for a window that is too large for its zone.
+    var wasClickedAway: Bool {
+        // `focusIntent` has ended the switch for such a click already.
+        guard let switchIntent else { return true }
+        return ClickRecorder.last.map { $0.window != nil && switchIntent.isSuperseded(byClickAt: $0.time) } ?? false
     }
 
     /// The switch to `id` is over without a confirmed focus (the user moved on, or its app wouldn't focus it):
@@ -621,6 +634,7 @@ extension WindowController {
         let fronts = work.filter { dragFront.contains($0.id) }
         // Still at work on what the drag wanted of their windows. Asking one now would only mean waiting for it.
         let busyApps = Set(dragCatchUp.compactMap { windows[$0] }.filter { appWork.isAtWork(on: key($0)) }.map(\.pid))
+        let leftZones = Set(dragCatchUp.compactMap { stacks.zone(of: $0) })
         for (zone, display, zoneFrame, id) in fronts + work.filter({ !dragFront.contains($0.id) }) {
             guard displaysAreCurrent else { return }
             guard let member = stacks.member(id), stacks.zone(of: id) == zone else { continue }
@@ -631,6 +645,11 @@ extension WindowController {
             if leftByDrag, dragResumed() {
                 dragCatchUp.insert(member.id)
                 continue
+            }
+            // The user has sized it since the drag, and this is for the windows behind it.
+            if let sized = sizedSinceDrag[id] {
+                if !leftByDrag, leftZones.contains(zone), sized.step == lastLinkedResize, sized.room.matchesWindowFrame(target) { continue }
+                sizedSinceDrag[id] = nil
             }
             // Looked at when its app is done, or takes too long. One that was in front as soon as it has its own size.
             if let window = windows[id], dragFront.contains(id) ? appWork.isAtWork(on: key(window)) : busyApps.contains(window.pid) {
@@ -876,6 +895,7 @@ extension WindowController {
         dragFront.remove(id)
         dragFitRetries[id] = nil
         releaseWatches[id] = nil
+        sizedSinceDrag[id] = nil
         return dragCatchUp.remove(id) != nil
     }
 

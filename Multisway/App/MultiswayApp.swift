@@ -17,8 +17,8 @@ final class MultiswayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWin
     let adjustedKey = "displayLayoutAdjustments"
     lazy var adjustedLayouts: [String: WindowLayout] = {
         guard let data = UserDefaults.standard.data(forKey: adjustedKey),
-              let stored = try? JSONDecoder().decode([String: WindowLayout].self, from: data) else { return [:] }
-        return stored.filter { $0.value.isValid }
+              let stored = try? JSONDecoder().decode([String: StoredLayout].self, from: data) else { return [:] }
+        return stored.compactMapValues(\.layout).filter { $0.value.isValid }
     }()
     /// The latest app activation's follow-up exposure checks; a newer activation replaces them.
     var exposureFollowUp: UUID?
