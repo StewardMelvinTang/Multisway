@@ -527,7 +527,17 @@ extension WindowController {
         let inset = stackFrame(zone, zoneFrame: place.frame).minY - place.frame.minY
         let resized = start.layout(for: display.id).dividersResized(zone: zone.keys, from: before, to: after, pull: pull,
                                                                     in: usable, inset: inset)
-        guard !resized.isEmpty else { return false }
+        guard !resized.isEmpty else {
+            // It was in its place, so the last drag of a divider has left nothing to check about it. Smaller now, it keeps the size the user
+            // gave it, also when the windows behind it are fitted in a moment.
+            let room = stackFrame(zone, zoneFrame: place.frame)
+            if pull?.resized(from: before, to: after) != false, room.insetBy(dx: -2, dy: -2).contains(after),
+               before.matchesWindowFrame(fittedFrame(for: id, zone: room, within: place.frame, on: display)) {
+                endDragChecks(of: id)
+                sizedSinceDrag[id] = (lastLinkedResize, room)
+            }
+            return false
+        }
         let wanted = resized.reduce(start) { $0.resizing(display: display.id, divider: $1.divider, fraction: $1.fraction)?.0 ?? $0 }
         guard let whole = wanted.layout(for: display.id).region(zone, in: usable)?.frame,
               !StackFrames.leavesByShrinking(after, placed: stackFrame(zone, zoneFrame: whole), zone: whole,

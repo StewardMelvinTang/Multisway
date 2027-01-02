@@ -379,6 +379,9 @@ final class WindowController: @unchecked Sendable {
     var layoutPace: LayoutPace?
     /// The windows in front during the last divider drag, checked once when it ends; and that divider.
     var dragFront: Set<WindowID> = []
+    /// Windows the user has given another size since the last divider drag: after which step of it, and the room they had in their zone.
+    /// What is still to be fitted after that drag is behind them.
+    var sizedSinceDrag: [WindowID: (step: TimeInterval, room: CGRect)] = [:]
     /// Each one's watch as the drag left it: the check when the drag ends goes on from what the drag saw (a
     /// window that already held long enough is at its minimum at once), while `dragWatches` start over.
     var releaseWatches: [WindowID: DragSizeWatch] = [:]
