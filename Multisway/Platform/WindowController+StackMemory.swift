@@ -189,6 +189,7 @@ extension WindowController {
 
         var restored: Set<Int> = []   // indexes into `flat`
         var changed = false
+        var depths: [ZoneID: Int] = [:]   // how far in front each stack was, before any window moved
         for (s, stack) in pendingSaved.enumerated() {
             guard let zone = stack.zone, let display = displays.first(where: { $0.id == zone.display }),
                   let region = layout.layout(for: display.id).region(zone, in: display.usableBounds),
@@ -240,6 +241,9 @@ extension WindowController {
                     follow(id, to: target, room: target, from: open.frame.size, in: zone, zoneFrame: region.frame, on: display, minimumOnly: true)
                 }
                 order.append(id)
+                if let depth = onScreen.firstIndex(where: { $0.pid == open.pid && $0.frame.matchesWindowFrame(open.frame) }) {
+                    depths[zone] = min(depth, depths[zone] ?? depth)
+                }
                 if stack.selected == flat[f].index { selected = id }
                 restored.insert(f)
             }
@@ -258,6 +262,12 @@ extension WindowController {
             remaining[s].windows = kept.map { remaining[s].windows[$0] }
         }
         pendingSaved = remaining.filter { !$0.windows.isEmpty }
+        if pids == nil {
+            // They were built one after the other just now. The one used last is the one that was in front.
+            for (zone, _) in depths.sorted(by: { $0.value > $1.value }) {
+                if let selected = stacks.selectedWindow(in: zone) { stacks.select(selected, in: zone) }
+            }
+        }
         if changed { notifyStackChanged() }
     }
 }
